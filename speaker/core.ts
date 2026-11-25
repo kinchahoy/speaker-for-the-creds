@@ -1129,8 +1129,11 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     push()
   }, 10_000).unref()
 
-  const coverFor = (agentId: string, service: string, write: boolean) =>
-    engine.held(agentId, write ? [`${service}.full`] : [`${service}.full`, `${service}.read`])
+  // A live scoped grant on the same base counts as held here; api.ts checks its conditions on each call.
+  const coverFor = (agentId: string, service: string, write: boolean) => {
+    const covers = write ? [`${service}.full`] : [`${service}.full`, `${service}.read`]
+    return engine.held(agentId, covers) ?? engine.grants(agentId).find((g) => covers.includes(parseItem(g.item).base))
+  }
   // Secrets proxy (proxy.ts). One random placeholder per agent per secret; the agent puts it where the secret goes and
   // speaker swaps it for the value in requests to the secret's allowed hosts.
   const placeholders = new Map<string, string>()

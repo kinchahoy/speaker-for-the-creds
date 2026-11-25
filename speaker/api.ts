@@ -642,11 +642,12 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
           })
         const covers = write ? [item] : [`${serviceId}.full`, item]
         // Scoped grants on this service count only when the agent holds no unscoped one: the call must satisfy one of them.
-        const scoped = core.engine.held(agent.id, covers)
-          ? []
-          : core.engine
-              .grants(agent.id)
-              .filter(({ item }) => covers.includes(parseItem(item).base) && parseItem(item).conditions !== undefined)
+        const scoped =
+          core.engine.held(agent.id, covers) || (!write && service.read === 'open')
+            ? []
+            : core.engine
+                .grants(agent.id)
+                .filter(({ item }) => covers.includes(parseItem(item).base) && parseItem(item).conditions !== undefined)
         let inScope: Approval | undefined
         if (scoped.length) {
           const scopes = scoped.map(({ item }) => core.scopeOf(item) as Scope)
