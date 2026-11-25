@@ -12,6 +12,7 @@ import test, { type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import WebSocket from 'ws'
+import { failing, parseScope, type Call, type Scope } from '../items.ts'
 import { type Fixture, freePort, ownerPassword, sha, start } from './fixture.ts'
 
 const KEY = 'secret-only-the-upstream-should-see'
@@ -838,4 +839,111 @@ test('approval cards reflect 3-tier defaults, config overrides, clean icons, and
   assert.match(await adminHtml(), /class="context-note"[\s\S]*?Agent already holds web egress\./)
   const svg = await (await f.call('/admin/assets/icons.svg', { headers: { cookie: f.cookie() } })).text()
   for (const id of ['i-service-rw', 'i-folder-rw', 'i-info']) assert.ok(svg.includes(`id="${id}"`), id)
+})
+
+test('the condition checker: where, fields, MCP tools and arguments, limits, and what a scope refuses to parse', () => {
+  const parse = (text: string) => parseScope(text) as Scope
+  const json = (value: unknown) => ({ json: value })
+  const mail = parse('tool=search,send arg.labels=2026Job arg.limit<=50 arg.to=!')
+  const rpc = (name: string, args: unknown, method = 'tools/call'): Call => ({
+    method: 'POST',
+    path: '/',
+    mcp: true,
+    body: json({ jsonrpc: '2.0', id: 1, method, params: { name, arguments: args } }),
+  })
+  const rows: [string, Scope, Call, string | undefined][] = [
+    ['path allowed', parse('GET /a/*/c'), { method: 'GET', path: '/a/b/c' }, undefined],
+    ['wrong method', parse('GET /a/*/c'), { method: 'POST', path: '/a/b/c' }, 'POST /a/b/c is not an allowed path'],
+    ['** matches the rest', parse('/a/**'), { method: 'PUT', path: '/a/b/c/d' }, undefined],
+    ['encoded slash', parse('/a/**'), { method: 'GET', path: '/a/b%2Fc' }, 'path has encoded / \\ or .'],
+    ['query one of', parse('query.q=x,y'), { method: 'GET', path: '/', query: { q: 'y' } }, undefined],
+    ['query missing', parse('query.q=x,y'), { method: 'GET', path: '/', query: {} }, 'query.q must be one of x, y'],
+    ['body number', parse('body.n<=5'), { method: 'POST', path: '/', body: json({ n: 6 }) }, 'body.n must be <= 5'],
+    [
+      'body dates',
+      parse('body.d>=2026-01-01'),
+      { method: 'POST', path: '/', body: json({ d: '2026-03-04T10:00' }) },
+      undefined,
+    ],
+    [
+      'body not a number',
+      parse('body.n<=5'),
+      { method: 'POST', path: '/', body: json({ n: 'many' }) },
+      'body.n must be <= 5',
+    ],
+    [
+      'body absent',
+      parse('body.cc=!'),
+      { method: 'POST', path: '/', body: json({ cc: 'x' }) },
+      'body.cc must be absent',
+    ],
+    ['body anything', parse('body.cc=*'), { method: 'POST', path: '/', body: json({}) }, undefined],
+    ['array all listed', parse('body.t=a,b'), { method: 'POST', path: '/', body: json({ t: ['a', 'b'] }) }, undefined],
+    [
+      'array one unlisted',
+      parse('body.t=a,b'),
+      { method: 'POST', path: '/', body: json({ t: ['a', 'c'] }) },
+      'body.t must be one of a, b',
+    ],
+    ['empty array', parse('body.t=a'), { method: 'POST', path: '/', body: json({ t: [] }) }, 'body.t must be one of a'],
+    [
+      'object refused',
+      parse('body.t=a'),
+      { method: 'POST', path: '/', body: json({ t: { a: 1 } }) },
+      'body.t must be one of a',
+    ],
+    ['dotted path', parse('body.a.b="x y"'), { method: 'POST', path: '/', body: json({ a: { b: 'x y' } }) }, undefined],
+    ['inherited key is absent', parse('body.toString=*'), { method: 'POST', path: '/', body: json({}) }, undefined],
+    ['body not JSON', parse('body.a=1'), { method: 'POST', path: '/', body: json(undefined) }, 'body must be JSON'],
+    ['GET has no body to check', parse('body.a=1'), { method: 'GET', path: '/' }, undefined],
+    ['tool and args pass', mail, rpc('search', { labels: '2026Job', limit: 10 }), undefined],
+    ['other tool', mail, rpc('delete', {}), 'tool must be one of search, send'],
+    ['arg wrong', mail, rpc('search', { labels: 'Other' }), 'arg.labels must be one of 2026Job'],
+    ['arg must be absent', mail, rpc('send', { labels: '2026Job', limit: 1, to: 'x' }), 'arg.to must be absent'],
+    [
+      'other MCP method',
+      mail,
+      rpc('x', {}, 'sampling/createMessage'),
+      'MCP method sampling/createMessage is not allowed',
+    ],
+    ['housekeeping passes', mail, rpc('x', {}, 'tools/list'), undefined],
+    [
+      'batch: one bad message',
+      mail,
+      {
+        ...rpc('x', {}),
+        body: json([rpc('search', { labels: '2026Job', limit: 1 }).body?.json, rpc('delete', {}).body?.json]),
+      },
+      'tool must be one of search, send',
+    ],
+    ['max reached', parse('max=2'), { method: 'GET', path: '/', uses: 2 }, 'max=2 calls reached'],
+    ['host', parse('host=a.com'), { method: 'GET', path: '/', host: 'b.com' }, 'host must be one of a.com'],
+  ]
+  for (const [name, scope, call, want] of rows) assert.equal(failing(scope, call), want, name)
+  for (const bad of ['', 'GET', 'nonsense', '/a/**/b', 'max=x', 'body.a<=1,2', 'body.a'])
+    assert.equal(typeof parseScope(bad), 'string', `refuses ${JSON.stringify(bad)}`)
+})
+
+test('scoped grants: two scoped items, calls inside and outside, the refusal names the condition, max= counts, revoking one narrows again', async (t) => {
+  const f = await notes(t)
+  const a = await f.enrol()
+  const post = (kind: string) => a.as('/notes/things', f.json({ kind }))
+  // A condition that does not fit the service is refused before any card is shown.
+  const refused = await a.as('/_speaker/requests', f.json({ want: ['notes.read[host=a.com]'], reason: 'test' }))
+  assert.equal(refused.status, 400)
+  assert.equal((await f.cards()).length, 0)
+  await grant(f, a, 'notes.full[POST /things body.kind=a,b max=2]', 'notes.read[GET /things/**]')
+  assert.equal((await post('a')).status, 200)
+  assert.equal((await a.as('/notes/things/7/x?y=1')).status, 200)
+  const outside = await post('z')
+  assert.equal(outside.status, 403)
+  const message = await body(outside)
+  assert.equal(message.message, 'outside notes.full[…]: body.kind must be one of a, b')
+  assert.match(message.next, /POST \/_speaker\/requests/)
+  assert.equal((await post('b')).status, 200)
+  assert.equal((await body(await post('a'))).message, 'outside notes.full[…]: max=2 calls reached')
+  assert.equal((await a.as('/notes/other')).status, 403)
+  await f.revoke('notes.read[GET /things/**]')
+  assert.equal((await a.as('/notes/things/7')).status, 403)
+  assert.equal(f.seen.length, 3)
 })

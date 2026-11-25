@@ -37,6 +37,14 @@ The script above does this: `d="${XDG_STATE_HOME:-$HOME/.local/state}/speaker"`,
 
 A service call with `Speaker-Wait: 60` asks the owner for you. For several items, `POST $SPEAKER_URL/_speaker/requests` with `Speaker-Wait: 60` and `{"want":["<item>"],"reason":"<one sentence>","duration":"2h"}`. Items: `<service>.read`, `<service>.full` (also change), `ssh:<target>`, `folder:<share>` (`:rw` to change files), `secret:<NAME>`, `browser:<site>`, `group:<name>` (when you need three or more of its items). Durations: `30m`, `1h`, `2h`, `1d`, `30d`. Ask for the minimum. Posting the same items again joins the pending request. Folders and SSH targets are not listed: use the exact name from your task.
 
+## Asking for a narrow scope
+
+A service or secret item may end in `[conditions]`; ask for the narrowest that does the task. Tokens are space-separated (quote values with spaces): `[METHOD] /path/*/**`, `host=a,b`, `tool=a,b`, `max=N`, and `body.x`, `query.x`, `arg.x` with `=v1,v2`, `<=N`, `>=N`, `=!` (absent). A call outside the scope answers `denied` naming the condition; ask again with a wider one.
+
+- MCP: `mail.full[tool=search,send arg.labels=2026Job arg.to=!]`
+- REST: `notes.full[POST /lists/*/items body.list=shopping max=20]`
+- Secret: `secret:GH[host=api.github.com GET /repos/me/app/**]`
+
 ## Folders and SSH
 
 Make a throwaway key once (`ssh-keygen -t ed25519 -N '' -f "$d/ssh_key"`) and send `"sshKey":"<ssh_key.pub>"` with your first request. After approval the catalog lists complete command lines under `ssh`: run its `knownHosts.save` once (with `<known_hosts>` as `"$d/known_hosts"`), then fill in `<key>`, `<known_hosts>`, `<command>`, `<file>`, `<path>`, `<mountpoint>`. Commands have no terminal (end a script with `'sh -s' <<'EOF'`). Folders: `sshfs`, else `sftp` or `scp` (not `rsync`, not `scp -O`). When a grant ends, the session stops.

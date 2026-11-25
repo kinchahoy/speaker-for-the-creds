@@ -3,6 +3,7 @@
 // (idiomorph), so open disclosures and focus stay.
 import { html, raw } from 'hono/html'
 import { type Group, identityFields, type LogEntry, type Service, type View } from './core.ts'
+import { parseItem } from './items.ts'
 import { type BrowserSite, brokerMissing, lifetimes } from './browser.ts'
 import type { SshSetup } from './jump.ts'
 type Html = ReturnType<typeof html>
@@ -50,7 +51,7 @@ mark,.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:.
 .warn{color:var(--bad)}p.warn{padding:10px 14px;border-radius:.5rem;background:var(--bad-bg);border:1px solid var(--bad-line);font-weight:600}
 input[type=checkbox]{appearance:auto;width:22px;height:22px;margin:0;flex:none;vertical-align:middle}select{appearance:auto;background-image:none}input[type=search]{background-image:none;padding-inline-start:var(--pico-form-element-spacing-horizontal)}
 label{font-size:.88rem;font-weight:600}label:has(input[type=checkbox]){display:flex;align-items:center;gap:10px;min-height:44px;font-weight:400;cursor:pointer}fieldset{margin:0 0 8px;padding:0;display:grid;gap:5px}legend{padding:0;margin-bottom:4px;width:100%}
-fieldset label{padding:7px 10px;border:1px solid transparent;border-radius:.45rem;font-size:.96rem;margin:0}fieldset label:hover{background:var(--surface-2)}fieldset label span{min-width:0;overflow-wrap:anywhere}fieldset label code{background:none;padding:0;font-weight:650;font-size:.92em;color:var(--pico-color)}fieldset label small{display:block;font-size:.84rem;line-height:1.38;color:var(--pico-muted-color)}fieldset label.tier-notable{background:color-mix(in oklch,var(--t2) 5%,transparent);border-color:color-mix(in oklch,var(--t2) 20%,transparent)}fieldset label.tier-notable:hover{background:color-mix(in oklch,var(--t2) 9%,transparent)}fieldset label.tier-sensitive{background:color-mix(in oklch,var(--t3) 7%,transparent);border-color:color-mix(in oklch,var(--t3) 26%,transparent)}fieldset label.tier-sensitive:hover{background:color-mix(in oklch,var(--t3) 11%,transparent)}
+fieldset label{padding:7px 10px;border:1px solid transparent;border-radius:.45rem;font-size:.96rem;margin:0}fieldset label:hover{background:var(--surface-2)}fieldset label small{white-space:pre-line}fieldset label span{min-width:0;overflow-wrap:anywhere}fieldset label code{background:none;padding:0;font-weight:650;font-size:.92em;color:var(--pico-color)}fieldset label small{display:block;font-size:.84rem;line-height:1.38;color:var(--pico-muted-color)}fieldset label.tier-notable{background:color-mix(in oklch,var(--t2) 5%,transparent);border-color:color-mix(in oklch,var(--t2) 20%,transparent)}fieldset label.tier-notable:hover{background:color-mix(in oklch,var(--t2) 9%,transparent)}fieldset label.tier-sensitive{background:color-mix(in oklch,var(--t3) 7%,transparent);border-color:color-mix(in oklch,var(--t3) 26%,transparent)}fieldset label.tier-sensitive:hover{background:color-mix(in oklch,var(--t3) 11%,transparent)}
 button,.action-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:auto;min-height:44px;padding:0 16px;margin:0;font-size:.92rem;font-weight:650;white-space:nowrap;text-decoration:none}button.approve{background:var(--ok-btn);border-color:var(--ok-btn);color:#fff;font-weight:750}button.approve:hover{filter:brightness(.94)}button.secondary,.action-btn{background:var(--surface);color:var(--pico-color);border:1px solid var(--line)}button.secondary:hover,.action-btn:hover{background:var(--surface-2)}button.deny{background:transparent;color:var(--bad);border:1px solid var(--bad-line)}button.deny:hover{background:var(--bad-bg)}.stub button.deny{color:var(--pico-color);border-color:var(--line);font-weight:600}.stub button.deny:hover{background:var(--surface-2);border-color:color-mix(in oklch,var(--pico-color) 24%,var(--line))}form[data-busy]{opacity:.55}
 .ib{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:0 6px;border:0;background:transparent;color:var(--pico-muted-color);font:650 .8rem var(--pico-font-family-monospace);border-radius:.4rem;text-decoration:none}.ib:hover{background:var(--surface-2);color:var(--pico-color)}.ib.revoke:hover,.ib.del:hover{color:var(--bad)}form:has(>.ib){display:contents}
 .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.stub button{flex:1;min-height:48px;font-size:.98rem}.stub button:first-child{flex:1.6}
@@ -440,7 +441,10 @@ const span = (ms: number) =>
     : ms % 3_600_000 === 0
       ? `${ms / 3_600_000}h`
       : `${Math.round(ms / 60_000)}m`
-const level = (item: string) => (/\.full$|:rw$/.test(item) ? 'RW' : /\.read$|^folder:/.test(item) ? 'R' : '')
+const level = (item: string) => {
+  const { base } = parseItem(item)
+  return /\.full$|:rw$/.test(base) ? 'RW' : /\.read$|^folder:/.test(base) ? 'R' : ''
+}
 // An address without its scheme; a service under a parent's address shows only what follows it, marked as a child.
 const addr = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 const under = (full: string, parent?: string) => (parent && full.startsWith(parent) ? full.slice(parent.length) : full)
@@ -484,7 +488,9 @@ export function agents(
   }
   const itemIcon = (i: Card['items'][number]): [icon: string, label: string] => {
     if (i.kind === 'service')
-      return i.item.endsWith('.full') ? ['service-rw', 'Service (read/write)'] : ['service', 'Service (read)']
+      return parseItem(i.item).base.endsWith('.full')
+        ? ['service-rw', 'Service (read/write)']
+        : ['service', 'Service (read)']
     if (i.kind === 'folder')
       return i.item.endsWith(':rw') ? ['folder-rw', 'Folder (read/write)'] : ['folder', 'Folder (read-only)']
     if (i.kind === 'site') return ['site', 'Network site']
@@ -502,7 +508,7 @@ export function agents(
   }
   const isPrivate = (kind: string, item: string) =>
     kind === 'service'
-      ? services[item.replace(/\.(read|full)$/, '')]?.auth.type !== 'none'
+      ? services[parseItem(item).base.replace(/\.(read|full)$/, '')]?.auth.type !== 'none'
       : ['folder', 'ssh', 'browser', 'secret'].includes(kind)
   const isWeb = (kind: string, reach: string[]) => kind === 'site' || (kind === 'ext' && reach.length > 1)
   // Self-reported identity and what speaker itself knows stay on separate, labelled lines.
@@ -556,7 +562,7 @@ export function agents(
   }
 
   const end = (g: { expiresAt: string | null }) => (g.expiresAt ? Date.parse(g.expiresAt) : Number.POSITIVE_INFINITY)
-  const sid = (g: Grant) => g.item.replace(/\.(read|full)$/, '')
+  const sid = (g: Grant) => parseItem(g.item).base.replace(/\.(read|full)$/, '')
   const agentBlock = (a: View['agents'][number]) => {
     const mine = grants.filter((g) => g.subject === a.id).sort((x, y) => end(x) - end(y))
     const open = sessions.filter((s) => s.agent === a.id)

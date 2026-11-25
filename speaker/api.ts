@@ -28,8 +28,15 @@ import {
 import { browserCommandSchema, browserUsage } from './browser.ts'
 import { catalogView, visibleServices } from './catalog.ts'
 import type { Approval, Request } from './engine.ts'
-import { type ErrorFields, itemForms, kindOf } from './items.ts'
+import { type ErrorFields, failing, itemForms, kindOf, parseItem, type Scope } from './items.ts'
 
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
 export type SpeakerApi = ReturnType<typeof agentApi>
 
 export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
@@ -610,7 +617,9 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
           agent = agentCaller(c),
           method = c.req.method,
           path = `/${parts.join('/')}`
-        let body: ReadableStream<Uint8Array> | string | null = ['GET', 'HEAD'].includes(method) ? null : c.req.raw.body
+        let body: ReadableStream<Uint8Array> | ArrayBuffer | string | null = ['GET', 'HEAD'].includes(method)
+          ? null
+          : c.req.raw.body
         const trimmed = (p: string) => p.replace(/\/+$/, '')
         const readPost = method === 'POST' && service.readPaths?.some((p) => trimmed(p) === trimmed(path))
         let write = !['GET', 'HEAD', 'OPTIONS'].includes(method) && !readPost
@@ -631,14 +640,62 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
           return agentError(c, 503, 'no_key', `${serviceId} has no key configured yet`, {
             tell_user: `The owner adds a key for ${serviceId} at ${core.baseOf(c)}/admin?section=services`,
           })
-        const gated = await gate(
-          c,
-          agent,
-          item,
-          write ? [item] : [`${serviceId}.full`, item],
-          `${method} ${serviceId}`,
-          `${method} ${detail ? `${path} · ${detail}` : path}`,
-        )
+        const covers = write ? [item] : [`${serviceId}.full`, item]
+        // Scoped grants on this service count only when the agent holds no unscoped one: the call must satisfy one of them.
+        const scoped = core.engine.held(agent.id, covers)
+          ? []
+          : core.engine
+              .grants(agent.id)
+              .filter(({ item }) => covers.includes(parseItem(item).base) && parseItem(item).conditions !== undefined)
+        let inScope: Approval | undefined
+        if (scoped.length) {
+          const scopes = scoped.map(({ item }) => core.scopeOf(item) as Scope)
+          const needsBody = scopes.some(({ fields }) => fields.some(({ src }) => src === 'body'))
+          const encoded = c.req.header('content-encoding')
+          if (needsBody && encoded && service.targets)
+            return agentError(
+              c,
+              403,
+              'denied',
+              'A strict service does not take a compressed body under a scoped grant',
+              {
+                item,
+                next: 'Resend the body uncompressed',
+              },
+            )
+          if (needsBody && !encoded && typeof body !== 'string' && !['GET', 'HEAD'].includes(method))
+            body = await c.req.arrayBuffer()
+          const text =
+            typeof body === 'string' ? body : body instanceof ArrayBuffer ? new TextDecoder().decode(body) : undefined
+          const query: Record<string, string> = {}
+          for (const [key, value] of incoming.searchParams) query[key] ??= value
+          const failures = scopes.map((scope, i) =>
+            failing(scope, {
+              method,
+              path,
+              query,
+              uses: scoped[i].uses,
+              mcp: service.mcp && method === 'POST',
+              body: text === undefined ? undefined : { json: parseJson(text) },
+            }),
+          )
+          inScope = scoped[failures.indexOf(undefined)]
+          if (!inScope)
+            return agentError(c, 403, 'denied', `outside ${parseItem(scoped[0].item).base}[…]: ${failures[0]}`, {
+              item,
+              next: 'Ask for a wider scope with POST /_speaker/requests',
+            })
+        }
+        const gated = inScope
+          ? { grant: inScope }
+          : await gate(
+              c,
+              agent,
+              item,
+              covers,
+              `${method} ${serviceId}`,
+              `${method} ${detail ? `${path} · ${detail}` : path}`,
+            )
         if (gated instanceof Response) return gated
         const { grant, asked } = gated
         const target = core.upstreamUrl(service, secret, parts, incoming.search)
@@ -652,7 +709,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
           .filter(Boolean)
         for (const name of [...headers.keys()])
           if (
-            /^(authorization|cookie|host|content-length|x-forwarded-.*|x-auth-request-.*|x-speaker-.*|speaker-.*|connection|keep-alive|proxy-authenticate|proxy-authorization|te|trailer|transfer-encoding|upgrade)$/i.test(
+            /^(authorization|cookie|host|content-length|x-forwarded-.*|x-auth-request-.*|x-speaker-.*|speaker-.*|x-http-method-override|x-http-method|x-method-override|connection|keep-alive|proxy-authenticate|proxy-authorization|te|trailer|transfer-encoding|upgrade)$/i.test(
               name,
             ) ||
             connectionHeaders.includes(name)

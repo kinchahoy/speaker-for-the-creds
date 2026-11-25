@@ -21,7 +21,20 @@ import {
   type Tier,
 } from './engine.ts'
 import { createBrowser } from './browser.ts'
-import { coversAny, durationNames, errorBody, type ErrorCode, type ErrorFields, itemForms, kindOf } from './items.ts'
+import {
+  coversAny,
+  durationNames,
+  errorBody,
+  type ErrorCode,
+  type ErrorFields,
+  itemForms,
+  kindOf,
+  mcpReadMethods,
+  parseItem,
+  parseScope,
+  phrase,
+  type Scope,
+} from './items.ts'
 import { createJump } from './jump.ts'
 import { createCa, createProxy, type ProxySecret, Refusal } from './proxy.ts'
 import { addSubscription, removeSubscription, sendPush, vapidKeys } from './push.ts'
@@ -59,19 +72,6 @@ const durationSchema = z.enum(durationNames).default('2h')
 const adminDurationSchema = z.enum([...durationSchema.unwrap().options, 'permanent']).default('2h')
 const requestLifetime = 2 * 3600_000
 const agentIdleLimit = 7 * 86_400_000
-// MCP JSON-RPC methods that only read or manage the protocol session; tools/call is classified per tool.
-const mcpReadMethods = new Set([
-  'initialize',
-  'ping',
-  'tools/list',
-  'resources/list',
-  'resources/templates/list',
-  'resources/read',
-  'prompts/list',
-  'prompts/get',
-  'completion/complete',
-  'logging/setLevel',
-])
 const authSchema = z.discriminatedUnion('type', [
   // A keyless service (a remote MCP server or API that needs no credential): speaker only gates and forwards.
   z.object({ type: z.literal('none') }),
@@ -110,6 +110,8 @@ export const serviceSchema = z.object({
   readPaths: z.array(z.string().startsWith('/')).optional(),
   // Streamable-HTTP MCP server: POST bodies are classified by JSON-RPC method and tool annotations.
   mcp: z.boolean().optional(),
+  // Dotted field names that name who or what a call acts on (`to`, `entity_id`): a scoped `.full` grant must mention each or they must be absent.
+  targets: z.array(z.string().regex(/^[\w.-]+$/)).optional(),
 })
 const itemSchema = z
   .string()
@@ -651,7 +653,65 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   const catalogOf = (agentId: string) => connections.get(agentById(agentId)?.host ?? '')?.catalog
   const secretHosts = (name: string) => (Object.hasOwn(ownerSecrets(), name) ? ownerSecrets()[name].hosts : [])
   const serviceItem = (item: string) => {
-    return kindOf(item) === 'service' ? { id: item.slice(0, -5), write: item.endsWith('.full') } : undefined
+    const { base } = parseItem(item)
+    return kindOf(item) === 'service' ? { id: base.slice(0, -5), write: base.endsWith('.full') } : undefined
+  }
+  // The conditions of a scoped item checked against its service or secret; throws what is wrong with them. A scoped
+  // `.full` grant on a service with `targets` also gets every target it does not mention as must-be-absent.
+  const scopeOf = (item: string): Scope | undefined => {
+    const { base, conditions } = parseItem(item)
+    if (conditions === undefined) return undefined
+    const scope = parseScope(conditions)
+    if (typeof scope === 'string') throw new Error(scope)
+    if (kindOf(base) === 'secret') {
+      const owned = secretHosts(base.slice('secret:'.length))
+      const stray = scope.hosts?.find((host) => !owned.includes(host))
+      if (scope.fields.length || scope.tools || scope.max !== undefined)
+        throw new Error('a secret takes only host= and paths')
+      if (stray) throw new Error(`host ${stray} is not one of the secret's hosts: ${owned.join(', ')}`)
+      return scope
+    }
+    const { id, write } = serviceItem(base) as { id: string; write: boolean }
+    const service = services[id]
+    if (scope.hosts) throw new Error('host= is for secrets')
+    if (!service.mcp && (scope.tools || scope.fields.some((f) => f.src === 'arg')))
+      throw new Error('tool= and arg. are for MCP services')
+    if (write && service.targets) {
+      scope.strict = service.targets.filter((path) => !scope.fields.some((f) => f.path === path))
+      for (const path of scope.strict)
+        scope.fields.push({ src: service.mcp ? 'arg' : 'body', path, op: 'absent', values: [], implied: true })
+    }
+    return scope
+  }
+  const scopeRefusal = (item: string): Refused | undefined => {
+    try {
+      scopeOf(item)
+    } catch (error) {
+      return {
+        message: `${item} is refused: ${(error as Error).message}`,
+        next: 'Read "Asking for a narrow scope" in the speaker skill, or GET /_speaker/help',
+      }
+    }
+  }
+  // The card's lines for a scoped item: where, fields, limits and (strict services) what is refused outright.
+  const scopeText = (item: string) => {
+    const scope = scopeOf(item)
+    if (!scope) return ''
+    const where = [
+      ...scope.where.map((w) => `${w.method ? `${w.method} ` : ''}/${w.segs.join('/')}`),
+      ...(scope.hosts ? [`hosts ${scope.hosts.join(', ')}`] : []),
+      ...(scope.tools ? [`tools ${scope.tools.join(', ')}`] : []),
+    ]
+    const fields = scope.fields.filter((f) => !f.implied).map((f) => `${f.src}.${f.path} ${phrase(f)}`)
+    return [
+      where.length && `where: ${where.join(' or ')}`,
+      fields.length && `fields: ${fields.join('; ')}`,
+      scope.max !== undefined && `limits: at most ${scope.max} calls`,
+      scope.strict?.length && `refused (strict): ${scope.strict.join(', ')}`,
+    ]
+      .filter(Boolean)
+      .map((line) => `\n${line}`)
+      .join('')
   }
   // Item kinds an agent may ask for: services, groups, secrets, SSH, folders and browser sites, plus what its sandbox
   // host enforces.
@@ -671,6 +731,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     message: `${item} is not something you can ask for. ${what} you can ask for: ${real.length ? real.join(', ') : 'none'}.`,
     next: 'GET /_speaker/catalog',
   })
+  const nameOf = (item: string) => parseItem(item).base.slice('secret:'.length)
   const unavailable = (why: string) => ({ to: 'unavailable', why }) as const
   // A wildcard over a whole top-level domain, such as *.com: approving it opens far more than one service.
   const broad = (hosts: string[]) => {
@@ -722,7 +783,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       validate: (item) => {
         const target = serviceItem(item)
         return target && Object.hasOwn(services, target.id) && credentialOf(target.id) !== undefined
-          ? undefined
+          ? scopeRefusal(item)
           : refuse(
               item,
               Object.keys(services)
@@ -745,9 +806,15 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
         const narrower = engine
           .grants(agentId)
           .find((g) => g.item.startsWith(`${id}:`) || (write && g.item === `${id}.read`))?.item
+        const unscoped =
+          service.targets && parseItem(item).conditions === undefined ? `no scope: all of ${id}` : undefined
         return {
-          ...(narrower ? { warning: `wider than held: ${narrower}`, wider: true } : {}),
-          text: `${write ? 'read and change' : 'read'} ${service.baseUrl}${service.mcp ? ' · MCP server' : ''}`,
+          ...(narrower
+            ? { warning: `wider than held: ${narrower}`, wider: true }
+            : unscoped
+              ? { warning: unscoped }
+              : {}),
+          text: `${write ? 'read and change' : 'read'} ${service.baseUrl}${service.mcp ? ' · MCP server' : ''}${scopeText(item)}`,
           // What `.read` lets through grows with the read paths and the MCP read-only tools.
           reach: [
             service.baseUrl,
@@ -762,16 +829,14 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       ...base,
       where: 'host',
       validate: (item) =>
-        Object.hasOwn(ownerSecrets(), item.slice('secret:'.length))
-          ? undefined
+        Object.hasOwn(ownerSecrets(), nameOf(item))
+          ? scopeRefusal(item)
           : refuse(item, Object.keys(ownerSecrets()), 'Secrets'),
       admission: (item) =>
-        Object.hasOwn(ownerSecrets(), item.slice('secret:'.length))
-          ? { to: 'ask' }
-          : unavailable(`there is no secret ${item.slice('secret:'.length)}`),
+        Object.hasOwn(ownerSecrets(), nameOf(item)) ? { to: 'ask' } : unavailable(`there is no secret ${nameOf(item)}`),
       // Granting a secret opens the hosts its value goes to.
       describe(item) {
-        const name = item.slice('secret:'.length)
+        const name = nameOf(item)
         const hosts = secretHosts(name)
         if (ownerSecrets()[name]?.release)
           return {
@@ -782,11 +847,16 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
             risk: 'secret',
           }
         return hosts.length
-          ? { text: `sent to ${hosts.join(', ')}`, reach: hosts, warning: broad(hosts), risk: 'secret' }
+          ? {
+              text: `sent to ${hosts.join(', ')}${scopeText(item)}`,
+              reach: hosts,
+              warning: broad(hosts),
+              risk: 'secret',
+            }
           : { text: 'not set up: it will do nothing', reach: [], risk: 'secret' }
       },
       // The sandbox host routes those hosts to speaker's proxy; it never hears the value.
-      snapshot: (item) => ({ hosts: secretHosts(item.slice('secret:'.length)) }),
+      snapshot: (item) => ({ hosts: secretHosts(nameOf(item)) }),
     },
     site: {
       ...base,
@@ -1076,9 +1146,19 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       .grants(agentId)
       .filter((grant) => grant.kind === 'secret')
       .flatMap((grant) => {
-        const name = grant.item.slice('secret:'.length),
+        const name = nameOf(grant.item),
           owned = Object.hasOwn(ownerSecrets(), name) ? ownerSecrets()[name] : undefined
-        return owned ? [{ ...owned, name, until: grant.expiresAt, placeholder: placeholderOf(agentId, name) }] : []
+        return owned
+          ? [
+              {
+                ...owned,
+                name,
+                until: grant.expiresAt,
+                placeholder: placeholderOf(agentId, name),
+                scope: scopeOf(grant.item),
+              },
+            ]
+          : []
       })
   // The proxy's certificate authority: made at first need, kept in the encrypted store.
   let authority: Promise<{ cert: string; key: string }> | undefined
@@ -1287,6 +1367,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     tally,
     listMcpTools,
     mcpAccess,
+    scopeOf,
     upstreamUrl,
     applyCredential,
     hostOf,

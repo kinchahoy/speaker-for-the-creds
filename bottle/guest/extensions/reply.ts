@@ -141,9 +141,13 @@ export const changeMessage = (change: GrantChange, active: string[]) => {
   ].join(" ");
 };
 
+/** A service or secret item may end in `[conditions]`; its name is what comes before. */
+const baseOf = (item: string) => item.replace(/\[.*\]$/s, "");
+
 /** One line for a granted item. `help` is the service notes from GET /_speaker/help/<service>, if any. */
-export const grantedLine = (item: string, catalog: CatalogView, expiresAt?: string, help = "") => {
-  const head = `Granted: ${item}${until(expiresAt)}`;
+export const grantedLine = (granted: string, catalog: CatalogView, expiresAt?: string, help = "") => {
+  const item = baseOf(granted);
+  const head = `Granted: ${granted}${until(expiresAt)}`;
   if (item.startsWith("site:")) return `${head}. Requests to ${item.slice(5)} now go through. Retry what failed.`;
   if (item.startsWith("secret:")) {
     const secret = catalog.secrets?.[item.slice(7)];
@@ -200,7 +204,7 @@ export const alreadyPendingText = (id: number | string) =>
 
 export const reply = (decision: Decision, catalog: CatalogView, help: Record<string, string> = {}) =>
   [
-    ...(decision.granted ?? []).map((item) => grantedLine(item, catalog, decision.expiresAt, help[item.replace(/\.(read|full)$/, "")])),
+    ...(decision.granted ?? []).map((item) => grantedLine(item, catalog, decision.expiresAt, help[baseOf(item).replace(/\.(read|full)$/, "")])),
     ...(decision.denied ?? []).map(deniedLine),
   ].join("\n") || "The owner answered but granted and denied nothing. Work without it.";
 

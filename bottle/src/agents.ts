@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { kindOf, type ItemKind } from "../../speaker/items.ts";
+import { kindOf, parseItem, type ItemKind } from "../../speaker/items.ts";
 import { type Table, transition } from "../../speaker/lifecycle.ts";
 import { localModelReady, type Config } from "./config.ts";
 import { boot, note, type Boot, type Guest, type Live } from "./sandbox.ts";
@@ -483,7 +483,7 @@ export class Agents {
     agent.live.secretHosts = this.#granted(agent, "secret")
       .filter(({ hosts }) => hosts?.length)
       .map(({ item, hosts, expiresAt }) => ({
-        name: refOf(item),
+        name: refOf(parseItem(item).base),
         hosts: secretHosts.parse(hosts),
         expiresAt,
       }));

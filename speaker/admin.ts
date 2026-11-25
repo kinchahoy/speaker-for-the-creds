@@ -425,6 +425,7 @@ self.addEventListener('notificationclick', (e) => {
       write: input.write,
       readPaths: input.readPaths.length ? input.readPaths : undefined,
       mcp: input.mcp ? true : undefined,
+      targets: core.services[input.id]?.targets,
     })
     if (input.secret && !parent) {
       core.unlocked().vault.services[input.id] = input.secret
