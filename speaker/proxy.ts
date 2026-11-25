@@ -17,7 +17,7 @@ import { isIP, type Socket } from 'node:net'
 import 'reflect-metadata'
 import * as x509 from '@peculiar/x509'
 import { z } from 'zod'
-import { coversAny, failing, type Scope } from './items.ts'
+import { coversAny } from './items.ts'
 
 // `Proxy-Authorization: Basic base64(<user>:<token>)`; the user part is ignored, so the token is all after the first colon.
 const basicPassword = z
@@ -33,8 +33,7 @@ const exportKey = (key: CryptoKey) => KeyObject.from(key).export({ type: 'pkcs8'
 const year = 365 * 86_400_000
 
 export type Ca = { cert: string; key: string }
-// A `scope` limits the grant to the hosts and paths it names.
-export type ProxySecret = { value: string; hosts: string[]; placeholder: string; scope?: Scope }
+export type ProxySecret = { value: string; hosts: string[]; placeholder: string }
 export class Refusal extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -133,17 +132,13 @@ export function createProxy(hooks: ProxyHooks): Server {
       hooks.log(event, { agent, host, method: req.method, path, status, reason: message })
       res.writeHead(status, { 'content-type': 'text/plain', connection: 'close' }).end(`${message}\n`)
     }
-    const covering = hooks.secrets(agent).filter(({ hosts }) => coversAny(hosts, host))
-    if (!covering.length)
+    const secrets = hooks.secrets(agent).filter(({ hosts }) => coversAny(hosts, host))
+    if (!secrets.length)
       return answer(
         403,
         `speaker: your access to ${host} ended (revoked or expired). Check GET /_speaker/catalog.`,
         'secret_proxy_refused',
       )
-    const failures = covering.map(({ scope }) => scope && failing(scope, { method: req.method ?? 'GET', path, host }))
-    const secrets = covering.filter((_, i) => !failures[i])
-    if (!secrets.length)
-      return answer(403, `speaker: outside your scoped secret grant: ${failures.find(Boolean)}`, 'secret_proxy_refused')
     const headers: OutgoingHttpHeaders = { ...req.headers, host: port === '443' ? host : `${host}:${port}` }
     for (const name of ['connection', 'proxy-connection', 'proxy-authorization', 'keep-alive', 'upgrade'])
       delete headers[name]

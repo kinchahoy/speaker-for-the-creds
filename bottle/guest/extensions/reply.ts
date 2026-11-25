@@ -141,7 +141,7 @@ export const changeMessage = (change: GrantChange, active: string[]) => {
   ].join(" ");
 };
 
-/** A service or secret item may end in `[conditions]`; its name is what comes before. */
+/** A service item may end in `[conditions]`; its name is what comes before. */
 const baseOf = (item: string) => item.replace(/\[.*\]$/s, "");
 
 /** One line for a granted item. `help` is the service notes from GET /_speaker/help/<service>, if any. */

@@ -33,7 +33,7 @@ export const itemForms = [
   'group:<name>',
   'browser:<site>',
 ]
-// A service or secret item may end in `[<conditions>]` (see parseScope); everything that keys on the kind or the name uses `base`.
+// A service item may end in `[<conditions>]` (see parseScope); everything that keys on the kind or the name uses `base`.
 export const parseItem = (item: string) => {
   const match = /^([^[]*)\[(.*)\]$/s.exec(item)
   return { base: match ? match[1] : item, conditions: match?.[2] }
@@ -41,7 +41,7 @@ export const parseItem = (item: string) => {
 export const kindOf = (item: string) => {
   const { base, conditions } = parseItem(item)
   const kind = (Object.entries(itemPatterns) as [ItemKind, RegExp][]).find(([, pattern]) => pattern.test(base))?.[0]
-  return conditions === undefined || kind === 'service' || kind === 'secret' ? kind : undefined
+  return conditions === undefined || kind === 'service' ? kind : undefined
 }
 
 // How long a request may ask for; the owner may also grant `permanent`.
@@ -93,78 +93,49 @@ export const mcpReadMethods = new Set([
   'logging/setLevel',
 ])
 
-// Conditions: space-separated tokens, double quotes group a value with spaces. `[METHOD] /path/*/**` (any one path
-// token), `host=a,b` (secrets), `tool=a,b` (MCP), `max=N`, and `body.x`, `query.x`, `arg.x` (MCP tool arguments) with
-// `=v1,v2`, `="exact"`, `<=N`, `>=N`, `=!` (must be absent) or `=*` (anything).
-export type Field = {
-  src: 'body' | 'query' | 'arg'
-  path: string
-  op: '=' | '<=' | '>=' | 'absent' | 'any'
-  values: string[]
-  implied?: true
-}
+// Conditions: space-separated tokens. `[METHOD] /path/*/**` (any one path token), `tool=a,b` (MCP), `max=N`, and
+// `body.x`, `query.x`, `arg.x` (MCP tool arguments) with `=v1,v2`, `=!` (must be absent) or `=*` (anything).
+export type Field = { src: 'body' | 'query' | 'arg'; path: string; op: '=' | 'absent' | 'any'; values: string[] }
 export type Scope = {
   where: { method?: string; segs: string[] }[]
-  hosts?: string[]
   tools?: string[]
   max?: number
   fields: Field[]
-  strict?: string[]
 }
 export const parseScope = (text: string): Scope | string => {
   const scope: Scope = { where: [], fields: [] }
   let method: string | undefined
-  for (const token of text.match(/(?:[^\s"]|"[^"]*")+/g) ?? []) {
+  for (const token of text.split(/\s+/).filter(Boolean)) {
     let m: RegExpExecArray | null
     if (/^(GET|POST|PUT|PATCH|DELETE)$/.test(token) && !method) method = token
     else if (token.startsWith('/') && [-1, token.length - 2].includes(token.indexOf('**'))) {
       scope.where.push({ method, segs: token.slice(1).split('/') })
       method = undefined
     } else if (method) return `${method} must be followed by a path`
-    else if ((m = /^(host|tool)=([^\s",]+(?:,[^\s",]+)*)$/.exec(token)))
-      scope[m[1] === 'host' ? 'hosts' : 'tools'] = m[2].split(',')
+    else if ((m = /^tool=([^\s,]+(?:,[^\s,]+)*)$/.exec(token))) scope.tools = m[1].split(',')
     else if ((m = /^max=(\d+)$/.exec(token))) scope.max = Number(m[1])
-    else if ((m = /^(body|query|arg)\.([^\s"=<>]+)(<=|>=|=)(.+)$/.exec(token))) {
-      const [, src, path, sign, value] = m,
-        quoted = /^"[^"]*"$/.exec(value)
-      const list = quoted ? [value.slice(1, -1)] : value.split(',')
-      const op = quoted || sign !== '=' || !['!', '*'].includes(value) ? sign : value === '!' ? 'absent' : 'any'
-      if (op !== '=' && op !== 'absent' && op !== 'any' && list.length !== 1) return `${token}: ${op} takes one value`
-      scope.fields.push({ src, path, op, values: list } as Field)
+    else if ((m = /^(body|query|arg)\.([^\s=<>]+)=(.+)$/.exec(token))) {
+      const [, src, path, value] = m
+      const op = value === '!' ? 'absent' : value === '*' ? 'any' : '='
+      scope.fields.push({ src, path, op, values: value.split(',') } as Field)
     } else return `unknown condition ${token}`
   }
   if (method) return `${method} must be followed by a path`
-  return scope.where.length || scope.hosts || scope.tools || scope.max !== undefined || scope.fields.length
+  return scope.where.length || scope.tools || scope.max !== undefined || scope.fields.length
     ? scope
     : 'empty conditions'
 }
 export const phrase = ({ op, values }: Field) =>
-  op === '='
-    ? `one of ${values.join(', ')}`
-    : op === 'absent'
-      ? 'absent'
-      : op === 'any'
-        ? 'anything or absent'
-        : `${op} ${values[0]}`
+  op === '=' ? `one of ${values.join(', ')}` : op === 'absent' ? 'absent' : 'anything or absent'
 
 const scalar = (value: unknown) => ['string', 'number', 'boolean'].includes(typeof value)
 const holds = ({ op, values }: Field, present: boolean, value: unknown) => {
   if (op === 'any') return true
   if (op === 'absent') return !present
-  if (!present) return false
-  if (op === '=')
-    return (
-      (Array.isArray(value) ? value.length > 0 : true) &&
-      [value].flat().every((v) => scalar(v) && values.includes(String(v)))
-    )
-  if (!scalar(value)) return false
-  const [a, b] = [String(value), values[0]]
-  const date = /^\d{4}-\d\d-\d\d/
-  if (date.test(a) && date.test(b))
-    return op === '<=' ? a.slice(0, 10) <= b.slice(0, 10) : a.slice(0, 10) >= b.slice(0, 10)
-  const [x, y] = [Number(a), Number(b)]
   return (
-    a.trim() !== '' && b.trim() !== '' && Number.isFinite(x) && Number.isFinite(y) && (op === '<=' ? x <= y : x >= y)
+    present &&
+    (Array.isArray(value) ? value.length > 0 : true) &&
+    [value].flat().every((v) => scalar(v) && values.includes(String(v)))
   )
 }
 // A dotted path is walked with hasOwn; array indexes are not supported. A query name is one key.
@@ -188,7 +159,6 @@ const pathMatches = (segs: string[], path: string) => {
 export type Call = {
   method: string
   path: string
-  host?: string
   uses?: number
   query?: Record<string, string>
   // The parsed JSON body: `{ json: undefined }` when it is not JSON; absent when there is no body or it is not checked.
@@ -203,7 +173,7 @@ export const failing = (scope: Scope, call: Call): string | undefined => {
     !scope.where.some((w) => (!w.method || w.method === call.method) && pathMatches(w.segs, call.path))
   )
     return `${call.method} ${call.path} is not an allowed path`
-  if (scope.hosts && !coversAny(scope.hosts, call.host ?? '')) return `host must be one of ${scope.hosts.join(', ')}`
+  if ((scope.tools || scope.fields.some((f) => f.src === 'arg')) && !call.mcp) return 'tool= and arg. need an MCP call'
   const bad = (src: Field['src'], root: unknown) => {
     for (const field of scope.fields.filter((f) => f.src === src)) {
       const [present, value] = lookup(field, root)

@@ -844,7 +844,7 @@ test('approval cards reflect 3-tier defaults, config overrides, clean icons, and
 test('the condition checker: where, fields, MCP tools and arguments, limits, and what a scope refuses to parse', () => {
   const parse = (text: string) => parseScope(text) as Scope
   const json = (value: unknown) => ({ json: value })
-  const mail = parse('tool=search,send arg.labels=2026Job arg.limit<=50 arg.to=!')
+  const mail = parse('tool=search,send arg.labels=2026Job arg.to=!')
   const rpc = (name: string, args: unknown, method = 'tools/call'): Call => ({
     method: 'POST',
     path: '/',
@@ -858,19 +858,6 @@ test('the condition checker: where, fields, MCP tools and arguments, limits, and
     ['encoded slash', parse('/a/**'), { method: 'GET', path: '/a/b%2Fc' }, 'path has encoded / \\ or .'],
     ['query one of', parse('query.q=x,y'), { method: 'GET', path: '/', query: { q: 'y' } }, undefined],
     ['query missing', parse('query.q=x,y'), { method: 'GET', path: '/', query: {} }, 'query.q must be one of x, y'],
-    ['body number', parse('body.n<=5'), { method: 'POST', path: '/', body: json({ n: 6 }) }, 'body.n must be <= 5'],
-    [
-      'body dates',
-      parse('body.d>=2026-01-01'),
-      { method: 'POST', path: '/', body: json({ d: '2026-03-04T10:00' }) },
-      undefined,
-    ],
-    [
-      'body not a number',
-      parse('body.n<=5'),
-      { method: 'POST', path: '/', body: json({ n: 'many' }) },
-      'body.n must be <= 5',
-    ],
     [
       'body absent',
       parse('body.cc=!'),
@@ -892,14 +879,15 @@ test('the condition checker: where, fields, MCP tools and arguments, limits, and
       { method: 'POST', path: '/', body: json({ t: { a: 1 } }) },
       'body.t must be one of a',
     ],
-    ['dotted path', parse('body.a.b="x y"'), { method: 'POST', path: '/', body: json({ a: { b: 'x y' } }) }, undefined],
+    ['dotted path', parse('body.a.b=x'), { method: 'POST', path: '/', body: json({ a: { b: 'x' } }) }, undefined],
     ['inherited key is absent', parse('body.toString=*'), { method: 'POST', path: '/', body: json({}) }, undefined],
     ['body not JSON', parse('body.a=1'), { method: 'POST', path: '/', body: json(undefined) }, 'body must be JSON'],
     ['GET has no body to check', parse('body.a=1'), { method: 'GET', path: '/' }, undefined],
-    ['tool and args pass', mail, rpc('search', { labels: '2026Job', limit: 10 }), undefined],
+    ['tool and args pass', mail, rpc('search', { labels: '2026Job' }), undefined],
+    ['tool= on a non-MCP call', mail, { method: 'GET', path: '/' }, 'tool= and arg. need an MCP call'],
     ['other tool', mail, rpc('delete', {}), 'tool must be one of search, send'],
     ['arg wrong', mail, rpc('search', { labels: 'Other' }), 'arg.labels must be one of 2026Job'],
-    ['arg must be absent', mail, rpc('send', { labels: '2026Job', limit: 1, to: 'x' }), 'arg.to must be absent'],
+    ['arg must be absent', mail, rpc('send', { labels: '2026Job', to: 'x' }), 'arg.to must be absent'],
     [
       'other MCP method',
       mail,
@@ -912,15 +900,14 @@ test('the condition checker: where, fields, MCP tools and arguments, limits, and
       mail,
       {
         ...rpc('x', {}),
-        body: json([rpc('search', { labels: '2026Job', limit: 1 }).body?.json, rpc('delete', {}).body?.json]),
+        body: json([rpc('search', { labels: '2026Job' }).body?.json, rpc('delete', {}).body?.json]),
       },
       'tool must be one of search, send',
     ],
     ['max reached', parse('max=2'), { method: 'GET', path: '/', uses: 2 }, 'max=2 calls reached'],
-    ['host', parse('host=a.com'), { method: 'GET', path: '/', host: 'b.com' }, 'host must be one of a.com'],
   ]
   for (const [name, scope, call, want] of rows) assert.equal(failing(scope, call), want, name)
-  for (const bad of ['', 'GET', 'nonsense', '/a/**/b', 'max=x', 'body.a<=1,2', 'body.a'])
+  for (const bad of ['', 'GET', 'nonsense', '/a/**/b', 'max=x', 'body.a', 'host=a.com', 'body.n<=5'])
     assert.equal(typeof parseScope(bad), 'string', `refuses ${JSON.stringify(bad)}`)
 })
 

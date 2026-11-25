@@ -653,17 +653,6 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
           const scopes = scoped.map(({ item }) => core.scopeOf(item) as Scope)
           const needsBody = scopes.some(({ fields }) => fields.some(({ src }) => src === 'body'))
           const encoded = c.req.header('content-encoding')
-          if (needsBody && encoded && service.targets)
-            return agentError(
-              c,
-              403,
-              'denied',
-              'A strict service does not take a compressed body under a scoped grant',
-              {
-                item,
-                next: 'Resend the body uncompressed',
-              },
-            )
           if (needsBody && !encoded && typeof body !== 'string' && !['GET', 'HEAD'].includes(method))
             body = await c.req.arrayBuffer()
           const text =

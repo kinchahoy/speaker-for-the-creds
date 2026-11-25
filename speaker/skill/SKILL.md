@@ -39,11 +39,11 @@ A service call with `Speaker-Wait: 60` asks the owner for you. For several items
 
 ## Asking for a narrow scope
 
-A service or secret item may end in `[conditions]`; ask for the narrowest that does the task. Tokens are space-separated (quote values with spaces): `[METHOD] /path/*/**`, `host=a,b`, `tool=a,b`, `max=N`, and `body.x`, `query.x`, `arg.x` with `=v1,v2`, `<=N`, `>=N`, `=!` (absent). A call outside the scope answers `denied` naming the condition; ask again with a wider one.
+A service item may end in `[conditions]`; ask for the narrowest that does the task. Tokens are space-separated: `[METHOD] /path/*/**`, `tool=a,b`, `max=N`, and `body.x`, `query.x`, `arg.x` with `=v1,v2`, `=!` (absent) or `=*` (anything). A call outside the scope answers `denied` naming the condition; ask again with a wider one.
 
 - MCP: `mail.full[tool=search,send arg.labels=2026Job arg.to=!]`
 - REST: `notes.full[POST /lists/*/items body.list=shopping max=20]`
-- Secret: `secret:GH[host=api.github.com GET /repos/me/app/**]`
+- Paths and query: `notes.read[GET /vault/projects/** query.format=json]`
 
 ## Folders and SSH
 
