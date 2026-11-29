@@ -372,10 +372,11 @@ export class Agents {
       if (!awaitGrant) await pi.start(guest);
     } catch (error) {
       note(live, `Pi start failed: ${(error as Error).message}`);
-      this.#move(agent, "fail");
+      if (agent.state === "starting") this.#move(agent, "fail"); // a stop during the launch already owns the agent
       await this.close(agent).catch(() => undefined); // the launch error is the one the owner needs
       throw error;
     }
+    if (agent.state !== "starting") return agent; // a stop during the launch already owns the agent
     this.#move(agent, awaitGrant ? "wait" : "ready");
     // The grant may have come in a snapshot while the agent was still starting.
     this.#startWhenGranted(agent);
@@ -394,8 +395,8 @@ export class Agents {
     // Pi can exit on its own (a crash, /quit) and then reports nothing, so an agent would stay busy forever: check, and say so.
     agent.timers.add(
       setInterval(async () => {
-        if ((agent.state !== "idle" && agent.state !== "busy") || agent.jobs.restart || agent.lastMessage === piExited) return;
-        if (await pi.running(guest).catch(() => true)) return;
+        const watching = () => (agent.state === "idle" || agent.state === "busy") && !agent.jobs.restart && agent.lastMessage !== piExited;
+        if (!watching() || (await pi.running(guest).catch(() => true)) || !watching()) return; // a restart or close during the await owns the agent
         note(live, "Pi exited");
         agent.lastMessage = piExited;
         this.#move(agent, "rest");
