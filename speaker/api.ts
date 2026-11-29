@@ -26,18 +26,11 @@ import {
   requestSchema,
   same,
 } from './core.ts'
-import { browserCommandSchema, browserUsage } from './browser.ts'
+import { browserCommandSchema, browserUsage, parseJson } from './browser.ts'
 import { catalogView, visibleServices } from './catalog.ts'
 import type { Approval, Request } from './engine.ts'
 import { type ErrorFields, failing, itemForms, kindOf, parseItem, type Scope } from './items.ts'
 
-const parseJson = (text: string): unknown => {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return undefined
-  }
-}
 export type SpeakerApi = ReturnType<typeof agentApi>
 
 export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {

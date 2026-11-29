@@ -73,8 +73,8 @@ const inputSchema = z.discriminatedUnion('type', [
   }),
 ])
 
-// The live view page's messages: anything that is not JSON is dropped like any other unknown input.
-const parseJson = (text: string): unknown => {
+// Messages that are not JSON are dropped like any other unknown input.
+export const parseJson = (text: string): unknown => {
   try {
     return JSON.parse(text)
   } catch {

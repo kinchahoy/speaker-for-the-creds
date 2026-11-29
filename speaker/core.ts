@@ -263,7 +263,6 @@ export type Agent = Usage & {
   // A revoked agent stays in the map as a tombstone, so its token keeps answering `denied` rather than `enroll`
   // until speaker restarts. Everything else reads enrolled agents only (agentById, enrolled).
   status: 'enrolled' | 'revoked'
-  revokedAt?: number
   tokenHash: string
   label: string
   // The task title its sandbox host reported (see identityFields); kept in memory only.
@@ -1234,7 +1233,6 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     const agent = agentById(id)
     if (!agent) throw new HTTPException(404, { message: 'Agent not found' })
     agent.status = 'revoked'
-    agent.revokedAt = Date.now()
     engine.endSubject(id)
     audit('agent_revoked', { agent: id, label: agent.label })
   }
@@ -1288,7 +1286,6 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     hosts,
     agents,
     agentById,
-    enrolled,
     agentByToken,
     resolveAgent,
     engine,
@@ -1322,7 +1319,6 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     sendTestPush,
     syncJump,
     snapshot,
-    serviceItem,
     allowedKinds,
     coverFor,
     secretGrants,
@@ -1334,12 +1330,10 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     scopeOf,
     upstreamUrl,
     applyCredential,
-    hostOf,
     hostGrant,
     registerHost,
     ownerConfig,
     saveConfig,
-    peerOf,
     sourceOf,
     baseOf,
     enforcementOf,

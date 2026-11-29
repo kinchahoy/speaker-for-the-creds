@@ -2,7 +2,7 @@
 // Agents panel, confirmations and form posts. The panel updates via SSE (with a 30s fallback) and is morphed
 // (idiomorph), so open disclosures and focus stay.
 import { html, raw } from 'hono/html'
-import { type Group, identityFields, type LogEntry, type Service, type View } from './core.ts'
+import { type Group, identityFields, type LogEntry, plural, type Service, type View } from './core.ts'
 import { parseItem } from './items.ts'
 import { type BrowserSite, brokerMissing, lifetimes } from './browser.ts'
 import type { SshSetup } from './jump.ts'
@@ -420,7 +420,6 @@ const idLine = (from: 'self' | 'known', values: Partial<Record<keyof typeof iden
     .filter(([field, spec]) => spec.from === from && values[field as keyof typeof identityFields])
     .map(([field, spec]) => `${spec.say} ${values[field as keyof typeof identityFields]}`)
     .join(' · ')}`
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const time = (ms: number) => new Date(ms).toISOString().replace('T', ' ').slice(0, 16)
 // A local-time stamp the page script rewrites: a bare duration with `rel` (the hover title's prefix), else a 24-hour
 // clock (`short`: with the date when not today; 'time': clock only; `rep`: the minute dimmed as repeated).
@@ -859,7 +858,7 @@ export function setup({
     html`<div class="keyline"><input readonly value="${line}" aria-label="Line for authorized_keys" spellcheck="false" data-1p-ignore><button type="button" class="secondary" data-copy="${line}">Copy</button><button type="button" class="secondary" data-copy="echo '${line}' >> ~/.ssh/authorized_keys">Copy as command</button></div>`
   const picked = sshTarget && ssh.targets[sshTarget]
   const targetForm = html`<form method="post" action="/admin/ssh/targets/add">${input('alias', 'Name (agents ask for ssh:NAME)')}${input('host', 'Host name or address')}${input('account', 'Account (a limited login, not root)')}<label data-root hidden><input type="checkbox" name="confirmRoot"> I understand: root has no limits</label><details class="sub-details"><summary>Advanced</summary>${input('port', 'SSH port', 'number', '22')}${input('from', 'Addresses speaker connects from (blank: detected)')}${input('sftp', 'sftp-server path (blank: probed)')}</details><button>Add target and pin its host key</button></form>`
-  const sshPanel = html`${ssh.error ? html`<p class="warn" role="alert">${ssh.error}</p>` : ''}${ssh.note ? html`<p role="status"><mark>${ssh.note}</mark></p>` : ''}${ssh.publicKey ? keyLine(`from="${targets[0]?.[1].from ?? "<speaker's address>"}",restrict ${ssh.publicKey}`) : ''}${picked && sshTarget ? html`<article><h3>${sshTarget}</h3>${keyLine(picked.line)}<p><small>Host key <code>${picked.fingerprint}</code>${picked.sftp ? html` · sftp-server <code>${picked.sftp}</code>` : ''}</small></p><form method="post" action="/admin/ssh/targets/from" class="actions">${hidden('alias', sshTarget)}${input('from', 'Addresses speaker connects from (comma-separated)', 'text', picked.from)}<button class="secondary">Save addresses</button></form></article>` : ''}${sshRows.length ? html`<div>${sshRows}</div>` : ''}${
+  const sshPanel = html`${ssh.note ? html`<p role="status"><mark>${ssh.note}</mark></p>` : ''}${ssh.publicKey ? keyLine(`from="${targets[0]?.[1].from ?? "<speaker's address>"}",restrict ${ssh.publicKey}`) : ''}${picked && sshTarget ? html`<article><h3>${sshTarget}</h3>${keyLine(picked.line)}<p><small>Host key <code>${picked.fingerprint}</code>${picked.sftp ? html` · sftp-server <code>${picked.sftp}</code>` : ''}</small></p><form method="post" action="/admin/ssh/targets/from" class="actions">${hidden('alias', sshTarget)}${input('from', 'Addresses speaker connects from (comma-separated)', 'text', picked.from)}<button class="secondary">Save addresses</button></form></article>` : ''}${sshRows.length ? html`<div>${sshRows}</div>` : ''}${
     targets.length
       ? html`<details><summary>Add a target</summary>${targetForm}</details><details ${raw(sshShare ? 'open' : '')}><summary>Add a share</summary><form method="post" action="/admin/ssh/shares/save">${input('name', 'Name (agents ask for folder:NAME)')}${select(
           'target',

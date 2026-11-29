@@ -328,7 +328,7 @@ self.addEventListener('notificationclick', (e) => {
         }),
       )
       const owned = core.ownerConfig.secrets
-      const ssh = core.jump.setup(c.req.query('sshError'), c.req.query('sshNote'))
+      const ssh = core.jump.setup(c.req.query('sshNote'))
       const data = {
         services: core.services,
         keyed: new Set(Object.keys(core.services).filter((id) => core.credentialOf(id) !== undefined)),
@@ -375,8 +375,7 @@ self.addEventListener('notificationclick', (e) => {
     core.audit('push_tested')
     return c.body(null, 204)
   })
-  // The older inbox and active panels poll the same one.
-  admin.get('/panel/:name{inbox|active|agents}', (c) => c.html(panel(core.view())))
+  admin.get('/panel/agents', (c) => c.html(panel(core.view())))
   const fields = async (c: Context) => await c.req.parseBody({ all: true })
   // An htmx request (the Agents tab's forms) gets the refreshed panel at once; a plain form post gets the redirect.
   const redirect = (c: Context) => {

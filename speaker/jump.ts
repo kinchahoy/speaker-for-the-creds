@@ -10,6 +10,7 @@ import { createRequire } from 'node:module'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import type { Context, Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
 import ssh2, {
   type Attributes,
   type Client,
@@ -53,10 +54,11 @@ const settingsSchema = z.object({
 export type Target = z.infer<typeof targetSchema>
 export type Share = z.infer<typeof shareSchema>
 
-class SetupError extends Error {}
-const parsed = <T>(result: z.ZodSafeParseResult<T>) => {
-  if (!result.success) throw new SetupError(result.error.issues[0].message)
-  return result.data
+// A refusal the owner reads on Setup: app.onError (server.ts) redirects an admin POST's 400 back there.
+class SetupError extends HTTPException {
+  constructor(message: string) {
+    super(400, { message })
+  }
 }
 const sh = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`)
 const targetOf = (item: string) => /^ssh:([a-zA-Z0-9_-]+)$/.exec(item)?.[1]
@@ -270,7 +272,7 @@ export async function createJump(env: Env) {
     return { home: value('home') ?? '', sudo: lines.includes('sudo=yes'), sftp: value('sftp') }
   }
   async function recheck(form: Record<string, unknown>) {
-    const { alias } = parsed(z.object({ alias: aliasSchema }).safeParse(form))
+    const { alias } = z.object({ alias: aliasSchema }).parse(form)
     const target = settings.targets[alias]
     if (!target) throw new SetupError('Unknown target')
     const key = await scanHostKey(target.host, target.port)
@@ -283,19 +285,17 @@ export async function createJump(env: Env) {
     return `${alias}: reachable, host key matches${target.sudo ? ', passwordless sudo works' : ''}${target.sftp ? '' : ', no sftp-server'}`
   }
   async function addTarget(form: Record<string, unknown>) {
-    const { alias, host, port, account, from, sftp, confirmRoot } = parsed(
-      z
-        .object({
-          alias: aliasSchema,
-          host: targetSchema.shape.host,
-          port: z.coerce.number().pipe(targetSchema.shape.port),
-          account: targetSchema.shape.account,
-          from: z.string().trim().optional(),
-          sftp: z.string().trim().optional(),
-          confirmRoot: z.literal('on').optional(),
-        })
-        .safeParse(form),
-    )
+    const { alias, host, port, account, from, sftp, confirmRoot } = z
+      .object({
+        alias: aliasSchema,
+        host: targetSchema.shape.host,
+        port: z.coerce.number().pipe(targetSchema.shape.port),
+        account: targetSchema.shape.account,
+        from: z.string().trim().optional(),
+        sftp: z.string().trim().optional(),
+        confirmRoot: z.literal('on').optional(),
+      })
+      .parse(form)
     if (Object.hasOwn(settings.targets, alias)) throw new SetupError(`Target ${alias} exists; delete it first`)
     if (account === 'root' && !confirmRoot)
       throw new SetupError('Refused: root has no limits. Tick "I understand" to use root anyway')
@@ -324,7 +324,7 @@ export async function createJump(env: Env) {
     env.audit('ssh_target_added', { target: alias, host, port, account, sudo: target.sudo, sftp: target.sftp ?? null })
   }
   async function setFrom(form: Record<string, unknown>) {
-    const input = parsed(z.object({ alias: aliasSchema, from: targetSchema.shape.from }).safeParse(form))
+    const input = z.object({ alias: aliasSchema, from: targetSchema.shape.from }).parse(form)
     const target = settings.targets[input.alias]
     if (!target) throw new SetupError('Unknown target')
     target.from = input.from
@@ -339,7 +339,7 @@ export async function createJump(env: Env) {
     env.audit('ssh_target_removed', { target: alias })
   }
   async function saveShare(form: Record<string, unknown>) {
-    const { name, ...share } = parsed(shareSchema.extend({ name: aliasSchema }).safeParse(form))
+    const { name, ...share } = shareSchema.extend({ name: aliasSchema }).parse(form)
     const target = settings.targets[share.target]
     if (!target) throw new SetupError(`There is no target ${share.target}`)
     await onTarget(target, `test -d ${sh(share.path)}`).catch(() => {
@@ -405,10 +405,9 @@ export async function createJump(env: Env) {
       warning: host.home === share.path ? "this share is the account's home directory" : undefined,
     }
   }
-  const setup = (error?: string, note?: string): SshSetup => ({
+  const setup = (note?: string): SshSetup => ({
     port: env.port,
     publicKey: speakerKey?.public || undefined,
-    error,
     note,
     targets: Object.fromEntries(
       Object.entries(settings.targets).map(([alias, target]) => [
@@ -823,17 +822,12 @@ export async function createJump(env: Env) {
   // --- Admin routes (Setup forms and End) ---
   function routes(admin: Hono, fields: (c: Context) => Promise<Record<string, unknown>>, changed: () => void) {
     const guarded = (action: (form: Record<string, unknown>) => Promise<unknown>) => async (c: Context) => {
-      try {
-        const note = await action(await fields(c))
-        changed()
-        return c.redirect(
-          `/admin?section=services${typeof note === 'string' ? `&sshNote=${encodeURIComponent(note)}` : ''}`,
-          303,
-        )
-      } catch (error) {
-        if (!(error instanceof SetupError)) throw error
-        return c.redirect(`/admin?section=services&sshError=${encodeURIComponent(error.message.slice(0, 600))}`, 303)
-      }
+      const note = await action(await fields(c))
+      changed()
+      return c.redirect(
+        `/admin?section=services${typeof note === 'string' ? `&sshNote=${encodeURIComponent(note)}` : ''}`,
+        303,
+      )
     }
     admin.post('/ssh/targets/add', guarded(addTarget))
     admin.post('/ssh/targets/from', guarded(setFrom))
@@ -859,7 +853,6 @@ export async function createJump(env: Env) {
     sync,
     unknownName,
     unavailable,
-    overSsh,
     describe,
     setup,
     commands,
