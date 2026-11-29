@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { execFile } from "node:child_process";
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Config } from "../src/config.ts";
-import { egressDecision, modelDoor, secretRoute, type Live } from "../src/sandbox.ts";
+import { egressDecision, listen as openDoor, modelDoor, secretRoute, type Live } from "../src/sandbox.ts";
 import { speakerClient, watchGrants, type Snapshot } from "../src/speaker.ts";
 import { control, startBottle, startSpeaker, listen, port, until } from "./fixture.ts";
 
@@ -146,6 +146,16 @@ test("a local model that cannot be reached is woken once and the call is sent ag
     ],
   );
   assert.equal(readFileSync(woke, "utf8"), "x\n");
+
+  // A request line that names another host is refused: the door reaches the model server only.
+  let reached = 0;
+  const other = await listen(createServer((_req, res) => void (reached++, res.end())));
+  const socketPath = join(dir, "model.sock");
+  const guarded = await openDoor(socketPath, modelDoor(config, live, { url: "http://127.0.0.1:1", agentToken: "t" }, join(dir, "calls.jsonl")));
+  t.after(() => (other.close(), guarded.close()));
+  const named = (path: string) =>
+    new Promise<number>((done) => void request({ socketPath, path, method: "POST" }, (res) => done(res.resume().statusCode ?? 0)).end("{}"));
+  assert.deepEqual([await named(`http://127.0.0.1:${port(other)}/v1`), await named(`//127.0.0.1:${port(other)}/v1`), reached], [502, 502, 0]);
 
   const f = await startBottle(t);
   const { agent, approve } = await f.launch();

@@ -215,6 +215,13 @@ const modelReply = (res: ServerResponse, status: number, message: string) =>
   res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ error: { message } }));
 type Reply = (res: ServerResponse, status: keyof typeof codes, message: string) => void;
 
+/** A door's target: the guest's request path on the door's own host. A request line that names another host (`//host/x`, `http://host/x`) is refused. */
+const behind = (base: string, path = "/") => {
+  const target = new URL(path, base);
+  if (target.origin !== new URL(base).origin) throw new Error("this door reaches one host only; send a path that starts with a single /");
+  return target;
+};
+
 /** Sends a guest request on to `target` and streams the answer back; with `record`, also appends one line to its `model-calls.jsonl`. */
 const forward = async (
   req: IncomingMessage,
@@ -291,7 +298,7 @@ export const modelDoor =
     if (!provider && !config.localModel.upstream) return void modelReply(res, 404, "this bottle has no local model; use a hosted one");
     const target = provider
       ? new URL(`/${provider.service}${path.slice(`/hosted/${provider.id}`.length)}`, speaker.url)
-      : new URL(path, `http://${config.localModel.upstream}`);
+      : behind(`http://${config.localModel.upstream}`, path);
     // The agent token goes to speaker's origin only, and only under the provider's service (no `..` out of it).
     if (provider && (target.origin !== new URL(speaker.url).origin || !target.pathname.startsWith(`/${provider.service}/`)))
       return void modelReply(res, 400, `a hosted model path stays under /hosted/${provider.id}/`);
@@ -470,7 +477,7 @@ export async function boot(
         config.hostedProviders.map((provider) => provider.service),
       ),
     ),
-    await listen(`${socketDir}/control.sock`, (req, res) => forward(req, res, new URL(req.url ?? "/", `http://127.0.0.1:${config.guestPort}`))),
+    await listen(`${socketDir}/control.sock`, async (req, res) => forward(req, res, behind(`http://127.0.0.1:${config.guestPort}`, req.url))),
     await serveSsh(`${socketDir}/ssh.sock`, new URL(config.speaker.url).hostname, config.speaker.sshPort),
   ];
   let folders: NodeJS.Timeout | undefined;
