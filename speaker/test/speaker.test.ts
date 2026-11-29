@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { createServer, request as httpRequest } from 'node:http'
 import { createServer as httpsServer } from 'node:https'
@@ -109,8 +110,10 @@ test('a scope uses its parent key inside its address, and fails closed when the 
   assert.equal((await a.as('/whole:part/x?q=1')).status, 200)
   assert.equal(f.seen[1].url, '/base/sub/one/x?q=1')
   // It cannot be pointed outside the parent's address, nor climb out of its own.
-  assert.equal((await save('whole:out', `${f.upstreamUrl}/based`)).status, 400)
-  assert.equal((await save('whole:away', 'http://127.0.0.1:1/base')).status, 400)
+  // A refused form comes back as the Setup page with the reason, and nothing is saved.
+  const refused = /[?&]error=/
+  assert.match((await save('whole:out', `${f.upstreamUrl}/based`)).headers.get('location') ?? '', refused)
+  assert.match((await save('whole:away', 'http://127.0.0.1:1/base')).headers.get('location') ?? '', refused)
   const climb = await a.as('/whole:part/%2e%2e/%2e%2e/secret')
   assert.ok(climb.status >= 400 && f.seen.length === 2, `climbing out answered ${climb.status}`)
   await save('whole', `${f.upstreamUrl}/elsewhere`)
@@ -369,6 +372,12 @@ test('speaker serves nothing until the owner signs in after a restart, and grant
 test("an agent's token used from another address is refused", async (t) => {
   const f = await start(t, { env: { TRUSTED_PROXY: '127.0.0.1' } })
   const a = await f.enrol('home', { 'x-forwarded-for': '100.64.0.7' })
+  // A token enrols once: its hash alone gets nothing more.
+  const again = await f.call(
+    '/_speaker/agents',
+    f.json({ label: 'x', agent: 'x', tokenHash: createHash('sha256').update(a.token).digest('hex') }),
+  )
+  assert.equal(again.status, 400)
   assert.equal((await a.as('/_speaker/catalog', {}, { 'x-forwarded-for': '100.64.0.7' })).status, 200)
   const away = await a.as('/_speaker/catalog', {}, { 'x-forwarded-for': '100.64.0.9' })
   assert.equal([away.status, await error(away)].join(), '401,enroll')
@@ -605,7 +614,7 @@ test('a browser site: the owner signs in through the live view, then a granted a
   const f = await start(t, { env: { BROWSER_BROKER_URL: `http://127.0.0.1:${port}`, BROWSER_BROKER_TOKEN: token } })
   assert.equal((await f.form('/browsers/save', { name: 'shop', startUrl, domains: '127.0.0.1' })).status, 303)
   // No browser runs without need: it opens only once an agent asks for the site.
-  assert.equal((await f.form('/browser/shop/open', { life: '1h' })).status, 409)
+  assert.match((await f.form('/browser/shop/open', { life: '1h' })).headers.get('location') ?? '', /[?&]error=/)
   const a = await f.enrol()
   const command = (args: string[], name = 'shop') => a.as(`/_speaker/browser/${name}`, f.json({ args }))
   assert.equal(await error(await command(['snapshot', '-i'])), 'approval_required')

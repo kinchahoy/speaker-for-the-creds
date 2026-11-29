@@ -114,6 +114,7 @@ export const serviceSchema = z.object({
 const itemSchema = z
   .string()
   .trim()
+  .max(500)
   .refine((item) => kindOf(item) !== undefined, `An item is one of: ${itemForms.join(', ')}`)
 // Item kinds a sandbox host may declare it enforces.
 const hostKinds = ['secret', 'site', 'folder', 'mcp', 'ext'] as const
@@ -426,7 +427,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   }
   const unlock = async (opened: Store) => {
     vault = { state: 'unlocked', store: opened }
-    // Speaker's SSH key goes into a stock ssh-agent; nothing else holds it in clear.
+    // Speaker's SSH key goes to the jump server, which keeps it in memory only.
     await jump.start(opened.vault.ssh)
   }
   // The one rule for refusing agent, sandbox-host and proxy use: why speaker cannot serve yet, or undefined when it can.

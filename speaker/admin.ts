@@ -544,7 +544,10 @@ self.addEventListener('notificationclick', (e) => {
     }
     await core.unlocked().setPassword(next.password)
     core.audit('owner_password_changed')
-    return c.redirect('/admin?section=services', 303)
+    // Every browser and owner-API session ends, this one included: sign in again with the new password.
+    core.sessions.clear()
+    apiTokens.clear()
+    return c.redirect('/admin', 303)
   })
   admin.post('/groups/save', async (c) => {
     const back = (error: string) => c.redirect(`/admin?section=groups&error=${error}`, 303)

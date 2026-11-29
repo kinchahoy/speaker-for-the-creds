@@ -18,6 +18,15 @@ export async function createApp(config: ReturnType<typeof readConfig>) {
   const core = await createCore(config)
   const app = new Hono<Env>()
   app.onError((error, c) => {
+    // A Setup form that is refused comes back as the Setup page with the reason, not as a bare error body.
+    const reason =
+      error instanceof z.ZodError
+        ? `${error.issues[0].path.join('.')}: ${error.issues[0].message}`
+        : error instanceof HTTPException && [400, 409, 502].includes(error.status)
+          ? error.message
+          : undefined
+    if (reason && c.req.method === 'POST' && /^\/admin\/(?!api\/|signin|setup)/.test(c.req.path))
+      return c.redirect(`/admin?section=services&error=${encodeURIComponent(reason)}`, 303)
     if (error instanceof HTTPException) {
       // Agent routes and the owner API answer in JSON; admin pages keep their plain-text messages.
       if (error.res || (c.req.path.startsWith('/admin') && !c.req.path.startsWith('/admin/api/')))
@@ -74,7 +83,7 @@ if (import.meta.main) {
     }
   })()
   const app = await createApp(config)
-  // Stop the jump server and ssh-agent with speaker (left running, they keep SSH_PORT and block the next start), and close
+  // Stop the jump server with speaker (left running, it keeps SSH_PORT and blocks the next start), and close
   // every browser session.
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
     process.once(signal, () => void app.stop().finally(() => process.exit(0)))

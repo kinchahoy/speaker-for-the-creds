@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { upgradeWebSocket } from '@hono/node-server'
 import type { Context, Hono, MiddlewareHandler } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import { etag } from 'hono/etag'
 import { HTTPException } from 'hono/http-exception'
 import { proxy } from 'hono/proxy'
@@ -299,6 +300,8 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
   const markdown = { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'max-age=3600' }
   return (
     app
+      // Speaker's own routes take small JSON; nobody gets to fill its memory, least of all before enrolling.
+      .use('/_speaker/*', bodyLimit({ maxSize: 1024 * 1024 }))
       .get('/_speaker/health', (c) => c.json({ ok: true, startedAt }))
       .get('/_speaker/proxy/ca.pem', locked, async (c) =>
         c.text((await core.certificateAuthority()).cert, 200, { 'content-type': 'application/x-pem-file' }),
@@ -315,38 +318,30 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       )
       .post('/_speaker/agents', locked, enrollmentLimit, async (c) => {
         const { tokenHash, want, reason, duration, sshKey, ...identity } = enrollSchema.parse(await c.req.json())
-        let agent = core.agentByToken(tokenHash)
-        // A revoked token stays dead; asking again means a new token, which reaches the owner as a new agent.
-        if (agent?.status === 'revoked') return revokedReply(c)
+        // A token enrols once (a hash alone proves nothing, and a revoked token stays dead); more access is asked for
+        // with the token itself.
+        if (core.agentByToken(tokenHash))
+          throw invalid('This token is already enrolled. Ask with POST /_speaker/requests, or make a new token')
         const source = core.sourceOf(c)
-        if (agent && agent.source !== source)
-          throw invalid('This token is already enrolled from another address. Make a new token and enroll again')
-        const created = !agent
-        if (!agent) {
-          const enrolling: Agent = {
-            id: core.rid(),
-            tokenHash,
-            status: 'enrolled',
-            ...identity,
-            source,
-            createdAt: Date.now(),
-            lastSeen: Date.now(),
-            uses: 0,
-            lastUsedAt: null,
-            counts: noCounts(),
-          }
-          // Refuse unknown names before enrolling, so a bad first request leaves no token behind.
-          if (want.length) resolveItems(want, enrolling)
-          agent = enrolling
-          core.agents.set(agent.id, agent)
-          core.audit('agent_enrolled', { agent: agent.id, source })
+        const agent: Agent = {
+          id: core.rid(),
+          tokenHash,
+          status: 'enrolled',
+          ...identity,
+          source,
+          createdAt: Date.now(),
+          lastSeen: Date.now(),
+          uses: 0,
+          lastUsedAt: null,
+          counts: noCounts(),
         }
+        // Refuse unknown names before enrolling, so a bad first request leaves no token behind.
+        if (want.length) resolveItems(want, agent)
+        core.agents.set(agent.id, agent)
+        core.audit('agent_enrolled', { agent: agent.id, source })
         const result = want.length ? await ask(c, agent, { want, reason: reason ?? '', duration, sshKey }) : undefined
         if (!result && sshKey) agent.sshKey = sshKey
-        return c.json(
-          { id: agent.id, ...(result ? { request: result } : { next: 'GET /_speaker/catalog' }) },
-          created ? 201 : 200,
-        )
+        return c.json({ id: agent.id, ...(result ? { request: result } : { next: 'GET /_speaker/catalog' }) }, 201)
       })
       .post('/_speaker/hosts', locked, enrollmentLimit, json<z.input<typeof hostBody>>(), async (c) => {
         const input = hostBody.parse(await c.req.json())
