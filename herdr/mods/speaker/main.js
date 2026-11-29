@@ -175,19 +175,24 @@ export default class Speaker extends View {
   async loadAgents() {
     // A local bottle needs no URL; one on another machine without a URL is asked through its own CLI there.
     const bottle = settings()?.bottle || (machine() ? "bottle ls --json" : "http://127.0.0.1:7001");
+    let answered = false;
     try {
       let state;
       if (bottle.startsWith("http")) {
         const response = await fetch(`${bottle}/api/state`);
+        answered = true;
         log(`bottle ${bottle} -> ${response.status}`);
         if (!response.ok) throw new Error(`bottle answered ${response.status}`);
         state = await response.json();
       } else state = JSON.parse((await must("bottle", ["ls", "--json"], machine())).stdout);
       this.agents = state.agents.filter((a) => !closed.includes(a.state));
       this.finished = state.finished;
-      [this.bottleAt, this.bottleErr] = [Date.now()];
+      [this.bottleAt, this.bottleErr, this.bottleIdle] = [Date.now()];
     } catch (error) {
       log(`bottle ${bottle} -> ${error.message}`);
+      // Idle is normal (bottle stops itself): the default local URL refusing the connection, or bottle's own CLI saying "it is not running".
+      this.bottleIdle = bottle.startsWith("http") ? !answered && !settings()?.bottle : error.message.includes("it is not running");
+      if (this.bottleIdle) return void ([this.agents, this.bottleErr] = [[]]);
       // A set URL wins over the machine, so say how to get back to the machine's own command.
       this.bottleErr = bottle.startsWith("http") && machine() ? `${error.message} (clear Bottle URL to ask through ${machine()})` : error.message;
     }
@@ -253,7 +258,7 @@ export default class Speaker extends View {
     this.act(cx, async () => {
       const find = () => terminals().find((t) => t.name === `pi-${id}`);
       if (!find()) {
-        await exec("hc", ["run", ...onMachine(), "--bg", "--no-parent", "--name", `pi-${id}`, "--label", "herdr.space=bottle", "--label", `herdr.tab=${id}`, "--", "bottle", "attach", id]);
+        await must("hc", ["run", ...onMachine(), "--bg", "--no-parent", "--name", `pi-${id}`, "--label", "herdr.space=bottle", "--label", `herdr.tab=${id}`, "--", "bottle", "attach", id]);
         for (let i = 0; i < 10 && !find(); i++) await exec("sleep", ["0.3"], { on: machine() }); // Windows has no sleep; the bottle machine does
       }
       if (!find()) throw new Error(`terminal pi-${id} did not appear`);
@@ -296,7 +301,7 @@ export default class Speaker extends View {
       const waiting = token ? this.pending.length : 0;
       const oldest = waiting ? Date.now() - Math.min(...this.pending.map((r) => r.createdAt)) : 0;
       const speakerPart = !ready ? "set up" : !token ? "sign in" : this.speakerErr ? "unreachable" : waiting ? `${waiting} approval${waiting > 1 ? "s" : ""}` : "no approvals";
-      const bottlePart = this.bottleErr ? "bottle unreachable" : this.bottleAt && `${this.agents.length} bottle agent${this.agents.length === 1 ? "" : "s"}`;
+      const bottlePart = this.bottleIdle ? "bottle idle" : this.bottleErr ? "bottle unreachable" : this.bottleAt && `${this.agents.length} bottle agent${this.agents.length === 1 ? "" : "s"}`;
       return h_flex().id("speaker").size_full().px(14).items_center().bg(t.chrome).border_t(1).border_color(t.border)
         .text_size(11.8).text_color(this.error || this.speakerErr || oldest >= 5 * 60_000 ? t.blocked : waiting ? t.foreground : t.muted)
         .cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click(() => openInbox())
@@ -408,7 +413,7 @@ export default class Speaker extends View {
     const signedOut = ready && !token;
     return shell()
       .child(header("Speaker", button("new", "New agent", true, (_e, cx) => (this.view = "new", cx.notify())), button("web", "Web", false, web("")), button("close", "Close", false, () => closeOverlay(props().overlay))))
-      .child(note(`Speaker: ${!ready ? "not set up" : !token ? "signed out" : stale(this.speakerErr, this.speakerAt)} · Bottle: ${stale(this.bottleErr, this.bottleAt)}`))
+      .child(note(`Speaker: ${!ready ? "not set up" : !token ? "signed out" : stale(this.speakerErr, this.speakerAt)} · Bottle: ${this.bottleIdle ? "not running (starts with the next agent)" : stale(this.bottleErr, this.bottleAt)}`))
       .when(Boolean(this.note), (el) => el.child(note(this.note, t.muted)))
       .when(signedOut, (el) => el.child(heading("Sign in to decide requests"))
         .child(labeled("Owner password", withButton(this.password,
