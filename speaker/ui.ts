@@ -172,18 +172,20 @@ const tick = () => {
   })
   document.querySelectorAll('button[data-sync]:not([data-was])').forEach((b) => {
     const d = b.form.elements.duration.value
+    b.classList.toggle('secondary', ['1d', '30d', 'permanent'].includes(d) || !!b.form.querySelector('.tier-sensitive [name=items]:checked'))
     b.textContent = 'Approve' + (b.form.querySelector('[name=items]:not(:checked)') ? ' selected' : '') + (d === 'permanent' ? ' until revoked' : ' for ' + d)
   })
   const pending = document.getElementById('agents')?.dataset.pending
   const badge = document.getElementById('nav-count')
   if (badge && pending !== undefined) { badge.textContent = pending; badge.hidden = pending === '0' }
+  if (pending !== undefined) document.title = (pending === '0' ? '' : '(' + pending + ') ') + document.title.replace(/^\(\d+\) /, '')
   syncHeaderField()
 }
 let pendingConfirm = null
 document.addEventListener('change', (e) => {
   if (e.target.matches('[data-all]')) e.target.closest('fieldset').querySelectorAll('input[name=items]').forEach((i) => { i.checked = e.target.checked })
   if (e.target.matches('select[name=authType]')) syncHeaderField()
-  if (e.target.matches('[name=kind]')) tick()
+  if (e.target.matches('[name=kind],[name=duration],[name=items]')) tick()
 })
 document.addEventListener('click', (e) => {
   if (e.target.matches('[data-copy]')) {
@@ -362,12 +364,13 @@ const authPage = (
   button: string,
   action: string,
   exposed: boolean,
+  moved?: string,
   error?: string,
 ) =>
-  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><link rel="stylesheet" href="/admin/assets/pico.css"><style>${raw(css)}</style></head><body><main class="auth-wrap"><div class="auth"><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><section class="panel"><h2>${heading}</h2><p>${intro}</p>${exposed ? html`<p class="warn" role="note">This page uses plain HTTP, so your password crosses the network unencrypted.</p>` : ''}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<form method="post" action="${action}">${fields}<button>${button}</button></form></section></div></main></body></html>`
+  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><link rel="stylesheet" href="/admin/assets/pico.css"><style>${raw(css)}</style></head><body><main class="auth-wrap"><div class="auth"><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><section class="panel"><h2>${heading}</h2><p>${intro}</p>${exposed ? html`<p class="warn" role="note">This page uses plain HTTP, so your password crosses the network unencrypted.</p>` : ''}${moved ? html`<p class="warn" role="note">Open speaker at ${moved}, or set PUBLIC_URL to this address and restart; signing in from here will be refused.</p>` : ''}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<form method="post" action="${action}">${fields}<button>${button}</button></form></section></div></main></body></html>`
 const password = (name: string, label: string, autocomplete: string) =>
   html`<label>${label}<input name="${name}" type="password" autocomplete="${autocomplete}" required></label>`
-export const signInPage = (exposed: boolean, error?: string) =>
+export const signInPage = (exposed: boolean, moved?: string, error?: string) =>
   authPage(
     'Sign in',
     'Signing in unlocks the keys speaker stores.',
@@ -375,9 +378,10 @@ export const signInPage = (exposed: boolean, error?: string) =>
     'Sign in',
     '/admin/signin',
     exposed,
+    moved,
     error,
   )
-export const setPasswordPage = (exposed: boolean, error?: string) =>
+export const setPasswordPage = (exposed: boolean, moved?: string, error?: string) =>
   authPage(
     'Set the owner password',
     'It protects every key speaker stores, and you sign in with it after each restart. Use at least 8 characters.',
@@ -385,6 +389,7 @@ export const setPasswordPage = (exposed: boolean, error?: string) =>
     'Set password',
     '/admin/setup',
     exposed,
+    moved,
     error,
   )
 const labels: Record<string, string> = {
@@ -504,7 +509,7 @@ export function agents(
   const pick = (i: Card['items'][number]) => {
     const [icon, label] = itemIcon(i)
     const tier = i.tier ?? 'routine'
-    return html`<label class="tier-${tier}"><input type="checkbox" name="items" value="${i.item}" ${raw(i.wider ? '' : 'checked')}>${mark(icon, tier, label)}<span><code>${i.item}</code> <small>${i.text}</small>${i.kind === 'browser' ? html` <a href="/admin?section=services#setup-browsers" hx-boost="false">Open it to log in</a>` : ''}${i.warning ? html` <mark title="${i.hint ?? ''}">${i.warning}</mark>` : ''}</span></label>`
+    return html`<label class="tier-${tier}"><input type="checkbox" name="items" value="${i.item}" ${raw(i.wider ? '' : 'checked')}>${mark(icon, tier, tier === 'sensitive' ? `${label}, sensitive` : label)}<span><code>${i.item}</code>${tier === 'sensitive' ? html` <small>sensitive</small>` : ''} <small>${i.text}</small>${i.kind === 'browser' ? html` <a href="/admin?section=services#setup-browsers" hx-boost="false">Open it to log in</a>` : ''}${i.warning ? html` <mark title="${i.hint ?? ''}">${i.warning}</mark>` : ''}</span></label>`
   }
   const isPrivate = (kind: string, item: string) =>
     kind === 'service'
@@ -547,6 +552,9 @@ export function agents(
       r.durations.length > 1
         ? select('duration', 'Allow access for', r.durations, r.duration)
         : hidden('duration', r.durations[0])
+    const risky =
+      !host &&
+      (['1d', '30d', 'permanent'].includes(r.duration) || r.items.some((i) => i.tier === 'sensitive' && !i.wider))
     const some = r.items.slice(0, 3).map((i) => i.item)
     const noted = r.items.filter((i) => i.warning || i.tier === 'sensitive')
     // A bundle reads as its name, size and a scope summary, with sensitive items or server warnings outside the Review; loose items show directly.
@@ -558,7 +566,7 @@ export function agents(
           },
         )}`
       : ''
-    return html`<article id="request-${r.id}" data-kind="${[...new Set(r.items.map((i) => i.kind))].join(' ')}"><header><div class="card-head"><strong>${a ? a.label : r.who.label}</strong>${a ? title(a) : ''}${r.as ? html` <small>as <code>${r.as}</code></small>` : ''}<small>${host ? 'wants to register' : html`${a?.sandboxHost ? `${a.sandboxHost} · ` : ''}requested ${local(r.createdAt, 'Requested ')}`}</small></div>${meta(r)}</header>${host ? '' : html`<p class="reason"><span class="reason-label">Reason</span> ${r.reason || html`<small>none supplied yet</small>`}</p>`}${bundle}${combo ? html`<p class="context-note">${glyph('info')}<span>${combo}</span></p>` : ''}<form method="post" action="/admin/requests/${r.id}/approve">${r.items.map((i) => hidden('shown', i.item))}${asked.length ? html`<details class="sub-details"><summary>Review ${plural(r.items.length, 'capability', 'capabilities')}</summary>${sets}</details>` : sets}<div class="stub">${duration}<div class="actions"><button class="approve" ${raw(host ? '' : 'data-sync')}>${host ? 'Approve host' : `Approve ${r.duration === 'permanent' ? 'until revoked' : `for ${r.duration}`}`}</button><button class="deny" formaction="/admin/requests/${r.id}/deny">${host ? 'Deny host' : 'Deny'}</button></div></div></form>${r.trigger ? html`<footer><small>Triggered by <code>${r.trigger}</code></small></footer>` : ''}</article>`
+    return html`<article id="request-${r.id}" data-kind="${[...new Set(r.items.map((i) => i.kind))].join(' ')}"><header><div class="card-head"><strong>${a ? a.label : r.who.label}</strong> <small title="Chosen by the agent; speaker has not verified it">self-reported</small>${a ? title(a) : ''}${r.as ? html` <small>as <code>${r.as}</code></small>` : ''}<small>${host ? 'wants to register' : html`${a?.sandboxHost ? `${a.sandboxHost} · ` : ''}requested ${local(r.createdAt, 'Requested ')}`}</small></div>${meta(r)}</header>${host ? '' : html`<p class="reason"><span class="reason-label">Reason</span> ${r.reason || html`<small>none supplied yet</small>`}</p>`}${bundle}${combo ? html`<p class="context-note">${glyph('info')}<span>${combo}</span></p>` : ''}<form method="post" action="/admin/requests/${r.id}/approve">${r.items.map((i) => hidden('shown', i.item))}${asked.length ? html`<details class="sub-details"><summary>Review ${plural(r.items.length, 'capability', 'capabilities')}</summary>${sets}</details>` : sets}<div class="stub">${duration}<div class="actions"><button class="approve${risky ? ' secondary' : ''}" ${raw(host ? '' : 'data-sync')}>${host ? 'Approve host' : `Approve ${r.duration === 'permanent' ? 'until revoked' : `for ${r.duration}`}`}</button><button class="deny" formaction="/admin/requests/${r.id}/deny">${host ? 'Deny host' : 'Deny'}</button></div></div></form>${r.trigger ? html`<footer><small>Triggered by <code>${r.trigger}</code></small></footer>` : ''}</article>`
   }
 
   const end = (g: { expiresAt: string | null }) => (g.expiresAt ? Date.parse(g.expiresAt) : Number.POSITIVE_INFINITY)

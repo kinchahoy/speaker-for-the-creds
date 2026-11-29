@@ -162,7 +162,7 @@ const selfReported = (field: 'label' | 'agent' | 'title') =>
     .trim()
     .min(1)
     .max(identityFields[field].max)
-    .refine((text) => !/\p{Cc}/u.test(text), 'Control characters are not allowed')
+    .refine((text) => !/[\p{Cc}\p{Cf}]/u.test(text), 'Control and invisible formatting characters are not allowed')
 export const titleSchema = selfReported('title')
 export const identitySchema = z.object({
   label: selfReported('label'),

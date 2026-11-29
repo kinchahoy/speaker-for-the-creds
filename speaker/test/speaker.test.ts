@@ -808,13 +808,23 @@ test('an MCP service classifies readOnlyHint tools as .read and write/destructiv
 
 test('approval cards reflect 3-tier defaults, config overrides, clean icons, and private + web context notes', async (t) => {
   const f = await notes(t)
-  assert.equal((await f.saveService('obsidian', { baseUrl: 'https://notes.example.com/api', secret: KEY })).status, 303)
-  assert.equal((await f.saveService('homeassistant', { secret: KEY })).status, 303)
+  assert.equal(
+    (await f.saveService('homeassistant', { baseUrl: 'https://homeassistant.example.com/api', secret: KEY })).status,
+    303,
+  )
   await f.form('/secrets/save', { name: 'GH', value: 'tok', hosts: 'github.com', env: 'GH_TOKEN' })
   const h = await sandbox(t, f, ['site'])
   assert.equal(
-    (await h.ask(['notes.read', 'notes.full', 'obsidian:tasks.full', 'homeassistant.full', 'secret:GH', 'site:*.com']))
-      .status,
+    (
+      await h.ask([
+        'notes.read',
+        'notes.full',
+        'homeassistant:todo.full',
+        'homeassistant.full',
+        'secret:GH',
+        'site:*.com',
+      ])
+    ).status,
     202,
   )
   const [card] = (await f.api('/pending')).pending as {
@@ -824,7 +834,7 @@ test('approval cards reflect 3-tier defaults, config overrides, clean icons, and
   assert.deepEqual(Object.fromEntries(card.items.map((i) => [i.item, i.tier])), {
     'notes.read': 'routine',
     'notes.full': 'notable',
-    'obsidian:tasks.full': 'routine',
+    'homeassistant:todo.full': 'routine',
     'homeassistant.full': 'sensitive',
     'secret:GH': 'sensitive',
     'site:*.com': 'notable',
@@ -833,7 +843,7 @@ test('approval cards reflect 3-tier defaults, config overrides, clean icons, and
   const html1 = await adminHtml()
   assert.match(html1, /class="tier-routine"[\s\S]*?#i-service"[\s\S]*?notes\.read/)
   assert.match(html1, /class="tier-notable"[\s\S]*?#i-service-rw"[\s\S]*?notes\.full/)
-  assert.match(html1, /class="tier-routine"[\s\S]*?#i-service-rw"[\s\S]*?obsidian:tasks\.full/)
+  assert.match(html1, /class="tier-routine"[\s\S]*?#i-service-rw"[\s\S]*?homeassistant:todo\.full/)
   assert.match(html1, /class="tier-sensitive"[\s\S]*?#i-service-rw"[\s\S]*?homeassistant\.full/)
   assert.match(html1, /class="tier-sensitive"[\s\S]*?#i-secret"[\s\S]*?secret:GH/)
   assert.match(html1, /Combines private access with web egress\./)

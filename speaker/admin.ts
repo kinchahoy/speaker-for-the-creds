@@ -71,7 +71,10 @@ export function adminApp(core: Core) {
       (origin ? origin !== publicOrigin : form) &&
       c.req.header('sec-fetch-site') !== 'same-origin'
     )
-      return c.text(`Cross-origin form post blocked: send an Origin header matching ${core.config.PUBLIC_URL}.`, 403)
+      return c.text(
+        `Cross-origin form post blocked. Open speaker at ${core.config.PUBLIC_URL}, or set PUBLIC_URL to this address and restart.`,
+        403,
+      )
     await next()
   })
   admin.use('*', csrf({ origin: publicOrigin }))
@@ -166,7 +169,11 @@ self.addEventListener('notificationclick', (e) => {
   const authPage = (c: Context, error?: string, status: 200 | 400 | 401 = 200) => {
     // Plain HTTP from another machine sends the password in clear.
     const exposed = !core.baseOf(c).startsWith('https:') && !/^(127\.|::1$)/.test(core.sourceOf(c))
-    return c.html(core.vault.state !== 'unset' ? signInPage(exposed, error) : setPasswordPage(exposed, error), status)
+    const moved = core.baseOf(c) === publicOrigin ? undefined : core.config.PUBLIC_URL
+    return c.html(
+      core.vault.state !== 'unset' ? signInPage(exposed, moved, error) : setPasswordPage(exposed, moved, error),
+      status,
+    )
   }
   const startSession = (c: Context) => {
     setCookie(c, sessionCookie, newSession(), {
@@ -372,7 +379,11 @@ self.addEventListener('notificationclick', (e) => {
   admin.get('/panel/:name{inbox|active|agents}', (c) => c.html(panel(core.view())))
   const fields = async (c: Context) => await c.req.parseBody({ all: true })
   // An htmx request (the Agents tab's forms) gets the refreshed panel at once; a plain form post gets the redirect.
-  const redirect = (c: Context) => (c.req.header('hx-request') ? c.html(panel(core.view())) : c.redirect('/admin', 303))
+  const redirect = (c: Context) => {
+    if (!c.req.header('hx-request')) return c.redirect('/admin', 303)
+    c.header('HX-Push-Url', 'false')
+    return c.html(panel(core.view()))
+  }
   admin.post('/services/save', async (c) => {
     const input = z
       .object({
