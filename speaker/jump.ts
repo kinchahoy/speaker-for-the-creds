@@ -623,6 +623,7 @@ export async function createJump(env: Env) {
       const readOnly = share ? !folder.item.endsWith(':rw') : false
       const serverCmd = share ? `${target.sftp} -d ${sh(share.path)}${readOnly ? ' -R' : ''}` : target.sftp
       targetClient = await connectTarget(target)
+      if (active.state === 'closed') return (targetClient.destroy(), 'The session ended')
       const remote = await openSftpOnExec(targetClient, serverCmd)
       const root = share ? await remoteRealpath(remote, '.') : '/'
       beginSession(
@@ -645,7 +646,9 @@ export async function createJump(env: Env) {
         return op.name === 'realpath'
           ? (sftp.name(id, [{ filename: '/', longname: '/', attrs: emptyAttrs }]), undefined)
           : refuse(id, 'Name a share first: paths start with <share>/')
-      const m = mounted ?? (await (mounting ??= mount(comps[0][0])))
+      const m =
+        mounted ??
+        (await (mounting ??= mount(comps[0][0]).catch((err) => ((mounting = undefined), Promise.reject(err)))))
       if (typeof m === 'string') return ((mounting = undefined), refuse(id, m))
       if (comps.some((c) => c[0] !== m.name)) return refuse(id, `One share per session: this one is ${m.name}`)
       if (op.write && m.readOnly) return refuse(id, 'This grant is read-only')

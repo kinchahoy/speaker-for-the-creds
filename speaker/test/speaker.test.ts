@@ -618,6 +618,16 @@ test('a browser site: the owner signs in through the live view, then a granted a
   const a = await f.enrol()
   const command = (args: string[], name = 'shop') => a.as(`/_speaker/browser/${name}`, f.json({ args }))
   assert.equal(await error(await command(['snapshot', '-i'])), 'approval_required')
+  // A failed open (nothing listens at the start URL) leaves the site closed, and it can be tried again.
+  assert.equal(
+    (await f.form('/browsers/save', { name: 'dead', startUrl: 'http://127.0.0.1:1/', domains: '127.0.0.1' })).status,
+    303,
+  )
+  assert.equal(await error(await command(['snapshot', '-i'], 'dead')), 'approval_required')
+  for (let i = 0; i < 2; i++) {
+    assert.match((await f.form('/browser/dead/open', { life: '1h' })).headers.get('location') ?? '', /[?&]error=/)
+    assert.equal((await f.form('/browser/dead/close', {})).status, 409)
+  }
   const opened = await f.form('/browser/shop/open', { life: '1h' })
   assert.deepEqual([opened.status, opened.headers.get('location')], [303, '/admin/browser/shop'])
   const page = await f.call('/admin/browser/shop', { headers: { cookie: f.cookie() } })

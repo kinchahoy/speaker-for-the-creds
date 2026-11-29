@@ -119,25 +119,37 @@ export function createBrowser(env: Env) {
       throw new HTTPException(409, {
         message: `No agent holds or is asking for browser:${site}; it opens once one does (from its approval card or here)`,
       })
-    transition('browser', browserTable, sessions.get(site)?.state ?? 'off', 'open')
-    // A session left by an earlier speaker would keep its old domains and login: start from nothing.
-    await run(['--session', site, 'close'])
-    const opened = await run([
-      '--session',
-      site,
-      '--idle-timeout',
-      '0',
-      '--allowed-domains',
-      setup.domains.join(','),
-      'open',
-      setup.startUrl,
-    ])
-    if (!opened.ok) throw new HTTPException(502, { message: `Could not open ${site}: ${String(opened.error)}` })
-    const session: Session = { state: 'live', until: Date.now() + life, used: Date.now(), setup: JSON.stringify(setup) }
+    // Recorded before the first await, so a second open (or a close) while this one runs is refused.
+    const session: Session = {
+      state: transition('browser', browserTable, sessions.get(site)?.state ?? 'off', 'open'),
+      until: Date.now() + life,
+      used: Date.now(),
+      setup: JSON.stringify(setup),
+    }
     sessions.set(site, session)
+    try {
+      // A session left by an earlier speaker would keep its old domains and login: start from nothing.
+      await run(['--session', site, 'close'])
+      const opened = await run([
+        '--session',
+        site,
+        '--idle-timeout',
+        '0',
+        '--allowed-domains',
+        setup.domains.join(','),
+        'open',
+        setup.startUrl,
+      ])
+      if (!opened.ok) throw new HTTPException(502, { message: `Could not open ${site}: ${String(opened.error)}` })
+      const status = await run(['--session', site, 'stream', 'status'])
+      session.port = z.number().int().parse(status.data?.port)
+    } catch (error) {
+      sessions.delete(site)
+      await run(['--session', site, 'close']).catch(() => undefined)
+      throw error
+    }
+    session.state = transition('browser', browserTable, session.state, 'ready')
     env.audit('browser_opened', { site, until: new Date(session.until).toISOString() })
-    const status = await run(['--session', site, 'stream', 'status'])
-    session.port = z.number().int().parse(status.data?.port)
   }
   // The state changes at once (so the sweep never closes one twice); the broker call follows.
   async function close(site: string, why: string) {
@@ -160,7 +172,8 @@ export function createBrowser(env: Env) {
   // A session closes past its lifetime, when idle, when no agent needs it any more, or when its site changed.
   function sweep() {
     for (const [site, session] of sessions)
-      if (session.until <= Date.now()) void closeQuietly(site, 'expired')
+      if (session.state !== 'live') continue
+      else if (session.until <= Date.now()) void closeQuietly(site, 'expired')
       else if (Date.now() - session.used > idleLimit) void closeQuietly(site, 'idle')
       else if (!env.wanted(site)) void closeQuietly(site, 'no agent holds or asks for it')
       else if (JSON.stringify(env.sites()[site]) !== session.setup) void closeQuietly(site, 'setup changed')
@@ -183,7 +196,7 @@ export function createBrowser(env: Env) {
       '/browser/:site/ws',
       async (c, next) => {
         if (c.req.header('origin') !== env.publicOrigin) return c.text('Cross-origin live view refused', 403)
-        if (!sessions.get(c.req.param('site'))?.port) return c.text('This site is not open', 409)
+        if (!live(c.req.param('site'))) return c.text('This site is not open', 409)
         await next()
       },
       upgradeWebSocket((c) => {
@@ -194,8 +207,8 @@ export function createBrowser(env: Env) {
             upstream = new WebSocket(`ws://127.0.0.1:${sessions.get(site)?.port}/?maxFps=10`)
             // Frames go to the page as binary JPEG.
             upstream.on('message', (data) => {
-              const message = JSON.parse(String(data)) as { type?: string; data?: string }
-              if (message.type === 'frame' && message.data) ws.send(Buffer.from(message.data, 'base64'))
+              const message = parseJson(String(data)) as { type?: string; data?: string } | undefined
+              if (message?.type === 'frame' && message.data) ws.send(Buffer.from(message.data, 'base64'))
             })
             upstream.on('close', () => ws.close())
             upstream.on('error', () => ws.close(1011, 'browser stream failed'))
@@ -215,7 +228,7 @@ export function createBrowser(env: Env) {
   return {
     ready: env.broker !== undefined,
     live,
-    until: (site: string) => sessions.get(site)?.until,
+    until: (site: string) => (live(site) ? sessions.get(site)?.until : undefined),
     check,
     run,
     touch,
