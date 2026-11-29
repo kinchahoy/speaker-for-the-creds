@@ -571,7 +571,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
         service.auth.type === 'basic' ? `Basic ${Buffer.from(secret).toString('base64')}` : `Bearer ${secret}`,
       )
   }
-  // Tool hints per MCP service, listed from the server (every page) and re-listed after 10 minutes.
+  // Tool hints per MCP service, listed from the server (every page) and re-listed after an hour.
   type McpTool = { readOnly: boolean; destructive: boolean }
   const mcpTools = new Map<string, { at: number; tools: Map<string, McpTool> }>()
   async function listMcpTools(id: string) {
@@ -604,7 +604,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   }
   async function mcpTool(id: string, name: string) {
     let cached = mcpTools.get(id)
-    if (!cached || Date.now() - cached.at > 600_000) {
+    if (!cached || Date.now() - cached.at > 3_600_000) {
       cached = undefined
       mcpTools.delete(id)
       try {

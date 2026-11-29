@@ -281,10 +281,14 @@ export function createEngine(env: {
         strikes.set(strikeKey(a.subject, a.item), [...recentStrikes(strikeKey(a.subject, a.item)), Date.now()])
         end(a, 'deny')
       }
-      // The subject is told "granted" only once each grant is in place (the jump server listening, for SSH).
-      await Promise.all(yes.map((a) => kindOf(a).granted(a)))
-      settle(request)
-      env.changed()
+      // The subject is told "granted" only once each grant is in place (the jump server listening, for SSH). If that
+      // fails the owner sees the error, and the decision is still logged and shown, since the grants are made.
+      try {
+        await Promise.all(yes.map((a) => kindOf(a).granted(a)))
+      } finally {
+        settle(request)
+        env.changed()
+      }
     })
   }
   const grantById = (id: string) => {

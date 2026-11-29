@@ -336,7 +336,7 @@ export default class Speaker extends View {
     const nameOf = (a) => (pool.filter((n) => n === (a.title ?? a.name)).length > 1 ? `${a.title ?? a.name} (${a.id.slice(0, 6)})` : (a.title ?? a.name));
     const card = (r) => v_flex().gap(6).p(12).rounded(9).border_1().border_color(this.highlight.has(r.id) ? t.accent : t.border).bg(t.surface)
       .child(h_flex().justify_between().child(div().font_semibold().child(r.who.label)).child(div().text_color(t.dim).text_size(11.5).child(ago(r.createdAt))))
-      .child(note([r.who.says, r.who.via && `via ${r.who.via}`, `from ${r.who.source || "unknown address"}`].filter(Boolean).join(" · ")))
+      .child(note([r.who.agent, r.who.via && `via ${r.who.via}`, `from ${r.who.source || "unknown address"}`].filter(Boolean).join(" · ")))
       .children(r.items.map((i) => v_flex()
         .child(h_flex().gap(6).child(div().text_color(t.accent).child(i.item)).when(Boolean(i.risk), (el) => el.child(div().text_color(t.blocked).child(i.risk))))
         .child(div().text_color(t.muted).child(i.text))
