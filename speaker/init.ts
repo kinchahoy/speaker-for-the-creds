@@ -244,6 +244,8 @@ export async function initSpeaker(flags: SpeakerFlags) {
     DATA_DIR: dataDir,
     PORT: String(port),
     PUBLIC_URL: publicUrl,
+    // Other machines and VMs reach speaker only when it listens beyond this machine.
+    BIND: /^(127\.|localhost$)/.test(String(address)) ? '127.0.0.1' : '0.0.0.0',
     PROXY_PORT: String(proxyPort),
     SSH_PORT: String(sshPort),
     ...(trustedProxy ? { TRUSTED_PROXY: trustedProxy } : {}),

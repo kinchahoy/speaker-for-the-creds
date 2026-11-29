@@ -55,7 +55,7 @@ export async function createApp(config: ReturnType<typeof readConfig>) {
     await next()
   })
   agentApi(app, core, adminApp(core))
-  core.proxy.listen(config.PROXY_PORT, '0.0.0.0')
+  core.proxy.listen(config.PROXY_PORT, config.BIND)
   await once(core.proxy, 'listening')
   return Object.assign(app, {
     proxy: core.proxy,
@@ -78,7 +78,7 @@ if (import.meta.main) {
   // every browser session.
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
     process.once(signal, () => void app.stop().finally(() => process.exit(0)))
-  serve({ fetch: app.fetch, port: config.PORT, hostname: '0.0.0.0', websocket: { server: wss } }, (info) =>
+  serve({ fetch: app.fetch, port: config.PORT, hostname: config.BIND, websocket: { server: wss } }, (info) =>
     console.log(JSON.stringify({ time: new Date().toISOString(), event: 'listening', port: info.port })),
   )
 }

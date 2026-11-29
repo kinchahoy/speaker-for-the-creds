@@ -4,6 +4,18 @@ _AI-drafted_
 
 Reference for running and configuring speaker. What it is for, a two-minute try-out and where every setting lives are in the [top-level README](../README.md). The security model and the reasons behind it close this file.
 
+## Before real keys go in
+
+_AI-drafted_
+
+- **Keep it on a network you trust.** Speaker has no TLS of its own. It listens on this machine only (`BIND=127.0.0.1`) unless `BIND=0.0.0.0` is set, which `init` does when agents or VMs on other machines must reach it. That is for a LAN or tailnet, or behind a reverse proxy; never the public internet.
+- **Set the owner password first.** `init` does it. In Docker, whoever opens `/admin` first sets it, so open it straight after `docker compose up`.
+- **A restart locks speaker and ends every grant.** Keys stay encrypted until the owner signs in again, and agents ask again.
+- **A grant is real access.** Agents never hold a key, but a granted agent can do whatever the grant allows until it expires or is revoked. Read each card.
+- **The password cannot be recovered.** Forgetting it means entering every key again.
+
+What speaker does and does not protect against is in [Security model and design](#security-model-and-design).
+
 ## Running locally
 
 _AI-drafted_

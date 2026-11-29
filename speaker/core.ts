@@ -323,6 +323,8 @@ export function readConfig(environment: NodeJS.ProcessEnv = process.env) {
     .object({
       DATA_DIR: z.string().default('./data'),
       PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+      // The address all three listeners bind (web, secrets proxy, jump server): this machine only unless set to 0.0.0.0.
+      BIND: z.enum(['127.0.0.1', '0.0.0.0']).default('127.0.0.1'),
       // Required: the admin CSRF origin and the sign-in link in `locked` answers use it.
       PUBLIC_URL: urlSchema,
       // Port of the HTTPS proxy that inserts secrets (see proxy.ts).
@@ -515,6 +517,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   const rid = () => randomBytes(16).toString('hex')
   // SSH and folders over SSH: targets, shares, the jump server and its relay (see jump.ts).
   const jump = await createJump({
+    host: config.BIND,
     port: config.SSH_PORT,
     dataDir,
     agent: agentById,
