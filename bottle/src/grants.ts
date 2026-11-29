@@ -46,6 +46,7 @@ export const codes = {
   403: "denied",
   404: "not_found",
   409: "conflict",
+  413: "invalid",
   429: "rate_limited",
   500: "internal_error",
   502: "upstream_unavailable",

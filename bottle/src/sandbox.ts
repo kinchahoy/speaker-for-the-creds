@@ -11,7 +11,6 @@ import { BlockList, connect, createServer as createNetServer, isIP, isIPv4, type
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { buffer } from "node:stream/consumers";
 import { promisify } from "node:util";
 import { RequestError, Server as ProxyServer } from "proxy-chain";
 import type { Sandbox as MicroVm } from "microsandbox";
@@ -238,7 +237,14 @@ const forward = async (
   } = {},
 ) => {
   const started = Date.now();
-  const sent = await buffer(req);
+  // A request is held in memory to be sent (and re-sent after a wake), so one runaway upload cannot take bottle down.
+  const parts: Buffer[] = [];
+  let size = 0;
+  for await (const part of req) {
+    if ((size += part.length) > 256 * 1024 * 1024) return void (options.fail ?? reply)(res, 413, "a request through this door is at most 256 MiB");
+    parts.push(part);
+  }
+  const sent = Buffer.concat(parts);
   // `json` is merged into a JSON request body (the agent's SSH key into its requests to speaker).
   const body = options.json ? Buffer.from(JSON.stringify({ ...JSON.parse(sent.toString()), ...options.json })) : sent;
   const { host: _host, connection: _connection, "content-length": _length, ...headers } = req.headers;

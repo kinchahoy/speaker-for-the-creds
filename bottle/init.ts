@@ -350,23 +350,22 @@ export async function initBottle(flags: BottleFlags, ownerPassword?: string) {
     p.text({ message: `Guest image: the Linux system each agent's VM boots (Enter keeps ${oldImage})`, placeholder: oldImage, defaultValue: oldImage }),
   );
   const example = JSON.parse(readFileSync(join(here, "config.example.json"), "utf8"));
+  // An existing config keeps everything not asked about here (hand edits, templates, hosted providers, extra models).
   const config = {
     ...example,
     bindHost: "127.0.0.1",
+    ...previous,
     controlPort,
     guestPort,
     guestImage: image,
     // The ports are placeholders from config.example.json until `register` learns the real ones from speaker.
-    speaker: { ...example.speaker, url: speakerUrl },
+    speaker: { ...example.speaker, ...previous?.speaker, url: speakerUrl },
     stateRoot,
     outputRoot,
   };
-  // The starter hosted providers (OpenRouter, Claude, OpenAI) work once their keys are on the speaker services; an
-  // existing config keeps its own list, and its own templates.
-  if (previous?.hostedProviders) config.hostedProviders = previous.hostedProviders;
-  if (previous?.templates) config.templates = previous.templates;
+  const known = config.localModel.models?.some((entry: { id: string }) => entry.id === model);
   config.localModel = model
-    ? { ...config.localModel, upstream: endpoint, models: [{ id: model, label: model }] }
+    ? { ...config.localModel, upstream: endpoint, models: known ? config.localModel.models : [{ id: model, label: model }] }
     : { guestHost: config.localModel.guestHost, models: [] };
   try {
     validateConfig(config);
