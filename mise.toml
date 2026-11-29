@@ -16,7 +16,7 @@ description = "Move pnpm-lock.yaml to the newest releases (only when the owner a
 run = "pnpm update --recursive"
 
 [tasks.init]
-description = "Guided setup: mise run init [speaker | bottle] (no name sets up both on this machine; --yes and flags skip the prompts)"
+description = "First-time setup: mise run init speaker | bottle (--yes and flags skip the prompts; --help lists them)"
 # The tested set; `mise run install` afterwards moves to the newest releases.
 depends = ["install:locked"]
 # The prompts need the terminal itself.

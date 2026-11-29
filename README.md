@@ -46,10 +46,11 @@ Speaker ships with a built-in `demo` service (no real keys needed; reads are ope
 
 ```sh
 mise trust && mise install
-mise run init speaker      # choose a password; let it start speaker
+mise run init speaker      # choose a password
+mise run speaker           # keeps running: use a second terminal; init printed this command
 ```
 
-Open the `PUBLIC_URL` it printed, add `/admin`, and sign in. Then act as an agent from the same machine:
+Open the `PUBLIC_URL` init printed, add `/admin`, and sign in. Then act as an agent from the same machine:
 
 ```sh
 export SPEAKER_URL=http://localhost:3000   # the address init printed
@@ -99,21 +100,23 @@ The parts: [speaker](speaker/README.md) holds the keys, renders `/admin`, proxie
 
 _AI-drafted_
 
-Needs Linux or macOS with `mise`, Docker (to build the guest image), `setsid` (macOS: `brew install util-linux`), and `/dev/kvm` on Linux. Optional: `sshd` on SSH targets, `sshfs` for mounting folders from direct agents.
+Needs Linux or macOS with `mise`, Docker (to build the guest image), and `/dev/kvm` on Linux. Optional: `sshd` on SSH targets, `sshfs` for mounting folders from direct agents.
 
 ```sh
 mise trust && mise install
-mise run init              # both on this machine; or `init speaker` / `init bottle` separately
+mise run init speaker      # the owner password and the address others reach this machine at
+mise run speaker           # start speaker (keeps running: use a second terminal)
+mise run init bottle       # host checks, speaker's URL, the model server
 ```
 
-`init` installs both packages, asks only what it needs, offers to start each service, and can run a smoke-test agent. Scripts can pass `--yes` and flags (`mise run init speaker -- --help`, `mise run init bottle -- --help`).
+`init` is for the first time only: it asks little, writes the settings file and prints the next steps. It stops at once if the file exists (`speaker/.env`, `~/.bottle/config.json`); later changes are edits to that file. Scripts can pass `--yes` and flags (`mise run init speaker --help`, `mise run init bottle --help`).
 
 Then:
 
 1. Open `PUBLIC_URL/admin` and sign in. Speaker stays locked until the owner signs in after each restart. (On iOS Safari over HTTPS, use **Share → Add to Home Screen**, then enable push notifications under **Setup → Owner security**.)
 2. In **Setup**, add services, secrets, SSH targets, shares, and browser sites.
 3. **Direct agent:** give it `SPEAKER_URL` and tell it to read `$SPEAKER_URL/_speaker/help`.
-4. **Sandboxed agent:** `mise run bottle run "<prompt>"` (attaches to Pi; `Ctrl-\` detaches; `-d` runs detached).
+4. **Sandboxed agent:** `mise run bottle build` and `mise run bottle register` once, approve the host card in `/admin`, then `mise run bottle run "<prompt>"` (attaches to Pi; `Ctrl-\` detaches; `-d` runs detached).
 5. **Stop:** `mise run bottle stop <id>` archives the agent. `bottle` stops itself 10 minutes after its last agent, or immediately with `mise run bottle down`.
 
 ## Where configuration lives
@@ -135,7 +138,7 @@ _AI-drafted_
 
 | Command | Purpose |
 | --- | --- |
-| `mise run init [speaker \| bottle]` | Guided setup |
+| `mise run init speaker \| bottle` | First-time setup |
 | `mise run install` / `install:locked` / `lock` | Install newest releases / install lockfile / update lockfile |
 | `mise run check` / `test` / `format` | Typecheck, lint, format-check; run tests; format |
 | `mise run speaker` / `speaker:up` | Run speaker locally / in its hardened container |

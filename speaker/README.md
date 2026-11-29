@@ -25,13 +25,13 @@ mise trust && mise install
 mise run init speaker
 ```
 
-Run this on the machine that hosts speaker. It asks its questions, writes `speaker/.env`, creates the encrypted store and offers to start speaker, signing in once with the password typed (kept in memory only). Data goes to `~/.local/share/speaker` by default. The web, secrets-proxy and SSH ports default to 3000, 3128 and 2222 and must be free. Agents in VMs cannot use `127.0.0.1` (inside a VM that is the VM itself), so `init` offers the machine's LAN address. For scripts:
+Run this once, on the machine that hosts speaker. It asks for the owner password, the address others use to reach this machine and whether speaker sits behind a reverse proxy, creates the encrypted store, writes `speaker/.env` and prints how to start speaker. Agents in VMs cannot use `127.0.0.1` (inside a VM that is the VM itself), so `init` offers the machine's LAN address. Data goes to `~/.local/share/speaker`, and the web, secrets-proxy and SSH ports are 3000, 3128 and 2222, unless flags say otherwise; init does not check that the ports are free. If `speaker/.env` exists, init stops: edit it, or delete it to start over. For scripts:
 
 ```sh
 printf '%s\n' "$PASSWORD" | mise run init speaker --yes --password-stdin --data-dir DIR --address IP
 ```
 
-Other flags: `--port`, `--proxy-port`, `--ssh-port`, `--public-url`, `--trusted-proxy`, `--start`, `--no-start`, `--env-path`, `--force`. Start speaker later with `mise run speaker`, and sign in at `PUBLIC_URL/admin` after every restart.
+Other flags: `--port`, `--proxy-port`, `--ssh-port`, `--public-url`, `--trusted-proxy`, `--env-path` (`--help` lists them all). Start speaker with `mise run speaker`, and sign in at `PUBLIC_URL/admin` after every restart.
 
 ## Docker deployment
 

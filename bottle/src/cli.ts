@@ -3,16 +3,17 @@ import { execFile, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { hc as honoClient } from "hono/client";
 import { Command, InvalidArgumentError, Option } from "commander";
 import { z } from "zod";
 import { attach } from "./sandbox.ts";
-import type { ControlApi } from "./server.ts";
+import { bottlePid, type ControlApi } from "./server.ts";
 import { registerHost } from "./speaker.ts";
 import { bottleHome, configPathFromEnv, controlOrigin, loadConfig, localModelUp, type Config } from "./config.ts";
 import { givenAtLaunch } from "./grants.ts";
 import { availableModels, loadCatalog } from "./pi.ts";
-import { finishedAgents } from "./agents.ts";
+import { closed, finishedAgents, type AgentState } from "./agents.ts";
 
 /** The owner's terminal client: `bottle run | ls | attach | stop | down | serve | build | register | templates`. */
 type Agent = {
@@ -20,7 +21,7 @@ type Agent = {
   name: string;
   /** Short task title written by the agent: untrusted text. */
   title?: string;
-  state: string;
+  state: AgentState;
   attended?: boolean;
   model?: string;
   startedAt?: string;
@@ -36,17 +37,14 @@ const SELF = process.env.MISE_TASK_NAME === undefined ? "bottle" : "mise run bot
 const root = resolve(import.meta.dirname, "../..");
 const configPath = configPathFromEnv();
 
-/** Host commands backed by the package's shell scripts; their arguments pass through unchanged. */
-const SCRIPTS = { serve: "start.sh", build: "guest/build.sh" } as const;
-type Script = keyof typeof SCRIPTS;
-
-const runScript = (name: Script, args: string[]) => {
-  const child = spawn(join(import.meta.dirname, "..", SCRIPTS[name]), args, { stdio: "inherit" });
-  // The terminal's Ctrl-C reaches the script too; stay alive until it has cleaned up, and pass on a TERM.
+/** Runs a host command in the foreground (the service, or the image build script) and exits with its status. */
+const runHere = (file: string, args: string[]) => {
+  const child = spawn(file, args, { stdio: "inherit" });
+  // The terminal's Ctrl-C reaches the child too; stay alive until it has cleaned up, and pass on a TERM.
   process.on("SIGINT", () => {});
   process.on("SIGTERM", () => child.kill("SIGTERM"));
   child.on("error", (error) => {
-    console.error(`error: could not run ${SCRIPTS[name]}: ${error.message}`);
+    console.error(`error: could not run ${file}: ${error.message}`);
     process.exit(1);
   });
   child.on("exit", (code) => process.exit(code ?? 1));
@@ -54,11 +52,8 @@ const runScript = (name: Script, args: string[]) => {
 
 const home = bottleHome();
 const logFile = join(home, "bottle.log");
-const pidFile = join(home, "bottle.pid");
 const START_WAIT_MS = 60_000;
-const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const ATTACHABLE = ["starting", "idle", "busy", "reconfiguring"];
-const CLOSED = ["closing", "archived", "failed-archive"];
 const attachCommand = (id: string) => (SELF === "bottle" ? `bottle attach ${id}` : `cd '${root}' && ${SELF} attach ${id}`);
 
 /** What the owner reads after Pi quits: the agent (its VM, files, and grants) is still up; only Pi is not. */
@@ -102,12 +97,12 @@ const isUp = (control: string) =>
     () => false,
   );
 
-/** Starts start.sh detached (it outlives this terminal, Herdr panes included) and waits until the control API answers. */
+/** Starts the service detached in its own session (it outlives this terminal, Herdr panes included) and waits until the control API answers. */
 const startBottle = async (control: string) => {
   console.log(`Starting bottle (log ${logFile})`);
   const logStart = existsSync(logFile) ? statSync(logFile).size : 0;
   const out = openSync(logFile, "a", 0o600);
-  const child = spawn(join(import.meta.dirname, "..", SCRIPTS.serve), [], {
+  const child = spawn(process.execPath, [join(import.meta.dirname, "server.ts")], {
     detached: true,
     stdio: ["ignore", out, out],
     env: { ...process.env, BOTTLE_AUTOSTART: "1" },
@@ -123,20 +118,13 @@ const startBottle = async (control: string) => {
     }
 };
 
-/** Stops the bottle that start.sh recorded; its shutdown archives open agents first. */
+/** Stops the bottle that recorded its pid; its shutdown archives open agents first. */
 const stopBottle = async () => {
-  const pid = existsSync(pidFile) ? z.coerce.number().int().positive().safeParse(readFileSync(pidFile, "utf8")).data : undefined;
-  const alive = () => {
-    try {
-      return process.kill(pid!, 0);
-    } catch {
-      return false;
-    }
-  };
-  if (!pid || !alive()) return void console.log("bottle was not running");
+  const pid = bottlePid(home);
+  if (!pid) return void console.log("bottle was not running");
   process.kill(pid, "SIGTERM");
   console.log(`Stopping bottle (pid ${pid}); open agents are archived first`);
-  while (alive()) await sleep(500);
+  while (bottlePid(home)) await sleep(500);
   console.log("bottle stopped");
 };
 
@@ -197,7 +185,7 @@ const connect = () => {
   const resolveAgent = async (wanted = ""): Promise<Agent> => {
     const all = await agents();
     if (!wanted.trim()) {
-      const open = all.filter((agent) => !CLOSED.includes(agent.state));
+      const open = all.filter((agent) => !closed(agent));
       if (open.length === 1) return open[0]!;
       throw new Error(
         `${open.length ? `${open.length} agents are open (${open.map((agent) => agent.id).join(", ")}); name one` : "no agent is open"}. See \`${SELF} ls\``,
@@ -267,7 +255,7 @@ program
     if (!agent || !ATTACHABLE.includes(agent.state)) throw new Error(`agent ${id} is ${agent?.state ?? "gone"}; see ${SELF} ls`);
     await attachHere(agent);
     const after = await byId(id);
-    if (!after || CLOSED.includes(after.state)) return void console.log(`${id} is ${after ? label(after.state) : "gone"}. Archive: ${outputDir}`);
+    if (!after || closed(after)) return void console.log(`${id} is ${after ? label(after.state) : "gone"}. Archive: ${outputDir}`);
     if (!piRunning(after)) return void console.log(piQuit(id));
     console.log(`Detached; ${id} keeps running. Attach: ${attachCommand(id)}`);
     await openTab(config, id);
@@ -328,7 +316,7 @@ program
           const agent = list[at];
           if (!agent) return [];
           return [
-            ...(CLOSED.includes(agent.state) || !agent.summary ? [] : [`Latest: ${clean(agent.summary)}`]),
+            ...(closed(agent) || !agent.summary ? [] : [`Latest: ${clean(agent.summary)}`]),
             ...agent.pendingRequests.flatMap((request) => [
               `Request ${request.id}: ${clean(request.what)} (${clean(request.reason)})`,
               `Approve: ${config.speaker.url}/admin#request-${request.id}`,
@@ -389,9 +377,7 @@ program
   .command("serve")
   .helpGroup("Host operations:")
   .description("Run the bottle service in the foreground; Ctrl-C stops it")
-  .allowUnknownOption()
-  .argument("[args...]")
-  .action((args: string[]) => runScript("serve", args));
+  .action(() => runHere(process.execPath, [join(import.meta.dirname, "server.ts")]));
 
 program.command("down").helpGroup("Host operations:").description("Stop bottle; its open agents are archived first").action(stopBottle);
 
@@ -401,7 +387,7 @@ program
   .description("Build the guest image (default tag bottle-guest) and load it into microsandbox")
   .allowUnknownOption()
   .argument("[args...]")
-  .action((args: string[]) => runScript("build", args));
+  .action((args: string[]) => runHere(join(import.meta.dirname, "..", "guest/build.sh"), args));
 
 try {
   await program.parseAsync();

@@ -1,58 +1,38 @@
-// `mise run init [speaker | bottle] [flags]`: guided setup. Without a name it sets up both for one machine and
-// gives bottle the URL speaker was set up with. Each package owns its flags (see speakerFlags and bottleFlags).
-import { parseArgs } from "node:util";
-import { bottleFlags, initBottle } from "./bottle/init.ts";
-import { initSpeaker, speakerFlags } from "./speaker/init.ts";
+// `mise run init speaker | bottle [flags]`: first-time setup. Every flag is declared here once; --help prints them.
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { Command, initBottle } from "./bottle/init.ts";
+import { initSpeaker } from "./speaker/init.ts";
 
-const HELP = {
-  speaker: `speaker flags:
-  --data-dir DIR        where speaker keeps its data (keys, settings)
-  --port N              web port: the admin page and agents use it (3000)
-  --proxy-port N        secrets proxy port: agents send HTTPS here to use secrets (3128)
-  --ssh-port N          SSH jump server port: SSH and folders go through it (2222)
-  --address IP          address agents and VMs use to reach this machine (default: its LAN address)
-  --public-url URL      URL you open in the browser, when speaker is behind a reverse proxy
-  --trusted-proxy IP    the reverse proxy's IP address
-  --password-stdin      read the owner password from standard input
-  --start | --no-start  start speaker in the background, or not
-  --env-path FILE       where to write the settings (default: speaker/.env)`,
-  "bottle": `bottle keeps everything in ~/.bottle (set BOTTLE_HOME to change it). Flags:
-  --control-port N      control port: bottle's own API (7001)
-  --guest-port N        guest port: VMs reach bottle here (7002)
-  --speaker-url URL     speaker's URL as the VMs see it, for example http://192.168.1.10:3000
-  --model-endpoint H:P  the local model server, an OpenAI-compatible host:port (none: hosted models only)
-  --model ID            the model to use (needed when the server lists several)
-  --image TAG           guest image tag (bottle-guest)
-  --password-stdin      read speaker's owner password from standard input
-  --skip-link | --skip-build | --skip-register | --skip-smoke   leave out that step (link: bottle into ~/.local/bin)`,
-};
-const USAGE = `usage: mise run init [speaker | bottle] [flags]
+const program = new Command("mise run init").description("First-time setup, once per machine: speaker, then bottle. Scripts pass --yes and the flags.");
 
-Guided setup; it needs a real terminal. For scripts pass --yes (take every default) and the flags below.
-Both flags: --yes, --force (replace existing settings), --help.
+program
+  .command("speaker")
+  .description("owner password, the address others reach this machine at, and speaker/.env")
+  .option("--yes", "take every default, so scripts never prompt (needs --password-stdin)")
+  .option("--data-dir <dir>", "where speaker keeps its data (keys, settings)", join(homedir(), ".local", "share", "speaker"))
+  .option("--port <n>", "web port: the admin page and agents use it", "3000")
+  .option("--proxy-port <n>", "secrets proxy port: agents send HTTPS here to use secrets", "3128")
+  .option("--ssh-port <n>", "SSH jump server port: SSH and folders go through it", "2222")
+  .option("--address <ip>", "address agents and VMs use to reach this machine (default: its LAN address)")
+  .option("--public-url <url>", "URL opened in the browser, when speaker is behind a reverse proxy")
+  .option("--trusted-proxy <ip>", "the reverse proxy's IP address or name")
+  .option("--password-stdin", "read the owner password from standard input")
+  .option("--env-path <file>", "where to write the settings", join(import.meta.dirname, "speaker", ".env"))
+  .action(initSpeaker);
 
-${HELP.speaker}
-
-${HELP["bottle"]}`;
+program
+  .command("bottle")
+  .description("host checks and ~/.bottle/config.json (BOTTLE_HOME moves it)")
+  .option("--yes", "take every default, so scripts never prompt (needs --speaker-url and --model-endpoint)")
+  .option("--speaker-url <url>", "speaker's URL as the VMs see it, for example http://192.168.1.10:3000")
+  .option("--model-endpoint <host:port>", "the local model server, an OpenAI-compatible host:port, or none for hosted models only")
+  .option("--model <id>", "the model to use (needed under --yes when the server lists several)")
+  .option("--link", "link bottle into ~/.local/bin, so it runs from any folder (the Herdr mod needs it)")
+  .action(initBottle);
 
 try {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { ...speakerFlags, ...bottleFlags, help: { type: "boolean", short: "h" } } });
-  if (values.help) {
-    const [named] = positionals;
-    console.log(named === "speaker" || named === "bottle" ? `usage: mise run init ${named} [flags]\n\n${HELP[named]}` : USAGE);
-    process.exit(0);
-  }
-  const [which, ...extra] = positionals;
-  if (extra.length || (which !== undefined && which !== "speaker" && which !== "bottle"))
-    throw new Error("usage: mise run init [speaker | bottle] [flags]");
-  let speakerUrl = values["speaker-url"];
-  let password: string | undefined;
-  if (which !== "bottle") {
-    const speaker = await initSpeaker(values);
-    speakerUrl ??= speaker.url;
-    password = speaker.password; // so the owner is not asked again to unlock speaker
-  }
-  if (which !== "speaker") await initBottle({ ...values, "speaker-url": speakerUrl }, password);
+  await program.parseAsync();
 } catch (error) {
   console.error(`error: ${(error as Error).message}`);
   process.exitCode = 1;

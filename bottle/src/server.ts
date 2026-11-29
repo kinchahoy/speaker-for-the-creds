@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { Hono, type ErrorHandler } from "hono";
 import { bearerAuth } from "hono/bearer-auth";
@@ -5,7 +7,7 @@ import { HTTPException } from "hono/http-exception";
 import { validator } from "hono/validator";
 import { z } from "zod";
 import { reconcile } from "./sandbox.ts";
-import { configPathFromEnv, loadConfig, type Config } from "./config.ts";
+import { bottleHome, configPathFromEnv, loadConfig, type Config } from "./config.ts";
 import { errorBody } from "../../speaker/items.ts";
 import { codes, StatusError } from "./grants.ts";
 import { loadCatalog } from "./pi.ts";
@@ -151,9 +153,36 @@ export const startService = (config: Config) => {
   return { agents };
 };
 
+/** The pid in <home>/bottle.pid when that process is alive: the running service, for `bottle down` and the second-start check. */
+export const bottlePid = (home: string) => {
+  const pidFile = join(home, "bottle.pid");
+  const pid = existsSync(pidFile) ? z.coerce.number().int().positive().safeParse(readFileSync(pidFile, "utf8")).data : undefined;
+  try {
+    return pid !== undefined && process.kill(pid, 0) ? pid : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 if (import.meta.main) {
+  const home = bottleHome();
+  const running = bottlePid(home);
+  if (running) {
+    console.error(`bottle is already running (pid ${running})`);
+    process.exit(1);
+  }
+  // microsandbox refuses storage another account could write to; keep everything it and we create private.
+  process.umask(0o077);
   const configPath = configPathFromEnv();
+  if (!existsSync(configPath)) {
+    console.error(`${configPath} is missing. Fix: run mise run init bottle`);
+    process.exit(1);
+  }
   const config = loadConfig(configPath);
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const pidFile = join(home, "bottle.pid");
+  writeFileSync(pidFile, `${process.pid}\n`);
+  process.on("exit", () => rmSync(pidFile, { force: true }));
   const staleSessions = await reconcile();
   if (staleSessions) console.log(`removed ${staleSessions} microsandbox VMs a crashed service left behind`);
   const { agents } = startService(config);

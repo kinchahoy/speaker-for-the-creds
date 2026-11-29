@@ -8,20 +8,20 @@ bottle runs the Pi coding agent in disposable [microsandbox](https://github.com/
 
 _AI-drafted_
 
-Needs hardware virtualization, Docker (image builds), `setsid` and 20 GiB free. Linux: add the account to the `kvm` group and log in again. macOS works once `brew install util-linux` provides `setsid`. Run bottle as the account that holds its config and archives.
+Needs hardware virtualization, Docker (image builds) and 20 GiB free. Linux: add the account to the `kvm` group and log in again. Run bottle as the account that holds its config and archives.
 
 ```sh
 mise trust && mise install   # once, from the repository root
 mise run init bottle
 ```
 
-`init` checks the host, asks for ports, speaker's URL, the model server (`host:port`) and model, writes `~/.bottle/config.json` from `config.example.json`, builds the image, registers the host with speaker and offers to start bottle and run a smoke-test agent. Re-running keeps current answers as defaults. If speaker is locked it asks for the owner password and approves the host itself; otherwise it prints the `/admin` link and waits. If speaker is on another machine, run `mise run init speaker` there first. For scripts:
+`init` is for the first time only. It checks the host, asks for speaker's URL and the model server (`host:port`, then the model), writes `~/.bottle/config.json` from `config.example.json` and prints the next steps: `build`, `register`, approving the host card in speaker's `/admin`, then `run`. If `config.json` exists, init stops: edit it (ports and the image tag live there), or delete it to start over. If speaker is on another machine, run `mise run init speaker` there first. For scripts:
 
 ```sh
 mise run init bottle --yes --speaker-url http://192.168.1.10:3000 --model-endpoint 192.168.1.20:8080 --model my-model
 ```
 
-Other flags: `--control-port`, `--guest-port`, `--image`, `--force`, `--skip-link`, `--skip-build`, `--skip-register` (also skips the smoke test), `--skip-smoke`, `--password-stdin`.
+Other flags: `--model` (needed under `--yes` when the server lists several) and `--link` (links `bottle` into `~/.local/bin`); `--help` lists them.
 
 Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME` (at most 60 characters: microsandbox keeps unix sockets under it): `config.json`; `state/` (`speaker.token`, this host's login, and running agents' work folders); `output/` (one archive per finished agent); `microsandbox/` (guest image, VM disks; `MSB_HOME` moves these roughly 20 GiB); `bottle.log`. `BOTTLE_CONFIG` selects another config file. The repository holds only code, `catalog.json` and the guest image recipe.
 
@@ -45,7 +45,7 @@ Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME` (at most
 
 _AI-drafted_
 
-`init` does these; by hand:
+`init` prints these as its next steps:
 
 ```sh
 mise run bottle build bottle-guest
@@ -56,7 +56,7 @@ mise run bottle serve      # foreground; `bottle run` otherwise starts bottle on
 
 `register` names the host after the machine (`--name` overrides). Registering again leaves the old entry until the new one is approved.
 
-**`bottle` on PATH.** `init` offers to link `~/.local/bin/bottle`; by hand, `ln -s "$PWD/bottle/src/cli.ts" ~/.local/bin/bottle` from the repository root. Outside the repository it needs a global Node (`mise use -g node@latest`). The Herdr mod needs it.
+**`bottle` on PATH.** `init --link` links `~/.local/bin/bottle`; by hand, `ln -s "$PWD/bottle/src/cli.ts" ~/.local/bin/bottle` from the repository root. Outside the repository it needs a global Node (`mise use -g node@latest`). The Herdr mod needs it.
 
 ```sh
 bottle run "Write a greeting to /output/greeting.txt"   # attaches to Pi; template defaults to builder
@@ -186,7 +186,6 @@ _AI-drafted_
 
 | Symptom | Cause |
 | --- | --- |
-| Startup stops on `setsid` | Not installed |
 | Startup stops on microsandbox storage | The folder or a parent is group- or world-writable (sticky ones like `/tmp` are fine); `chmod` the named directory |
 | `speaker.token is missing` | Register the host first |
 | Guest request returns 403 | Not granted, expired or revoked; the agent asks for the capability |
