@@ -139,9 +139,8 @@ export const watchGrants = (
   let heardAt = Date.now();
   let dropped = false;
   let applied: string[] = [];
-  let appliedKey = "[]";
   let titles: Record<string, string> = {};
-  let titlesKey = "{}";
+  let sent = "";
   let up = false;
   let since = new Date();
   let lastError = "not connected yet";
@@ -153,12 +152,14 @@ export const watchGrants = (
     console.log(`speaker: ${status()}`);
   };
   const sendState = () => {
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "state", catalog: catalogReport(catalog), applied, titles }));
+    const message = JSON.stringify({ type: "state", catalog: catalogReport(catalog), applied: [...applied].sort(), titles });
+    if (socket?.readyState === WebSocket.OPEN && message !== sent) socket.send((sent = message));
   };
   const open = () => {
     socket = new WebSocket(url, { headers: { authorization: `Bearer ${hostToken}` } });
     socket.onopen = () => {
       change(true);
+      sent = "";
       sendState();
     };
     socket.onmessage = (event) => {
@@ -195,26 +196,11 @@ export const watchGrants = (
     Math.min(1_000, dropMs / 4),
   ).unref();
   open();
-  const report = (grantIds: string[]) => {
-    const next = JSON.stringify([...grantIds].sort());
-    if (next === appliedKey) return;
-    appliedKey = next;
-    applied = grantIds;
-    sendState();
-  };
+  const report = (grantIds: string[]) => ((applied = grantIds), sendState());
   /** Replaces the catalog this host offers and reports it at once. */
-  const setCatalog = (next: Catalog) => {
-    catalog = next;
-    sendState();
-  };
+  const setCatalog = (next: Catalog) => ((catalog = next), sendState());
   /** Reports each agent's title (by speaker agent id), on connect and whenever one changes. */
-  const setTitles = (next: Record<string, string>) => {
-    const key = JSON.stringify(next);
-    if (key === titlesKey) return;
-    titlesKey = key;
-    titles = next;
-    sendState();
-  };
+  const setTitles = (next: Record<string, string>) => ((titles = next), sendState());
   const stop = () => {
     stopped = true;
     clearInterval(dropTimer);
