@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { hc as honoClient } from "hono/client";
-import { ProxyAgent } from "undici";
 import { z } from "zod";
 import { durationNames } from "../../speaker/items.ts";
 import type { SpeakerApi } from "../../speaker/api.ts";
@@ -109,19 +108,6 @@ export const speakerCa = async (config: Config) => {
   const response = await speakerApi(config)["proxy"]["ca.pem"].$get({}, { init: { signal: AbortSignal.timeout(10_000) } });
   if (!response.ok) throw new Error(`speaker's proxy certificate is unavailable (HTTP ${response.status}); is speaker unlocked?`);
   return response.text();
-};
-
-/**
- * The route for requests to a secret's hosts: speaker's HTTPS proxy, which swaps the agent's placeholder for the real
- * value. bottle authenticates as the agent (its token is bound to this host's address) and trusts speaker's
- * proxy certificate authority (`ca`, from speakerCa) for the tunnel only; the secret itself never reaches bottle.
- */
-export const speakerProxy = (config: Config, agentToken: string, ca: string) => {
-  return new ProxyAgent({
-    uri: `http://${new URL(config.speaker.url).hostname}:${config.speaker.proxyPort}`,
-    token: `Basic ${Buffer.from(`agent:${agentToken}`).toString("base64")}`,
-    requestTls: { ca },
-  });
 };
 
 /** What this host's catalog offers, for speaker's list of what an agent may ask for and its checks of `mcp:` and `ext:` items. */

@@ -64,7 +64,7 @@ test("launching creates one card with the template's items; approving puts them 
   ]);
   assert.match((card.items.find(({ item }) => item === "ext:notes") as { text?: string } | undefined)?.text ?? "", /notes\.example\.com/);
   await approve();
-  const route = secretRoute(agent.live as Live, { close: async () => {} } as never);
+  const route = secretRoute(agent.live as Live);
   await until(() => agent.extRunning.includes("notes") && agent.state === "idle");
   assert.equal(await egressDecision(agent.live, route, "example.com"), "direct");
   assert.equal(await egressDecision(agent.live, route, "notes.example.com"), "direct");

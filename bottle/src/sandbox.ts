@@ -60,28 +60,12 @@ export const countModelRequest = (live: Live) => {
   return false;
 };
 
-/**
- * Where requests to a granted secret's hosts go: through speaker's proxy (`proxy`), which holds the value and swaps the agent's placeholder in. `allow` answers for those hosts (undefined for every
- * other host, which the rest of the policy decides); `dispatcher` is the upstream route for them.
- */
-export const secretRoute = (live: Pick<Live, "secretHosts" | "events">, proxy: Dispatcher) => {
-  const covered = (host: string) =>
-    coversAny(
-      unexpired(live.secretHosts).flatMap((entry) => entry.hosts),
-      host,
-    );
-  return {
-    allow: (host: string) => {
-      if (!covered(host)) return undefined;
-      return true;
-    },
-    dispatcher: (host: string) => {
-      if (!covered(host)) return undefined;
-      return proxy;
-    },
-    close: async () => void (await proxy.close()),
-  };
-};
+/** Whether requests to `host` go through speaker's proxy, which holds a granted secret's value and swaps the agent's placeholder in. */
+export const secretRoute = (live: Pick<Live, "secretHosts">) => (host: string) =>
+  coversAny(
+    unexpired(live.secretHosts).flatMap((entry) => entry.hosts),
+    host,
+  );
 
 const internal = new BlockList();
 for (const [network, prefix] of [
@@ -120,13 +104,12 @@ const msbHome = () => {
 const socketFolder = () => mkdtempSync(join(process.env.XDG_RUNTIME_DIR || tmpdir(), "bottle-"));
 
 /** What the guest's HTTP proxy does with a host: refuse it, route it through speaker's proxy (a secret host), or go direct. */
-export const egressDecision = async (live: Live, route: Pick<ReturnType<typeof secretRoute>, "allow">, host: string) => {
+export const egressDecision = async (live: Live, route: ReturnType<typeof secretRoute>, host: string) => {
   if (isIP(host) && (!isIPv4(host) || isInternalIp(host))) {
     note(live, `blocked a request to ${host}`);
     return "refuse" as const;
   }
-  const viaSpeaker = await route.allow(host);
-  if (viaSpeaker !== undefined) return viaSpeaker ? ("speaker" as const) : ("refuse" as const);
+  if (route(host)) return "speaker" as const;
   if (
     coversAny(
       unexpired(live.hosts).map((entry) => entry.host),
@@ -229,7 +212,6 @@ const forward = async (
   options: {
     headers?: Record<string, string>;
     json?: object;
-    dispatcher?: Dispatcher;
     record?: { live: Live; file: string };
     fail?: Reply;
     /** Run when the target cannot be reached; true means it is back, and the call is sent once more. */
@@ -254,7 +236,6 @@ const forward = async (
       method: method as Dispatcher.HttpMethod,
       headers: { ...headers, ...options.headers },
       body: body.length ? body : null,
-      ...(options.dispatcher ? { dispatcher: options.dispatcher } : {}),
     });
   const upstream = await send()
     .catch(async (error: Error) => {
@@ -271,10 +252,11 @@ const forward = async (
   const limit = 32 * 1024 * 1024;
   const chunks: Buffer[] = [];
   let total = 0;
-  upstream.body.on("data", (chunk: Buffer) => {
-    if (total < limit) chunks.push(chunk.subarray(0, limit - total));
-    total += chunk.length;
-  });
+  if (options.record)
+    upstream.body.on("data", (chunk: Buffer) => {
+      if (total < limit) chunks.push(chunk.subarray(0, limit - total));
+      total += chunk.length;
+    });
   await pipeline(upstream.body, res).catch(() => undefined); // a dropped guest still leaves its call on record
   // The raw bodies, each cut at a cap: a streamed reply stays as its event stream.
   if (options.record) {
@@ -447,7 +429,7 @@ export const listen = async (path: string, handler: RequestListener, fail: Reply
 };
 
 /**
- * Starts one VM for an agent: deny-by-default egress decided by `live` (hosts, secret hosts routed through `proxy`, the
+ * Starts one VM for an agent: deny-by-default egress decided by `live` (hosts, secret hosts routed through speaker's proxy, the
  * model-request cap), folders from `live.shares` mounted under /input or /space and following later changes, `paths` mounted at
  * /work, /output and /etc/bottle plus the launch folders (bound directly from the host), and model calls appended to `paths.modelCalls`. Grant changes need no VM call: the doors re-read `live` on every use.
  */
@@ -458,14 +440,13 @@ export async function boot(
   paths: { work: string; artifacts: string; guestConfig: string; modelCalls: string; folders: { path: string; writable: boolean; mount: string }[] },
   env: Record<string, string>,
   speaker: { url: string; agentToken: string; ca: string },
-  proxy: Dispatcher,
 ): Promise<Guest> {
   msbHome();
   const { MiB, Sandbox } = await import("microsandbox");
   const name = `${VM_PREFIX}${randomBytes(4).toString("hex")}`;
   const dir = paths.work.slice(0, paths.work.lastIndexOf("/"));
   const socketDir = socketFolder();
-  const route = secretRoute(live, proxy);
+  const route = secretRoute(live);
   const egress = egressProxy(live, route, {
     proxy: `${new URL(config.speaker.url).hostname}:${config.speaker.proxyPort}`,
     agentToken: speaker.agentToken,
@@ -502,7 +483,7 @@ export async function boot(
         await Sandbox.remove(name);
       }
     } finally {
-      await Promise.all([route.close(), ...servers.map((server) => (server.close(), server.closeAllConnections()))]).finally(() =>
+      await Promise.all([...servers.map((server) => (server.close(), server.closeAllConnections()))]).finally(() =>
         rmSync(socketDir, { recursive: true, force: true }),
       );
     }
@@ -526,7 +507,7 @@ export async function boot(
       NO_PROXY: noProxy,
       no_proxy: noProxy,
       NODE_USE_ENV_PROXY: "1",
-      ...(ca ? { NODE_EXTRA_CA_CERTS: caPath } : {}),
+      NODE_EXTRA_CA_CERTS: caPath,
       ...env,
       BOTTLE_CONTROL: `http://127.0.0.1:${DOORS.control[1]}`,
     };
@@ -542,37 +523,33 @@ export async function boot(
     for (const folder of paths.folders)
       builder = builder.volume(folder.mount, (mount) => (folder.writable ? mount.bind(folder.path) : mount.bind(folder.path).readonly()));
     for (const [door, [port]] of Object.entries(DOORS)) builder = builder.vsock(`${socketDir}/${door}.sock`, port);
-    if (key) builder = builder.vsock(`${socketDir}/ssh.sock`, SSH_VSOCK);
+    builder = builder.vsock(`${socketDir}/ssh.sock`, SSH_VSOCK);
     for (const [key, value] of Object.entries(guestEnv)) builder = builder.env(key, value);
     sandbox = await builder.create();
-    if (ca) await sandbox.fs().write(caPath, ca);
+    await sandbox.fs().write(caPath, ca);
     const doors = Object.values(DOORS)
       .map(([vsock, port]) => `setsid socat TCP-LISTEN:${port},fork,reuseaddr,bind=127.0.0.1 VSOCK-CONNECT:2:${vsock} >/dev/null 2>&1 </dev/null &`)
       .join("\n");
     // The SSH key is root-only, and ssh reaches speaker through the vsock door, never a network.
-    const ssh = key
-      ? `umask 077\nmkdir -p /run/speaker\ncat > ${GUEST_SSH.key} <<'KEY'\n${key.private}KEY\nprintf 'Host *\\n  ProxyCommand socat - VSOCK-CONNECT:2:${SSH_VSOCK}\\n  ServerAliveInterval 5\\n  ServerAliveCountMax 2\\n' > ${GUEST_SSH.config}\n`
-      : "";
+    const ssh = `umask 077\nmkdir -p /run/speaker\ncat > ${GUEST_SSH.key} <<'KEY'\n${key.private}KEY\nprintf 'Host *\\n  ProxyCommand socat - VSOCK-CONNECT:2:${SSH_VSOCK}\\n  ServerAliveInterval 5\\n  ServerAliveCountMax 2\\n' > ${GUEST_SSH.config}\n`;
     const started = await sandbox.shell(
-      `set -e\necho '127.0.0.1 ${config.localModel.guestHost}' >> /etc/hosts\n${ca ? "update-ca-certificates >/dev/null\n" : ""}${ssh}${doors}`,
+      `set -e\necho '127.0.0.1 ${config.localModel.guestHost}' >> /etc/hosts\nupdate-ca-certificates >/dev/null\n${ssh}${doors}`,
     );
     if (started.code !== 0) throw new Error(`guest setup failed: ${started.stderr()}`);
-    if (key) {
-      const sync = folderSync(live, guestFolders(sandbox, config, speaker.agentToken));
-      let busy = false;
-      folders = setInterval(() => {
-        if (busy) return;
-        busy = true;
-        void sync().finally(() => (busy = false));
-      }, 1_000);
-    }
+    const sync = folderSync(live, guestFolders(sandbox, config, speaker.agentToken));
+    let busy = false;
+    folders = setInterval(() => {
+      if (busy) return;
+      busy = true;
+      void sync().finally(() => (busy = false));
+    }, 1_000);
   } catch (error) {
     await destroy().catch(() => undefined); // the boot error is the one to report
     throw error;
   }
   const vm = sandbox;
   return {
-    ...(key ? { sshKey: key.public } : {}),
+    sshKey: key.public,
     sessionId: name,
     exec: async (command) => {
       const result = await vm.shell(command);

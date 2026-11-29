@@ -11,7 +11,7 @@ import { localModelReady, type Config } from "./config.ts";
 import { boot, note, type Boot, type Guest, type Live } from "./sandbox.ts";
 import { givenAtLaunch, launchFolders, launchRequest, refOf, secretHosts, siteRef, StatusError, unexpired } from "./grants.ts";
 import { availableModels, grantChange, pi, writeGrantChange, writeGuestConfig, type Catalog } from "./pi.ts";
-import { speakerCa, speakerClient, speakerProxy, watchGrants, type Grant, type SecretInfo, type Snapshot } from "./speaker.ts";
+import { speakerCa, speakerClient, watchGrants, type Grant, type SecretInfo, type Snapshot } from "./speaker.ts";
 
 /**
  * An agent's lifecycle. `starting` until Pi first runs, or `awaiting-grant` while a one-shot agent waits for its hosted
@@ -298,7 +298,7 @@ export class Agents {
     );
     let guest: Guest;
     try {
-      // Speaker's proxy certificate, fetched once for the guest's trust store and bottle's own tunnel to the proxy.
+      // Speaker's proxy certificate, fetched once for the guest's trust store.
       const ca = await upstream(speakerCa(this.config));
       writeGuestConfig(
         guestConfigDir,
@@ -316,7 +316,6 @@ export class Agents {
         { work: workDir, artifacts: `${outputDir}/artifacts`, guestConfig: guestConfigDir, modelCalls: `${outputDir}/_control/model-calls.jsonl`, folders },
         {
           BOTTLE_TOKEN: guestToken,
-          BOTTLE_CONTROL: "http://control.internal",
           PI_OFFLINE: "1",
           PI_TELEMETRY: "0",
           PI_SKIP_VERSION_CHECK: "1",
@@ -326,7 +325,6 @@ export class Agents {
           PI_SUBAGENT_MAX_DEPTH: "1",
         },
         { url: this.config.speaker.url, agentToken: speakerAgent.agentToken, ca },
-        speakerProxy(this.config, speakerAgent.agentToken, ca),
       );
     } catch (error) {
       rmSync(`${this.config.stateRoot}/agents/${id}`, { recursive: true, force: true });
