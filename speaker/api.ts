@@ -36,6 +36,18 @@ export type SpeakerApi = ReturnType<typeof agentApi>
 export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
   // When this speaker started: a restart forgets every agent and grant, so errors and the health check say when.
   const startedAt = new Date().toISOString()
+  // A new agent, bound to the address it enrolled from; the caller's fields never set id, status or source.
+  const newAgent = (c: Context, fields: Pick<Agent, 'tokenHash' | 'label' | 'agent'> & Partial<Agent>): Agent => ({
+    id: core.rid(),
+    status: 'enrolled',
+    source: core.sourceOf(c),
+    createdAt: Date.now(),
+    lastSeen: Date.now(),
+    uses: 0,
+    lastUsedAt: null,
+    counts: noCounts(),
+    ...fields,
+  })
   // The name an agent gave itself for its task (Speaker-Agent: <name>-<nonce>): shown on cards and in the log so the
   // owner can tell callers apart. Self-reported, so it only labels; grants follow the token.
   const selfName = (c: Context) => {
@@ -316,18 +328,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         if (core.agentByToken(tokenHash))
           throw invalid('This token is already enrolled. Ask with POST /_speaker/requests, or make a new token')
         const source = core.sourceOf(c)
-        const agent: Agent = {
-          id: core.rid(),
-          tokenHash,
-          status: 'enrolled',
-          ...identity,
-          source,
-          createdAt: Date.now(),
-          lastSeen: Date.now(),
-          uses: 0,
-          lastUsedAt: null,
-          counts: noCounts(),
-        }
+        const agent = newAgent(c, { ...identity, tokenHash })
         // Refuse unknown names before enrolling, so a bad first request leaves no token behind.
         if (want.length) resolveItems(want, agent)
         core.agents.set(agent.id, agent)
@@ -425,19 +426,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         const host = hostCaller(c)
         const identity = hostAgentSchema.parse(await c.req.json())
         const token = randomBytes(32).toString('base64url')
-        const agent: Agent = {
-          id: core.rid(),
-          tokenHash: hash(token),
-          status: 'enrolled',
-          ...identity,
-          source: core.sourceOf(c),
-          host: host.id,
-          createdAt: Date.now(),
-          lastSeen: Date.now(),
-          uses: 0,
-          lastUsedAt: null,
-          counts: noCounts(),
-        }
+        const agent = newAgent(c, { ...identity, tokenHash: hash(token), host: host.id })
         core.agents.set(agent.id, agent)
         core.audit('agent_created', {
           agent: agent.id,

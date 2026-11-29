@@ -82,7 +82,7 @@ export function adminApp(core: Core) {
   const cached = (type: string, body: string) => (c: Context) =>
     c.body(body, 200, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'max-age=86400' })
   const lucide = asset('lucide-static/sprite.svg')
-  const symbol = ([kind, [icon]]: [string, [string, number]]) => {
+  const symbol = ([kind, [icon]]: [string, [string, number, string?]]) => {
     const found = lucide.match(new RegExp(`<symbol id="${icon}"[\\s\\S]*?</symbol>`))
     if (!found) throw new Error(`lucide-static has no icon named ${icon} (used for ${kind} in ui.ts)`)
     return found[0].replace(`"${icon}"`, `"i-${kind}"`)
@@ -217,26 +217,14 @@ self.addEventListener('notificationclick', (e) => {
   })
   const events = (c: Context) =>
     streamSSE(c, async (stream) => {
-      let open = true
-      let queue: Promise<unknown> = Promise.resolve()
-      const send = () => {
-        if (!open) return
-        queue = queue.then(() => stream.writeSSE({ event: 'change', data: '{}' })).catch(() => undefined)
-      }
+      // hono writes in order and drops writes made after the client has gone
+      const send = () => void stream.writeSSE({ event: 'change', data: '{}' })
       const off = core.onChange(send)
-      const ping = setInterval(() => {
-        if (open) queue = queue.then(() => stream.write(': ping\n\n')).catch(() => undefined)
-      }, 25_000)
-      ping.unref()
-      await new Promise<void>((done) => {
-        stream.onAbort(() => {
-          open = false
-          clearInterval(ping)
-          off()
-          done()
-        })
-        send()
-      })
+      const ping = setInterval(() => void stream.write(': ping\n\n'), 25_000).unref()
+      send()
+      await new Promise<void>((done) => stream.onAbort(done))
+      clearInterval(ping)
+      off()
     })
   admin.get('/api/events', events)
   admin.get('/api/pending', (c) => c.json({ pending: core.engine.cards() }))
@@ -443,17 +431,6 @@ self.addEventListener('notificationclick', (e) => {
     core.engine.reconcile()
     return c.redirect('/admin?section=services', 303)
   })
-  admin.post('/services/delete', async (c) => {
-    const { id } = z.object({ id: serviceIdSchema }).parse(await fields(c))
-    if (!Object.hasOwn(core.services, id)) throw new HTTPException(404, { message: 'Unknown service' })
-    delete core.services[id]
-    delete core.unlocked().vault.services[id]
-    await core.saveConfig()
-    await core.unlocked().save()
-    core.audit('service_deleted', { service: id })
-    core.engine.reconcile()
-    return c.redirect('/admin?section=services', 303)
-  })
   admin.post('/secrets/save', async (c) => {
     const back = (error: string) => c.redirect(`/admin?section=services&error=${error}`, 303)
     const form = ownerSecretSchema.safeParse(await fields(c))
@@ -479,18 +456,6 @@ self.addEventListener('notificationclick', (e) => {
     core.engine.reconcile()
     return c.redirect('/admin?section=services', 303)
   })
-  admin.post('/secrets/delete', async (c) => {
-    const { name } = ownerSecretSchema.pick({ name: true }).parse(await fields(c))
-    const { vault } = core.unlocked()
-    if (!Object.hasOwn(core.ownerConfig.secrets, name)) throw new HTTPException(404, { message: 'Unknown secret' })
-    delete vault.secrets[name]
-    delete core.ownerConfig.secrets[name]
-    await core.unlocked().save()
-    await core.saveConfig()
-    core.audit('secret_deleted', { secret: name })
-    core.engine.reconcile()
-    return c.redirect('/admin?section=services', 303)
-  })
   admin.post('/browsers/save', async (c) => {
     const form = await fields(c)
     const name = idSchema.safeParse(form.name)
@@ -505,16 +470,6 @@ self.addEventListener('notificationclick', (e) => {
     await core.saveConfig()
     core.audit('browser_saved', { site: name.data })
     // A wider domain list ends the grants already given; a live session with the old setup closes at the next sweep.
-    core.engine.reconcile()
-    return c.redirect('/admin?section=services#setup-browsers', 303)
-  })
-  admin.post('/browsers/delete', async (c) => {
-    const { name } = z.object({ name: idSchema }).parse(await fields(c))
-    if (!Object.hasOwn(core.ownerConfig.browsers, name))
-      throw new HTTPException(404, { message: 'Unknown browser site' })
-    delete core.ownerConfig.browsers[name]
-    await core.saveConfig()
-    core.audit('browser_deleted', { site: name })
     core.engine.reconcile()
     return c.redirect('/admin?section=services#setup-browsers', 303)
   })
@@ -557,14 +512,28 @@ self.addEventListener('notificationclick', (e) => {
     core.audit('group_saved', { group: input.data.id })
     return c.redirect('/admin?section=groups', 303)
   })
-  admin.post('/groups/delete', async (c) => {
-    const { id } = z.object({ id: idSchema }).parse(await fields(c))
-    if (!Object.hasOwn(core.groups, id)) throw new HTTPException(404, { message: 'Unknown group' })
-    delete core.groups[id]
-    await core.saveConfig()
-    core.audit('group_deleted', { group: id })
-    return c.redirect('/admin?section=groups', 303)
-  })
+  // Delete forms: [config record, form field, its schema, audit field, vault record holding its value, Setup anchor]
+  const deletes = [
+    ['services', 'id', serviceIdSchema, 'service', 'services', 'services'],
+    ['secrets', 'name', ownerSecretSchema.shape.name, 'secret', 'secrets', 'services'],
+    ['browsers', 'name', idSchema, 'site', undefined, 'services#setup-browsers'],
+    ['groups', 'id', idSchema, 'group', undefined, 'groups'],
+  ] as const
+  for (const [record, field, schema, what, valueIn, back] of deletes)
+    admin.post(`/${record}/delete`, async (c) => {
+      const name = schema.parse((await fields(c))[field])
+      const kind = record.slice(0, -1)
+      if (!Object.hasOwn(core.ownerConfig[record], name)) throw new HTTPException(404, { message: `Unknown ${kind}` })
+      delete core.ownerConfig[record][name]
+      if (valueIn) {
+        delete core.unlocked().vault[valueIn][name]
+        await core.unlocked().save()
+      }
+      await core.saveConfig()
+      core.audit(`${kind}_deleted`, { [what]: name })
+      core.engine.reconcile()
+      return c.redirect(`/admin?section=${back}`, 303)
+    })
   const hostById = (id: string) => {
     const host = core.hosts.get(id)
     if (!host) throw new HTTPException(404, { message: 'Unknown sandbox host' })

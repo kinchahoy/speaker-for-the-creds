@@ -50,7 +50,7 @@ docker compose logs --tail=100 speaker
 - Compose binds `PORT` and `PROXY_PORT` to `127.0.0.1` and publishes `SSH_PORT` on every address. **When bottle runs on another machine**, publish `PROXY_PORT` on an address it can reach too (edit its `ports` line, as `compose.yaml`'s header shows), and keep both off the public internet. The SSH port never goes through a web reverse proxy.
 - The image installs the tested set in `pnpm-lock.yaml`; `docker compose build --build-arg LOCKED=0` takes the newest release of each dependency instead. Chromium adds about 740 MB.
 - Bring a reverse proxy for HTTPS. Raise its timeout above 120 s, because speaker holds waiting calls that long. Set `TRUSTED_PROXY` to its IP or Docker service name (speaker looks the name up again every 30 seconds); speaker then takes the last `X-Forwarded-For` entry from it and ignores that header from everyone else. External login middleware, if any, goes on `/admin` and its child paths only, so agents can still use their tokens.
-- Run one replica. Keep the data volume outside every agent's file access. `audit.jsonl` is append-only; rotate or delete it by hand.
+- Run one replica. Keep the data volume outside every agent's file access. `audit.jsonl` rotates at 5 MiB: the old file becomes `audit.jsonl.1` and the one before it is replaced.
 
 ## Services
 
@@ -66,7 +66,7 @@ A request to speaker swaps the service name for the service's API base:
 - Read rule: `ask` (default), `open` or `never`. Write rule: `ask` or `never`. `never` answers `denied` at once. `open` lets any enrolled agent read with no card; anyone who can reach speaker can enrol, so use it only for harmless state. Open services are never listed to agents.
 - `<service>.read` covers GET, HEAD, OPTIONS and POST to the read paths listed on the service (such as a search endpoint). `<service>.full` covers everything.
 - A scope is a service named `parent:name` (such as `obsidian:tasks`) that uses its parent's key, with its own address (same site, under the parent's) and its own rules. One key entered once then serves several narrow scopes; set the parent to `never` for both if it should only hold the key. Add one with the plus icon on the parent's row.
-- "MCP server" marks a streamable-HTTP MCP service. Protocol housekeeping, tool listing and tools annotated `readOnlyHint: true` are reads; any other tool call needs `.full`, and cards mark destructive tools. Tools are read from the server and re-read once an hour, when an agent next calls one.
+- "MCP server" marks a streamable-HTTP MCP service. Protocol housekeeping, tool listing and tools annotated `readOnlyHint: true` are reads; any other tool call needs `.full`, and cards mark destructive tools. Tools are read from the server once per start, and again after an agent lists the tools.
 - A service grant can be narrowed with conditions in brackets: `notes.full[POST /things/* body.kind=a,b max=5]`. The full string is the grant (a different string is a separate grant). Space-separated tokens:
   - Where: `[METHOD] /path/pattern` (`*` is one segment, `**` the rest, last only; several path tokens mean any one), `tool=a,b` (MCP services).
   - Fields: `body.a.b`, `query.name`, `arg.a.b` (MCP `tools/call` arguments), each with `=v1,v2`, `=!` (must be absent) or `=*` (anything or absent). A field must be present for `=`; an array must be non-empty with every element listed; an object never matches.

@@ -75,20 +75,20 @@ dialog>article{max-width:440px}dialog>article>header,dialog>article>footer{borde
 @media(max-width:640px){.rw,.ev>summary{display:flex;gap:8px;min-height:44px;font-size:.94rem}.sc{padding-left:1.2rem}.rw>.mc,.rw>.n,.rw>.acts,.ev>summary>.ag{display:none}.rw>.nm1,.ev>summary>.w{flex:1 1 0}.rw.cs{min-height:0}.cs div{flex:1}.cs span.c{font-size:.88rem}details[open]>.xb{display:grid;gap:8px;padding:4px 0 10px 26px;font-size:.94rem}.xb .bt{display:flex;flex-wrap:wrap;gap:8px}.xb .bt>*{flex:1 1 40%}.xb .bt button,.xb .bt .action-btn{width:100%}.ev .kv{padding-left:0}.ah .nt{flex:1 1 100%}.ah .md{flex:1 1 0}.stub button{min-height:46px}.keyline{flex-wrap:wrap}.keyline input{flex:1 1 100%}.pop>div{right:auto;left:0}.top .in{padding-inline:10px}h1{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}nav.tabs{margin-left:0}nav.tabs a{padding:0 10px}.bar>a,.bar small:not(.offline){display:none}main{padding:14px 12px calc(56px + env(safe-area-inset-bottom))}.panel{padding:14px}.panel.region{padding:10px}.region article{padding:14px 14px 0}.stub{margin:12px -14px 0;padding:12px 14px 14px}.chips input[type=text]{flex:1 1 100%;max-width:none}table.data-table thead{display:none}table.data-table,table.data-table tbody,table.data-table tr,table.data-table td{display:block;width:100%!important}table.data-table tr{padding:10px 0;border-top:1px solid var(--line)}table.data-table td{display:flex;justify-content:space-between;align-items:baseline;gap:12px;border:0;padding:3px 0;text-align:right}table.data-table td::before{content:attr(data-label);color:var(--pico-muted-color);font-size:.8rem;font-weight:600;text-align:left;flex:none}table.data-table td:empty{display:none}table.data-table td:first-child{display:block;text-align:left}table.data-table td:first-child::before{display:block}table.data-table td.act{justify-content:flex-end}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
 `
-export const icons: Record<string, [icon: string, hue: number]> = {
+export const icons: Record<string, [icon: string, hue: number, label?: string]> = {
   brand: ['key-round', 264],
-  service: ['server', 225],
-  'service-rw': ['server-cog', 264],
-  secret: ['key-round', 68],
-  site: ['globe', 225],
-  folder: ['folder', 225],
-  'folder-rw': ['folder-pen', 264],
-  mcp: ['wrench', 225],
-  ext: ['puzzle', 225],
-  host: ['shield-check', 68],
+  service: ['server', 225, 'Service (read)'],
+  'service-rw': ['server-cog', 264, 'Service (read/write)'],
+  secret: ['key-round', 68, 'Secret'],
+  site: ['globe', 225, 'Network site'],
+  folder: ['folder', 225, 'Folder (read-only)'],
+  'folder-rw': ['folder-pen', 264, 'Folder (read/write)'],
+  mcp: ['wrench', 225, 'In-sandbox MCP'],
+  ext: ['puzzle', 225, 'Pi extension'],
+  host: ['shield-check', 68, 'Sandbox host'],
   agent: ['bot', 225],
-  ssh: ['terminal', 68],
-  browser: ['app-window', 264],
+  ssh: ['terminal', 68, 'SSH shell'],
+  browser: ['app-window', 264, 'Browser session'],
   info: ['info', 225],
   edit: ['pencil', 0],
   log: ['scroll-text', 0],
@@ -489,19 +489,8 @@ export function agents(
       : ''
   }
   const itemIcon = (i: Card['items'][number]): [icon: string, label: string] => {
-    if (i.kind === 'service')
-      return parseItem(i.item).base.endsWith('.full')
-        ? ['service-rw', 'Service (read/write)']
-        : ['service', 'Service (read)']
-    if (i.kind === 'folder')
-      return i.item.endsWith(':rw') ? ['folder-rw', 'Folder (read/write)'] : ['folder', 'Folder (read-only)']
-    if (i.kind === 'site') return ['site', 'Network site']
-    if (i.kind === 'secret') return ['secret', 'Secret']
-    if (i.kind === 'ssh') return ['ssh', 'SSH shell']
-    if (i.kind === 'browser') return ['browser', 'Browser session']
-    if (i.kind === 'mcp') return ['mcp', 'In-sandbox MCP']
-    if (i.kind === 'ext') return ['ext', 'Pi extension']
-    return ['host', 'Sandbox host']
+    const icon = ['service', 'folder'].includes(i.kind) && level(i.item) === 'RW' ? `${i.kind}-rw` : i.kind
+    return [icon, icons[icon]?.[2] ?? '']
   }
   const pick = (i: Card['items'][number]) => {
     const [icon, label] = itemIcon(i)

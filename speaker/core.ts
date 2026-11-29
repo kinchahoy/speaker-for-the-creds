@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { appendFileSync, watchFile } from 'node:fs'
+import { appendFileSync, renameSync, statSync, watchFile } from 'node:fs'
 import { lookup } from 'node:dns/promises'
-import { mkdir, open, readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { join, resolve } from 'node:path'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
@@ -474,27 +474,20 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   const agentByToken = (digest: string) => [...agents.values()].find((agent) => same(agent.tokenHash, digest))
   const connections = new Map<string, Connection>()
   // The log: every event goes to standard output and is appended to audit.jsonl, which the admin Log page reads, so
-  // the record outlives a restart. It is never trimmed; delete or rotate the file by hand.
+  // the record outlives a restart. Past 5 MiB the file becomes audit.jsonl.1 (replacing an older one) and a new one starts.
   const auditFile = file('audit.jsonl')
-  const auditTailBytes = 2 * 1024 * 1024
-  const readLog = async (): Promise<LogEntry[]> => {
-    const fh = await open(auditFile, 'r').catch(() => undefined)
-    if (!fh) return []
-    try {
-      const { size } = await fh.stat()
-      const start = Math.max(0, size - auditTailBytes)
-      const buf = Buffer.alloc(size - start)
-      await fh.read(buf, 0, buf.length, start)
-      const text = buf.toString('utf8')
-      return (start > 0 ? text.slice(text.indexOf('\n') + 1) : text)
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => JSON.parse(line) as LogEntry)
-        .reverse()
-    } finally {
-      await fh.close()
-    }
-  }
+  let auditBytes = statSync(auditFile, { throwIfNoEntry: false })?.size ?? 0
+  const readLog = async (): Promise<LogEntry[]> =>
+    (await Promise.all([`${auditFile}.1`, auditFile].map(optionalFile)))
+      .flatMap((text) => (text ?? '').split('\n'))
+      .flatMap((line) => {
+        try {
+          return [JSON.parse(line) as LogEntry]
+        } catch {
+          return [] // an empty or torn line
+        }
+      })
+      .reverse()
   const audit = (event: string, fields: Record<string, unknown> = {}) => {
     const who = typeof fields.agent === 'string' ? agentById(fields.agent) : undefined
     const entry: LogEntry = {
@@ -506,6 +499,10 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     const line = JSON.stringify(entry)
     console.log(line)
     appendFileSync(auditFile, `${line}\n`, { mode: 0o600 })
+    if ((auditBytes += Buffer.byteLength(line) + 1) > 5 * 1024 * 1024) {
+      renameSync(auditFile, `${auditFile}.1`)
+      auditBytes = 0
+    }
     // SSH, folder and secrets-proxy refusals are logged by their own modules; each names the agent it turned away.
     if (['ssh_refused', 'secret_proxy_refused'].includes(event) && who)
       tally(who, 'blocked', String(fields.why ?? fields.reason))
@@ -571,9 +568,9 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
         service.auth.type === 'basic' ? `Basic ${Buffer.from(secret).toString('base64')}` : `Bearer ${secret}`,
       )
   }
-  // Tool hints per MCP service, listed from the server (every page) and re-listed after an hour.
+  // Tool hints per MCP service, listed from the server (every page) once per start, and again after an agent lists the tools.
   type McpTool = { readOnly: boolean; destructive: boolean }
-  const mcpTools = new Map<string, { at: number; tools: Map<string, McpTool> }>()
+  const mcpTools = new Map<string, Map<string, McpTool>>()
   async function listMcpTools(id: string) {
     const service = services[id],
       secret = credentialOf(id)
@@ -603,19 +600,16 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     }
   }
   async function mcpTool(id: string, name: string) {
-    let cached = mcpTools.get(id)
-    if (!cached || Date.now() - cached.at > 3_600_000) {
-      cached = undefined
-      mcpTools.delete(id)
+    if (!mcpTools.has(id)) {
       try {
-        cached = { at: Date.now(), tools: await listMcpTools(id) }
-        mcpTools.set(id, cached)
-        audit('mcp_tools_listed', { service: id, tools: cached.tools.size })
+        const tools = await listMcpTools(id)
+        mcpTools.set(id, tools)
+        audit('mcp_tools_listed', { service: id, tools: tools.size })
       } catch {
         audit('mcp_tools_failed', { service: id })
       }
     }
-    return cached?.tools.get(name)
+    return mcpTools.get(id)?.get(name)
   }
   // Classifies one MCP POST body: protocol housekeeping and read-only tools are reads; anything else is a write.
   async function mcpAccess(id: string, body: string) {
@@ -628,6 +622,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     const notes: string[] = []
     for (const message of Array.isArray(parsed) ? parsed : [parsed]) {
       const method = (message as { method?: unknown })?.method
+      if (method === 'tools/list') mcpTools.delete(id)
       if (typeof method !== 'string' || method.startsWith('notifications/') || mcpReadMethods.has(method)) continue
       const name = (message as { params?: { name?: unknown } }).params?.name
       if (method === 'tools/call' && typeof name === 'string') {
@@ -744,6 +739,21 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
             (catalogOf(agentId)?.[list] ?? []).map(({ id }) => id),
             what,
           )
+  // A kind whose items name something the owner set up: an unknown name is refused, a vanished one is unavailable.
+  const named = (prefix: string, names: () => string[], what: string, thing: string) => ({
+    validate: (item: string) =>
+      names().includes(item.slice(prefix.length))
+        ? undefined
+        : refuse(
+            item,
+            names().map((name) => prefix + name),
+            what,
+          ),
+    admission: (item: string) =>
+      names().includes(item.slice(prefix.length))
+        ? ({ to: 'ask' } as const)
+        : unavailable(`there is no ${thing} ${item.slice(prefix.length)}`),
+  })
   const kinds: Record<string, Kind> = {
     service: {
       ...base,
@@ -790,14 +800,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     secret: {
       ...base,
       where: 'host',
-      validate: (item) =>
-        Object.hasOwn(ownerSecrets(), item.slice('secret:'.length))
-          ? undefined
-          : refuse(item, Object.keys(ownerSecrets()), 'Secrets'),
-      admission: (item) =>
-        Object.hasOwn(ownerSecrets(), item.slice('secret:'.length))
-          ? { to: 'ask' }
-          : unavailable(`there is no secret ${item.slice('secret:'.length)}`),
+      ...named('secret:', () => Object.keys(ownerSecrets()), 'Secrets', 'secret'),
       // Granting a secret opens the hosts its value goes to.
       describe(item) {
         const name = item.slice('secret:'.length)
@@ -832,18 +835,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     browser: {
       ...base,
       where: 'speaker',
-      validate: (item) =>
-        Object.hasOwn(ownerConfig.browsers, item.slice('browser:'.length))
-          ? undefined
-          : refuse(
-              item,
-              Object.keys(ownerConfig.browsers).map((site) => `browser:${site}`),
-              'Browser sites',
-            ),
-      admission: (item) =>
-        Object.hasOwn(ownerConfig.browsers, item.slice('browser:'.length))
-          ? { to: 'ask' }
-          : unavailable(`there is no browser site ${item.slice('browser:'.length)}`),
+      ...named('browser:', () => Object.keys(ownerConfig.browsers), 'Browser sites', 'browser site'),
       describe(item) {
         const site = item.slice('browser:'.length)
         const setup = Object.hasOwn(ownerConfig.browsers, site) ? ownerConfig.browsers[site] : undefined

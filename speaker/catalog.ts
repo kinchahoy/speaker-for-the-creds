@@ -30,26 +30,26 @@ const secretsView = (core: Core, c: Context, agent: Agent) => {
       const { placeholder, until } = grant
       return [
         name,
-        agent.host
-          ? {
-              hosts,
-              state: 'granted',
-              until,
-              environment: { [env]: placeholder },
-              ...gitHint(hosts),
-            }
-          : {
-              hosts,
-              state: 'granted',
-              until,
-              environment: {
-                [env]: placeholder,
-                HTTPS_PROXY: `http://agent:<token>@${new URL(base).hostname}:${config.PROXY_PORT}`,
-                SSL_CERT_FILE: ca,
-              },
-              certificate: `Run once: curl -s ${base}/_speaker/proxy/ca.pem -o "${ca}". SSL_CERT_FILE is for gh. For git, set GIT_SSL_CAINFO to the same file, or run git config --global http.sslCAInfo "${ca}".`,
-              ...gitHint(hosts),
-            },
+        {
+          hosts,
+          state: 'granted',
+          until,
+          environment: {
+            [env]: placeholder,
+            ...(agent.host
+              ? {}
+              : {
+                  HTTPS_PROXY: `http://agent:<token>@${new URL(base).hostname}:${config.PROXY_PORT}`,
+                  SSL_CERT_FILE: ca,
+                }),
+          },
+          ...(agent.host
+            ? {}
+            : {
+                certificate: `Run once: curl -s ${base}/_speaker/proxy/ca.pem -o "${ca}". SSL_CERT_FILE is for gh. For git, set GIT_SSL_CAINFO to the same file, or run git config --global http.sslCAInfo "${ca}".`,
+              }),
+          ...gitHint(hosts),
+        },
       ]
     }),
   )
@@ -72,15 +72,12 @@ export function catalogView(
   const { services, engine, connections, jump, coverFor, enforcementOf, baseOf } = core
   const mine = engine.grants(agent.id)
   const requests = [...engine.requests.values()].filter((request) => request.subject === agent.id)
-  const state = (id: string, write: boolean) => {
-    const rule = write ? services[id].write : services[id].read
-    const grant = coverFor(agent.id, id, write)
-    return rule === 'never'
+  const held = (grant?: { expiresAt: string | null }) =>
+    grant ? { state: 'granted', until: grant.expiresAt } : { state: 'ask' }
+  const state = (id: string, write: boolean) =>
+    (write ? services[id].write : services[id].read) === 'never'
       ? { state: 'never' }
-      : grant
-        ? { state: 'granted', until: grant.expiresAt }
-        : { state: 'ask' }
-  }
+      : held(coverFor(agent.id, id, write))
   const listed = visibleServices(core, agent)
   const secrets = secretsView(core, c, agent)
   const groupsView = Object.fromEntries(
@@ -104,17 +101,11 @@ export function catalogView(
     }),
   )
   // The host's in-VM MCP servers and Pi extensions, each with this agent's state.
-  const hostEntry = (item: string) => {
-    const grant = mine.find((held) => held.item === item)
-    return grant ? { state: 'granted', until: grant.expiresAt } : { state: 'ask' }
-  }
   const reported = connections.get(agent.host ?? '')?.catalog
-  const extensions = Object.fromEntries(
-    (reported?.extensions ?? []).map(({ id, ...rest }) => [id, { ...rest, ...hostEntry(`ext:${id}`) }]),
-  )
-  const mcp = Object.fromEntries(
-    (reported?.mcps ?? []).map(({ id, ...rest }) => [id, { ...rest, ...hostEntry(`mcp:${id}`) }]),
-  )
+  const offered = (kind: 'ext' | 'mcp', list: { id: string }[] = []) =>
+    Object.fromEntries(
+      list.map(({ id, ...rest }) => [id, { ...rest, ...held(mine.find((g) => g.item === `${kind}:${id}`)) }]),
+    )
   return {
     agent: {
       kind: agent.host ? 'sandboxed' : 'direct',
@@ -132,23 +123,20 @@ export function catalogView(
       ...(enforcementOf(grant) === 'enforced' ? {} : { applying: true }),
     })),
     secrets,
-    ...(agent.host ? { extensions, mcp } : {}),
+    ...(agent.host ? { extensions: offered('ext', reported?.extensions), mcp: offered('mcp', reported?.mcps) } : {}),
     // Complete command lines for the agent's SSH and folder grants.
     ssh: jump.commands(agent.id, new URL(baseOf(c)).hostname.replace(/^\[|\]$/g, '')),
     groups: groupsView,
     // Logged-in browser sites: open says whether the owner has a session running now.
     browsers: Object.fromEntries(
-      Object.keys(core.ownerConfig.browsers).map((site) => {
-        const grant = mine.find((held) => held.item === `browser:${site}`)
-        return [
-          site,
-          {
-            ...(grant ? { state: 'granted', until: grant.expiresAt } : { state: 'ask' }),
-            open: core.browser.live(site),
-            use: `POST ${baseOf(c)}/_speaker/browser/${site} {"args":["snapshot","-i"]}`,
-          },
-        ]
-      }),
+      Object.keys(core.ownerConfig.browsers).map((site) => [
+        site,
+        {
+          ...held(mine.find((g) => g.item === `browser:${site}`)),
+          open: core.browser.live(site),
+          use: `POST ${baseOf(c)}/_speaker/browser/${site} {"args":["snapshot","-i"]}`,
+        },
+      ]),
     ),
     requests: requests.map((request) => ({ ...outcome(request), want: request.want, reason: request.reason })),
   }
