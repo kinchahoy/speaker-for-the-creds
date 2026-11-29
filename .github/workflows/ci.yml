@@ -1,9 +1,9 @@
 # Typecheck, lint, format check and tests for speaker and bottle (`mise run ci`, about a minute).
-# Manual only for now (Actions tab → CI → Run workflow). To run it on every push, add:
-#   push: { branches: [main] }
-#   pull_request:
+# Runs on every push to main and every pull request, against the tested set in pnpm-lock.yaml.
 name: CI
 on:
+  push: { branches: [main] }
+  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -16,6 +16,6 @@ jobs:
       - uses: jdx/mise-action@v2
       # The SSH and folder tests start a throwaway sshd; the browser test needs Chromium (from Playwright's cache).
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-server
-      - run: mise run install
+      - run: mise run install:locked
       - run: pnpm dlx playwright install --with-deps chromium
       - run: mise run ci

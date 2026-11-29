@@ -17,7 +17,8 @@ run = "pnpm update --recursive"
 
 [tasks.init]
 description = "Guided setup: mise run init [speaker | bottle] (no name sets up both on this machine; --yes and flags skip the prompts)"
-depends = ["install"]
+# The tested set; `mise run install` afterwards moves to the newest releases.
+depends = ["install:locked"]
 # The prompts need the terminal itself.
 raw = true
 run = "node init.ts"

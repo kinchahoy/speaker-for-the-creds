@@ -4,8 +4,8 @@
 # Settings go in speaker/.env (see .env.example); services, groups and secrets are set up in /admin.
 # Built from the repository root (the pnpm workspace): docker build -f speaker/Dockerfile .
 FROM node:26-slim AS dependencies
-# The newest releases by default; LOCKED=1 installs exactly the tested set in pnpm-lock.yaml.
-ARG LOCKED=0
+# The tested set in pnpm-lock.yaml by default; LOCKED=0 installs the newest release of everything.
+ARG LOCKED=1
 WORKDIR /app
 RUN npm install -g pnpm@latest
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./

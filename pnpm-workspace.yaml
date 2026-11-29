@@ -18,5 +18,6 @@ catalog:
 # agent-browser's postinstall only links its native binary; its launcher does that on first use.
 allowBuilds:
   agent-browser: false
-  cpu-features: set this to true or false
-  ssh2: set this to true or false
+  # Optional native speed-ups for ssh2; it runs on node's own crypto without them, and no compiler is needed.
+  cpu-features: false
+  ssh2: false
