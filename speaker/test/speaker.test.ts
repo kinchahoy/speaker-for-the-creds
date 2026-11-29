@@ -927,6 +927,9 @@ test('scoped grants: two scoped items, calls inside and outside, the refusal nam
   const message = await body(outside)
   assert.equal(message.message, 'outside notes.full[…]: body.kind must be one of a, b')
   assert.match(message.next, /POST \/_speaker\/requests/)
+  // A Content-Encoding header does not get an unchecked body past its conditions.
+  const encoded = await a.as('/notes/things', f.json({ kind: 'z' }), { 'content-encoding': 'identity' })
+  assert.equal(encoded.status, 403)
   assert.equal((await post('b')).status, 200)
   assert.equal((await body(await post('a'))).message, 'outside notes.full[…]: max=2 calls reached')
   assert.equal((await a.as('/notes/other')).status, 403)

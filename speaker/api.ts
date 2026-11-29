@@ -652,8 +652,19 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         if (scoped.length) {
           const scopes = scoped.map(({ item }) => core.scopeOf(item) as Scope)
           const needsBody = scopes.some(({ fields }) => fields.some(({ src }) => src === 'body'))
-          const encoded = c.req.header('content-encoding')
-          if (needsBody && !encoded && typeof body !== 'string' && !['GET', 'HEAD'].includes(method))
+          // An encoded body cannot be checked, and most upstreams read `identity` (or an unknown value) as plain.
+          if (needsBody && c.req.header('content-encoding'))
+            return agentError(
+              c,
+              403,
+              'denied',
+              `outside ${parseItem(scoped[0].item).base}[…]: the body has a Content-Encoding`,
+              {
+                item,
+                next: 'Send the body without a Content-Encoding header',
+              },
+            )
+          if (needsBody && typeof body !== 'string' && !['GET', 'HEAD'].includes(method))
             body = await c.req.arrayBuffer()
           const text =
             typeof body === 'string' ? body : body instanceof ArrayBuffer ? new TextDecoder().decode(body) : undefined

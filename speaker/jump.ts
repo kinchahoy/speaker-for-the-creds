@@ -80,6 +80,7 @@ const pathParts = (p: string) => {
 
 type Grant = { id: string; agentId: string; item: string; expiresAt: string | null }
 type Env = {
+  host: string
   port: number
   dataDir: string
   agent(id: string): { id: string; sshKey?: string; source: string } | undefined
@@ -171,13 +172,14 @@ export async function createJump(env: Env) {
     const expected = Buffer.from(target.hostKey.split(/\s+/)[1] ?? '', 'base64')
     return new Promise((done, fail) => {
       const client = new SshClient()
-      const onError = (err: Error) => {
-        client.destroy()
-        fail(err)
-      }
+      // Kept for the client's whole life: ssh2 re-emits socket errors here (a target that reboots mid-session), and an
+      // error nobody listens for ends the process.
       client
-        .once('ready', () => (client.off('error', onError), done(client)))
-        .once('error', onError)
+        .once('ready', () => done(client))
+        .on('error', (err: Error) => {
+          client.destroy()
+          fail(err)
+        })
         .connect({
           host: target.host,
           port: target.port,
@@ -754,12 +756,14 @@ export async function createJump(env: Env) {
       ),
     )
     sftp.on('CLOSE', (id, h) => withHandle(id, false, (m) => m.remote.close(h, statusCb(id))))
-    sftp.on('READ', (id, h, off, len) =>
-      withHandle(id, false, (m) =>
+    // A read answers at most 256 KiB (OpenSSH's own ceiling; clients ask for 32 to 64 KiB and cope with short reads).
+    sftp.on('READ', (id, h, off, asked) =>
+      withHandle(id, false, (m) => {
+        const len = Math.min(asked, 256 * 1024)
         m.remote.read(h, Buffer.allocUnsafe(len), 0, len, off, (err, n, buf) =>
           err ? replyErr(id, err) : n === 0 ? sftp.status(id, STATUS_CODE.EOF) : sftp.data(id, buf.subarray(0, n)),
-        ),
-      ),
+        )
+      }),
     )
     sftp.on('WRITE', (id, h, off, data) =>
       withHandle(id, true, (m) => m.remote.write(h, data, 0, data.length, off, statusCb(id))),
@@ -779,7 +783,7 @@ export async function createJump(env: Env) {
     const hostKeys = utils.generateKeyPairSync('ed25519')
     const hostKey = hostKeys.public.trim().split(/\s+/).slice(0, 2).join(' ')
     const server = new SshServer({ hostKeys: [hostKeys.private], keepaliveInterval: 30_000 }, onConnection)
-    server.listen(env.port, '0.0.0.0')
+    server.listen(env.port, env.host)
     await once(server, 'listening')
     jump = { state: 'on', server, hostKey }
     env.audit('ssh_jump_started', { port: env.port })
