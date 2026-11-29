@@ -571,19 +571,8 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
         service.auth.type === 'basic' ? `Basic ${Buffer.from(secret).toString('base64')}` : `Bearer ${secret}`,
       )
   }
-  // Lenient page schema: the client's own tools/list schema rejects tools without an inputSchema; only the hints matter here.
-  const mcpToolPage = z.object({
-    tools: z.array(
-      z.object({
-        name: z.string(),
-        annotations: z
-          .object({ readOnlyHint: z.boolean().optional(), destructiveHint: z.boolean().optional() })
-          .optional(),
-      }),
-    ),
-    nextCursor: z.string().optional(),
-  })
-  type McpTool = { readOnly: boolean; destructive: boolean; annotated: boolean }
+  // Tool hints per MCP service, listed from the server (every page) and re-listed after 10 minutes.
+  type McpTool = { readOnly: boolean; destructive: boolean }
   const mcpTools = new Map<string, { at: number; tools: Map<string, McpTool> }>()
   async function listMcpTools(id: string) {
     const service = services[id],
@@ -596,37 +585,37 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     const client = new Client({ name: 'speaker', version: '1' })
     const transport = new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers, redirect: 'manual' } })
     const signal = AbortSignal.timeout(10_000)
-    const tools = new Map<string, McpTool>()
     try {
       await client.connect(transport, { signal })
-      let cursor: string | undefined
-      do {
-        const page = await client.request({ method: 'tools/list', params: cursor ? { cursor } : {} }, mcpToolPage, {
-          signal,
-        })
-        for (const tool of page.tools)
-          tools.set(tool.name, {
+      const { tools } = await client.listTools({}, { signal })
+      return new Map(
+        tools.map((tool) => [
+          tool.name,
+          {
             readOnly: tool.annotations?.readOnlyHint === true,
             destructive: tool.annotations?.destructiveHint === true,
-            annotated: Boolean(tool.annotations),
-          })
-        cursor = page.nextCursor
-      } while (cursor)
+          },
+        ]),
+      )
     } finally {
       await transport.terminateSession().catch(() => undefined)
       await client.close().catch(() => undefined)
     }
-    mcpTools.set(id, { at: Date.now(), tools })
-    audit('mcp_tools_listed', { service: id, tools: tools.size })
-    return tools
   }
-  // Cached tool annotations, refreshed every 10 minutes or when an unknown tool is called (at most every 30s).
   async function mcpTool(id: string, name: string) {
-    const cached = mcpTools.get(id)
-    const age = cached ? Date.now() - cached.at : Number.POSITIVE_INFINITY
-    if (age > 600_000 || (!cached?.tools.has(name) && age > 30_000))
-      await listMcpTools(id).catch(() => audit('mcp_tools_failed', { service: id }))
-    return mcpTools.get(id)?.tools.get(name)
+    let cached = mcpTools.get(id)
+    if (!cached || Date.now() - cached.at > 600_000) {
+      cached = undefined
+      mcpTools.delete(id)
+      try {
+        cached = { at: Date.now(), tools: await listMcpTools(id) }
+        mcpTools.set(id, cached)
+        audit('mcp_tools_listed', { service: id, tools: cached.tools.size })
+      } catch {
+        audit('mcp_tools_failed', { service: id })
+      }
+    }
+    return cached?.tools.get(name)
   }
   // Classifies one MCP POST body: protocol housekeeping and read-only tools are reads; anything else is a write.
   async function mcpAccess(id: string, body: string) {
@@ -1325,7 +1314,6 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     certificateAuthority,
     useOf,
     tally,
-    listMcpTools,
     mcpAccess,
     scopeOf,
     upstreamUrl,

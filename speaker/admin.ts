@@ -320,13 +320,6 @@ self.addEventListener('notificationclick', (e) => {
     const section = c.req.query('section') ?? (c.req.query('service') ? 'services' : 'agents')
     const nonce = c.get('secureHeadersNonce')
     if (section === 'services' || section === 'groups') {
-      const mcp = Object.fromEntries(
-        [...core.mcpTools].map(([id, { tools }]) => {
-          const list = [...tools.values()]
-          const read = list.filter((tool) => tool.readOnly).length
-          return [id, { read, write: list.length - read, unannotated: list.filter((tool) => !tool.annotated).length }]
-        }),
-      )
       const owned = core.ownerConfig.secrets
       const ssh = core.jump.setup(c.req.query('sshNote'))
       const data = {
@@ -335,7 +328,6 @@ self.addEventListener('notificationclick', (e) => {
         owned,
         groups: core.groups,
         ssh,
-        mcp,
         selected: c.req.query('service'),
         scope: c.req.query('scope'),
         sshTarget: c.req.query('sshTarget'),
@@ -450,15 +442,6 @@ self.addEventListener('notificationclick', (e) => {
     core.audit('service_saved', { service: input.id })
     core.engine.reconcile()
     return c.redirect('/admin?section=services', 303)
-  })
-  admin.post('/services/tools', async (c) => {
-    const { id } = z.object({ id: serviceIdSchema }).parse(await fields(c))
-    if (!core.services[id]?.mcp) throw new HTTPException(404, { message: 'Not an MCP service' })
-    const ok = await core.listMcpTools(id).then(
-      () => true,
-      () => false,
-    )
-    return c.redirect(`/admin?section=services&service=${id}${ok ? '' : '&error=tools'}`, 303)
   })
   admin.post('/services/delete', async (c) => {
     const { id } = z.object({ id: serviceIdSchema }).parse(await fields(c))
