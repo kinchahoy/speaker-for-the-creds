@@ -1,7 +1,8 @@
 // `mise run init speaker | bottle [flags]`: first-time setup. Every flag is declared here once; --help prints them.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Command, initBottle } from "./bottle/init.ts";
+import { Command } from "commander";
+import { initBottle } from "./bottle/init.ts";
 import { initSpeaker } from "./speaker/init.ts";
 
 const program = new Command("mise run init").description("First-time setup, once per machine: speaker, then bottle. Scripts pass --yes and the flags.");

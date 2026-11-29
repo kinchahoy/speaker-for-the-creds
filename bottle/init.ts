@@ -10,7 +10,6 @@ import { bottleHome, configPathFromEnv, localModelProblem, microsandboxHome, val
 import { answered, ask, fail, ok } from "../speaker/init.ts";
 
 // The one place that resolves commander for the root init.ts, which has no dependencies of its own.
-export { Command } from "commander";
 
 export type BottleFlags = { yes?: boolean; speakerUrl?: string; modelEndpoint?: string; model?: string; link?: boolean };
 
