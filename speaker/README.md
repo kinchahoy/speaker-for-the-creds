@@ -48,7 +48,7 @@ docker compose logs --tail=100 speaker
 
 - `PUBLIC_URL` is the exact URL opened in the browser, with scheme and any nonstandard port: `http://localhost:3000` locally, `https://speaker.example.com` behind a proxy. After changing `.env`, run `docker compose up -d --force-recreate`; a plain restart does not reload it.
 - Compose binds `PORT` and `PROXY_PORT` to `127.0.0.1` and publishes `SSH_PORT` on every address. **When bottle runs on another machine**, publish `PROXY_PORT` on an address it can reach too (edit its `ports` line, as `compose.yaml`'s header shows), and keep both off the public internet. The SSH port never goes through a web reverse proxy.
-- The image installs the tested set in `pnpm-lock.yaml`; `docker compose build --build-arg LOCKED=0` takes the newest release of each dependency instead. Chromium adds about 740 MB.
+- The image installs the newest release of each dependency; `docker compose build --build-arg LOCKED=1` installs the tested set in `pnpm-lock.yaml` instead. Chromium adds about 740 MB.
 - Bring a reverse proxy for HTTPS. Raise its timeout above 120 s, because speaker holds waiting calls that long. Set `TRUSTED_PROXY` to its IP or Docker service name (speaker looks the name up again every 30 seconds); speaker then takes the last `X-Forwarded-For` entry from it and ignores that header from everyone else. External login middleware, if any, goes on `/admin` and its child paths only, so agents can still use their tokens.
 - Run one replica. Keep the data volume outside every agent's file access. `audit.jsonl` rotates at 5 MiB: the old file becomes `audit.jsonl.1` and the one before it is replaced.
 
