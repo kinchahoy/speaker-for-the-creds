@@ -176,7 +176,7 @@ const tick = () => {
   const pending = document.getElementById('agents')?.dataset.pending
   const badge = document.getElementById('nav-count')
   if (badge && pending !== undefined) { badge.textContent = pending; badge.hidden = pending === '0' }
-  if (pending !== undefined) document.title = (pending === '0' ? '' : '(' + pending + ') ') + document.title.replace(/^\(\d+\) /, '')
+  if (pending !== undefined) document.title = (pending === '0' ? '' : '(' + pending + ') ') + document.title.replace(/^(\(\d+\) )+/, '')
   syncHeaderField()
 }
 let pendingConfirm = null
