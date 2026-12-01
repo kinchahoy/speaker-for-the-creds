@@ -17,16 +17,16 @@
     "undici": "latest",
     "zod": "catalog:"
   },
-  "//": "microsandbox 0.8.3 loads these native packages but no longer depends on them; pnpm installs the one for this platform.",
-  "optionalDependencies": {
-    "@superradcompany/microsandbox-darwin-arm64": "latest",
-    "@superradcompany/microsandbox-linux-arm64-gnu": "latest",
-    "@superradcompany/microsandbox-linux-x64-gnu": "latest"
-  },
   "devDependencies": {
     "@types/node": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "typescript": "catalog:"
-  }
+  },
+  "optionalDependencies": {
+    "@superradcompany/microsandbox-darwin-arm64": "latest",
+    "@superradcompany/microsandbox-linux-arm64-gnu": "latest",
+    "@superradcompany/microsandbox-linux-x64-gnu": "latest"
+  },
+  "//": "microsandbox 0.8.3 loads these native packages but no longer depends on them; pnpm installs the one for this platform."
 }
