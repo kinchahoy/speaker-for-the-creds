@@ -257,7 +257,9 @@ export const writeGuestConfig = (
   writeJson("models.json", modelsJson(config));
   // enabledModels: Pi's startup choice and Ctrl+P cycling offer only the models this bottle configures.
   // subagents.modelScope: pi-subagents refuses any child model but the agent's own.
+  // tuiMode regular: Pi's history goes to the terminal's own scrollback, which zmx keeps and replays on attach.
   writeJson("settings.json", {
+    tuiMode: "regular",
     packages: [],
     defaultProjectTrust: "never",
     enabledModels: availableModels(config).map(({ id }) => id),
@@ -325,8 +327,11 @@ const checked = async (operation: string, promise: Promise<CommandResult>) => {
   return result;
 };
 
-/** Pi runs under dtach in the guest. dtach starts pi-launch; `dtach -p` pushes keystrokes to it. */
-const keys = (text: string) => `printf '${text}' | dtach -p /run/pi.dtach`;
+/**
+ * Pi runs in the guest's zmx session `pi`, which holds its terminal (screen and scrollback) while nobody is attached and
+ * ends when Pi exits. With no terminal of its own, `zmx attach` starts the session and returns.
+ */
+const launch = "zmx attach pi /usr/local/bin/pi-launch </dev/null >/dev/null";
 /**
  * True while a live pi process exists. A pi that has died stays a zombie (the guest's init never reaps it), so `pgrep` alone
  * would wait forever. Pi names itself `pi` only once loaded; on a cold disk it runs for a while as node with
@@ -334,14 +339,14 @@ const keys = (text: string) => `printf '${text}' | dtach -p /run/pi.dtach`;
  * `sh` never count: the restart's own `sh -c` names pi-launch in its command line and would otherwise wait on itself forever.
  */
 const alive = "ps -eo stat=,comm=,args= | grep -v '^Z' | grep -vE '^[^ ]+ +sh ' | grep -qE '^[^ ]+ +pi |/usr/local/bin/p[i]( |-launch)'";
-/** pi-launch sends Pi's stderr here, since dtach's terminal is gone once Pi exits. */
+/** pi-launch sends Pi's stderr here, since the zmx session's terminal is gone once Pi exits. */
 const stderrLog = "/run/pi.err";
 const running = async (guest: Guest) => (await guest.exec(alive)).exitCode === 0;
 /** True once Pi has loaded: it renames its process `pi` then (a zombie does not count). */
 const loadedCheck = "ps -C pi -o stat= | grep -qv '^Z'";
 /**
  * Waits for a new Pi to load, then watches it briefly: a Pi that dies right after launch (a bad extension path, a crashing
- * extension) still leaves dtach's exit code 0. Loading takes as long as the guest's disk needs, so only the short watch is fixed.
+ * extension) still leaves zmx's exit code 0. Loading takes as long as the guest's disk needs, so only the short watch is fixed.
  */
 const settled = async (operation: string, guest: Guest) => {
   const died = async () => {
@@ -365,17 +370,18 @@ export const pi = {
   /** How long a loaded Pi must then stay up before a start or restart counts. */
   settleMs: 1_000,
   start: async (guest: Guest) => {
-    await checked("Pi start", guest.exec("dtach -n /run/pi.dtach /usr/local/bin/pi-launch"));
+    await checked("Pi start", guest.exec(launch));
     await settled("Pi start", guest);
   },
-  /** Restarting re-reads the regenerated args, and Pi resumes the same agent-local session file. */
+  /** Restarting re-reads the regenerated args, and Pi resumes the same agent-local session file. `zmx kill` ends what is left of the old session, so the launch starts a new one. */
   restart: async (guest: Guest) => {
-    await checked("Pi restart", guest.exec(`pkill -x pi; while ${alive}; do sleep 0.1; done; dtach -n /run/pi.dtach /usr/local/bin/pi-launch`));
+    await checked("Pi restart", guest.exec(`pkill -x pi; while ${alive}; do sleep 0.1; done; zmx kill pi 2>/dev/null; ${launch}`));
     await settled("Pi restart", guest);
   },
-  quit: (guest: Guest) => guest.exec(keys("/quit\\r")),
+  /** Pi shuts down on SIGTERM as it does on /quit. */
+  quit: (guest: Guest) => guest.exec("pkill -x pi"),
   running,
-  kill: (guest: Guest) => guest.exec("pkill -x pi || true"),
+  kill: (guest: Guest) => guest.exec("pkill -9 -x pi || true"),
   /** The transcript improves archive browsing, but an exporter failure never discards the session or artifacts. */
   export: (guest: Guest) => guest.exec(`pi --export ${SESSION} /work/transcript.html || true`),
 };

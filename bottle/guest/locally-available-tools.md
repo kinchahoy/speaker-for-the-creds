@@ -104,5 +104,5 @@ Write TypeScript and run it with `node file.ts`. Check types with `tsc --noEmit`
 ## Plumbing (bottle uses these; you rarely need them)
 
 - `ssh` (apt openssh-client), `sshfs` (apt sshfs), (apt fuse3): folders from other machines
-- `socat` (apt socat), `dtach` (apt dtach): bottle's doors and attach
+- `socat` (apt socat), `zmx` (mise zmx): bottle's doors, and the session that holds Pi's terminal for attach
 - (apt ca-certificates), (apt tzdata): certificates and time zones

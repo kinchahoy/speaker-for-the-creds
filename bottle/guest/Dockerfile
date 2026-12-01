@@ -6,7 +6,7 @@
 # The guest image, on Debian slim, in four layers (least-changing first). Latest releases throughout, except the pinned
 # Pi extensions. guest/build.sh builds it for the host architecture (linux/amd64 and linux/arm64 share this file) and
 # loads it into microsandbox, which runs it as is.
-# microsandbox needs socat (vsock doors), sshfs and fuse3 (folders), dtach (attach), openssh-client, git, curl, ca-certificates.
+# microsandbox needs socat (vsock doors), sshfs and fuse3 (folders), zmx (attach; from mise), openssh-client, git, curl, ca-certificates.
 # What gets installed comes from one file, locally-available-tools.md, which the agent also reads: each `(<source> <package>)`
 # goes to that source's layer. The lists stage splits it per source; a layer copies only its own list, so editing a
 # description or another source's line leaves the layer cached.
@@ -73,9 +73,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # 4. Toolchain: the `mise` lines, then uv's managed CPython as the default python and python3 (there is no Debian
 # python3) and the agent's default environment from the `uv` lines (first on PATH). The uv cache stays in the image
 # (/opt/uv/cache, the venv hard-linked to it) so new environments install offline. Add most tools as `mise` or `uv`
-# lines; only this layer rebuilds.
+# lines; only this layer rebuilds. zmx (a `mise` line) keeps its session sockets in ZMX_DIR, out of the agent's /tmp.
 COPY --from=lists /lists/mise.txt /lists/uv.txt /tmp/
-ENV VIRTUAL_ENV=/opt/uv/venv
+ENV VIRTUAL_ENV=/opt/uv/venv \
+    ZMX_DIR=/run/zmx
 ENV PATH=/opt/uv/venv/bin:$PATH
 RUN --mount=type=cache,target=/root/.cache/mise \
     --mount=type=cache,target=/root/.cache/uv \

@@ -189,7 +189,7 @@ export async function startBottle(t: TestContext) {
     mcps: {},
     extensions: { notes: { label: "Notes", guestPath: "/opt/notes", description: "Take notes", tools: ["note"], sites: ["notes.example.com"] } },
   });
-  // The guest's side: the doors it reaches, on localhost ports, and a Pi that is up once dtach has started it.
+  // The guest's side: the doors it reaches, on localhost ports, and a Pi that is up once zmx has started it.
   const doors = { speaker: "", model: "" };
   const servers: Server[] = [];
   let piUp = false;
@@ -202,8 +202,8 @@ export async function startBottle(t: TestContext) {
     return {
       sessionId: "bottle-test",
       exec: async (command) => {
-        if (command.includes("dtach -n")) piUp = true;
-        else if (command.includes("/quit") || command.startsWith("pkill -x pi || true")) piUp = false;
+        if (command.includes("zmx attach")) piUp = true;
+        else if (command.startsWith("pkill ")) piUp = false;
         const probe = command.startsWith("ps -eo stat=,comm=,args=") || command.startsWith("ps -C pi");
         return { exitCode: probe && !piUp ? 1 : 0, stdout: "", stderr: "" };
       },

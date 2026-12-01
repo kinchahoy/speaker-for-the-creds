@@ -60,18 +60,17 @@ const attachCommand = (id: string) => (SELF === "bottle" ? `bottle attach ${id}`
 const piQuit = (id: string) =>
   `Pi quit, but agent ${id} is still running: its VM, files, and grants are kept. ${SELF} attach ${id} restarts Pi on the same session; ${SELF} stop ${id} archives the agent and shuts its VM down.`;
 
-/** Whether Pi still runs in the guest: dtach removes its socket when Pi exits (the owner quit it). */
+/** Whether Pi still runs in the guest: its zmx session ends when Pi exits (the owner quit it). */
 const piRunning = (agent: Agent) => {
-  const check = attach(agent.sessionId, ["test", "-S", "/run/pi.dtach"]);
+  const check = attach(agent.sessionId, ["sh", "-c", "zmx list --short | grep -qx pi"]);
   return spawnSync(check.file, check.args).status === 0;
 };
 
 /** Pi's terminal in the VM, here; resolves when the owner detaches (Ctrl-\\) or Pi's session ends. */
 const attachHere = (agent: Agent) =>
   new Promise<void>((done, fail) => {
-    console.error(`Attaching to ${agent.name} (${agent.id}). Ctrl-\\ detaches, and Pi keeps running.`);
-    // dtach's default redraw sends Ctrl-L, which is Pi's model selector; a resize signal redraws Pi without it.
-    const terminal = attach(agent.sessionId, ["dtach", "-a", "/run/pi.dtach", "-r", "winch"]);
+    console.error(`Attaching to ${agent.name} (${agent.id}). Ctrl-\\ or closing the terminal detaches, and Pi keeps running.`);
+    const terminal = attach(agent.sessionId, ["zmx", "attach", "pi"]);
     const child = spawn(terminal.file, terminal.args, { stdio: "inherit" });
     child.on("error", (error) => fail(new Error(`cannot start the terminal: ${error.message}`)));
     child.on("exit", () => done());
