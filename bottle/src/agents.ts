@@ -338,6 +338,8 @@ export class Agents {
           // A recurring job runs late by a fixed share of its period (from its id): at most 2.9 minutes for a daily job, 22 s
           // for a 3-hourly one. pi-cc-loop's default (half the period, up to 30 minutes) ran a 07:30 daily job at 08:00.
           PI_LOOP_JITTER: "0.002",
+          // The model's provider service, which the guest leaves out of what it shows the agent (the grant is bottle's).
+          BOTTLE_MODEL_SERVICE: this.config.hostedProviders.find((provider) => provider.id === model.split("/")[0])?.service ?? "",
         },
         { url: this.config.speaker.url, agentToken: speakerAgent.agentToken, ca },
       );
@@ -426,9 +428,17 @@ export class Agents {
     return agent;
   }
 
-  /** A hosted model's calls need its provider's speaker service in full (a chat completion is a POST); a local model needs none. */
+  /**
+   * A hosted model's calls need its provider's speaker service, scoped to this model's calls (a chat completion is a POST):
+   * the grant is bottle's, for the model door, not a way to the provider's whole API. A local model needs none.
+   */
   #modelService = (model: string) =>
-    this.config.hostedProviders.filter((provider) => provider.id === model.split("/")[0]).map((provider) => `${provider.service}.full`);
+    this.config.hostedProviders
+      .filter((provider) => provider.id === model.split("/")[0])
+      .map(
+        (provider) =>
+          `${provider.service}.full[POST ${provider.api === "anthropic-messages" ? "/v1/messages" : "/chat/completions"} body.model=${model.slice(provider.id.length + 1)}]`,
+      );
 
   /** Whether bottle can enforce a grant: speaker's items are checked against the shared grammar, then against what this host offers. */
   #supported = (grant: Grant) => {

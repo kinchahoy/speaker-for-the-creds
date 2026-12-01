@@ -131,7 +131,25 @@ export default async function (pi: ExtensionAPI) {
       pi.sendUserMessage(text);
     }
   };
-  const fetchCatalog = async (signal?: AbortSignal) => (await call(speaker, "GET", "catalog", undefined, signal)) as CatalogView;
+  /** Speaker's catalog without the model's provider service: bottle holds that grant for the model door, and the agent cannot call it. */
+  const fetchCatalog = async (signal?: AbortSignal) => {
+    const view = (await call(speaker, "GET", "catalog", undefined, signal)) as CatalogView;
+    const model = process.env.BOTTLE_MODEL_SERVICE;
+    if (!model) return view;
+    const keep = (items?: string[]) => items?.filter((item) => serviceOf(item) !== model);
+    delete view.services?.[model];
+    view.grants = view.grants?.filter((grant) => serviceOf(grant.item) !== model);
+    view.requests = view.requests
+      ?.map((request) => ({
+        ...request,
+        want: keep(request.want)!,
+        granted: keep(request.granted),
+        applying: keep(request.applying),
+        denied: keep(request.denied),
+      }))
+      .filter((request) => request.want.length);
+    return view;
+  };
   /** Each held service's notes (GET /_speaker/help/<service>), by service. */
   const notes = async (items: string[], signal?: AbortSignal) => {
     const help: Record<string, string> = {};

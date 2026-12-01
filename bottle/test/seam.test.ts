@@ -15,6 +15,9 @@ import { speakerClient, watchGrants, type Snapshot } from "../src/speaker.ts";
 import { changeLines, known, type CatalogView } from "../guest/extensions/reply.ts";
 import { control, startBottle, startSpeaker, listen, port, until } from "./fixture.ts";
 
+/** What bottle asks for the fixture's hosted model hosted/m: its provider service, scoped to that model's calls. */
+const llm = "llm.full[POST /chat/completions body.model=m]";
+
 const text = async (response: Response) => [response.status, await response.text()] as const;
 
 test("a call from inside the sandbox reaches its service with the real key only after the owner approves the launch card", async (t) => {
@@ -55,14 +58,7 @@ test("a call from inside the sandbox reaches its service with the real key only 
 test("launching creates one card with the template's items; approving puts them in force in bottle, revoking removes them", async (t) => {
   const f = await startBottle(t);
   const { agent, card, approve } = await f.launch();
-  assert.deepEqual(card.items.map(({ item }) => item).sort(), [
-    "ext:notes",
-    "llm.full",
-    "plain.read",
-    "secret:RELEASED",
-    "site:example.com",
-    "svc:narrow.read",
-  ]);
+  assert.deepEqual(card.items.map(({ item }) => item).sort(), ["ext:notes", llm, "plain.read", "secret:RELEASED", "site:example.com", "svc:narrow.read"]);
   assert.match((card.items.find(({ item }) => item === "ext:notes") as { text?: string } | undefined)?.text ?? "", /notes\.example\.com/);
   await approve();
   const route = secretRoute(agent.live as Live);
@@ -76,7 +72,7 @@ test("launching creates one card with the template's items; approving puts them 
   await until(() => agent.extRunning.length === 0 && agent.state === "idle");
   assert.equal(await egressDecision(agent.live, route, "example.com"), "refuse");
   assert.equal(await egressDecision(agent.live, route, "notes.example.com"), "refuse");
-  assert.deepEqual(agent.grants.map(({ item }) => item).sort(), ["llm.full", "plain.read", "secret:RELEASED", "svc:narrow.read"]);
+  assert.deepEqual(agent.grants.map(({ item }) => item).sort(), [llm, "plain.read", "secret:RELEASED", "svc:narrow.read"]);
 });
 
 test("without word from speaker the grants are dropped and come back with it; a locked speaker is not a reason to stop", async (t) => {
@@ -161,10 +157,12 @@ test("a local model that cannot be reached is woken once and the call is sent ag
   const f = await startBottle(t);
   const { agent, approve } = await f.launch();
   await approve();
-  await until(() => agent.grants.some(({ item }) => item === "llm.full"));
-  const hosted = () => fetch(`${f.doors.model}/hosted/hosted/chat/completions`, { method: "POST", body: "{}" }).then((r) => r.status);
-  assert.deepEqual([await hosted(), await hosted(), await hosted()], [200, 200, 429]);
-  assert.deepEqual(f.up.seen, Array(2).fill({ url: "/llm/chat/completions", authorization: "Bearer llm-key" }));
+  await until(() => agent.grants.some(({ item }) => item === llm));
+  const hosted = (model: string) =>
+    fetch(`${f.doors.model}/hosted/hosted/chat/completions`, { method: "POST", body: JSON.stringify({ model }) }).then((r) => r.status);
+  // The grant covers the agent's own model only; a refused call still counts against the cap.
+  assert.deepEqual([await hosted("other"), await hosted("m"), await hosted("m")], [403, 200, 429]);
+  assert.deepEqual(f.up.seen, [{ url: "/llm/chat/completions", authorization: "Bearer llm-key" }]);
   assert.equal(agent.live.modelRequests, 2);
 });
 
@@ -210,7 +208,7 @@ test("the guest learns of its launch request's decision from speaker's catalog",
   const { agent, approve } = await f.launch();
   const catalog = async () => (await (await fetch(`${f.doors.speaker}/_speaker/catalog`)).json()) as CatalogView;
   const atStart = known(await catalog());
-  assert.deepEqual(Object.values(atStart.pending), [["plain.read", "svc:narrow.read", "site:example.com", "ext:notes", "secret:RELEASED", "llm.full"]]);
+  assert.deepEqual(Object.values(atStart.pending), [["plain.read", "svc:narrow.read", "site:example.com", "ext:notes", "secret:RELEASED", llm]]);
   assert.deepEqual(changeLines(atStart, await catalog()), []);
   await approve();
   await until(async () => (await catalog()).grants?.every((grant) => !grant.applying || grant.item.startsWith("ext:")) ?? false);
