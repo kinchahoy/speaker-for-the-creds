@@ -304,8 +304,7 @@ export class Agents {
         guestConfigDir,
         this.config,
         this.catalog,
-        { name, model, prompt: input.prompt, attended, folders: folders.map((folder) => folder.mount), launchExt },
-        [],
+        { name, model, prompt: input.prompt, attended, folders: folders.map((folder) => folder.mount) },
         [],
         launchExt,
       );
@@ -524,7 +523,7 @@ export class Agents {
         const mcpIds = this.#wanted(agent, "mcp");
         const extIds = this.#wanted(agent, "ext");
         try {
-          writeGuestConfig(agent.guestConfigDir, this.config, this.catalog, agent, agent.grants, mcpIds, extIds);
+          writeGuestConfig(agent.guestConfigDir, this.config, this.catalog, agent, mcpIds, extIds);
           const items = (mcp: string[], ext: string[]) => [...mcp.map((id) => `mcp:${id}`), ...ext.map((id) => `ext:${id}`)];
           const change = grantChange(this.catalog, agent.changeId + 1, items(agent.mcpRunning, agent.extRunning), items(mcpIds, extIds));
           if (change.added.length || change.removed.length) {

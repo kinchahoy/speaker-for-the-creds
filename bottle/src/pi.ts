@@ -5,8 +5,6 @@ import { z } from "zod";
 import { FIXED_GUIDANCE, piToolNames, type GrantChange } from "../guest/extensions/reply.ts";
 import type { Config } from "./config.ts";
 import type { Guest } from "./sandbox.ts";
-import { unexpired } from "./grants.ts";
-import type { Grant } from "./speaker.ts";
 
 /**
  * An MCP server that runs inside the VM from an image-local command. Remote and hosted MCP servers are not catalog
@@ -157,16 +155,7 @@ export const SYSTEM_PROMPT =
   "You are a coding agent in a disposable VM. Your briefing is the first message; reread /etc/bottle/briefing.md if it is out of view.";
 
 /** Everything else the agent needs, sent once as the session's first message and kept at /etc/bottle/briefing.md. */
-export const briefing = (
-  agent: { name: string; attended: boolean; folders?: string[]; launchExt?: string[] },
-  grants: Grant[],
-  catalog: Catalog,
-  extIds: string[],
-) => {
-  const rows = [
-    ...(agent.launchExt ?? []).map((id) => `ext:${id} (given at launch by the owner's template; lasts the whole task)`),
-    ...unexpired(grants).map((grant) => `${grant.item} (${grant.expiresAt ? `expires ${grant.expiresAt}` : "permanent"})`),
-  ];
+export const briefing = (agent: { name: string; attended: boolean; folders?: string[] }, catalog: Catalog, extIds: string[]) => {
   const notes = extIds.flatMap((id) => {
     const note = catalog.extensions[id]?.note;
     return note ? ["", `## Extension ${id}`, "", note] : [];
@@ -192,10 +181,7 @@ export const briefing = (
     "## Environment",
     "",
     "- What is installed and how to use it (Python only through uv, TypeScript, the browser for pages and screenshots): read `/opt/locally-available-tools.md` before installing anything. Get a missing tool from a package registry (`uv add`, `pnpm add`); request direct binary downloads only when no registry package exists.",
-    "- To get access to anything (websites, secrets, folders, services, extensions), call `request_capability`; with `want: []` it lists what you hold and what you can ask for. Call a service you hold with `speaker [METHOD] <service>/<path> [json-body]`; your first message lists what you hold.",
     "- Subagents (`subagent`) run in this VM with your access and spend your model request budget. Limits: at most 2 children per call, children cannot delegate further, and every child uses your model. Delegate only independent work large enough to be worth a fresh context, and write the final answer yourself.",
-    '- A `browser:<site>` grant is a website the owner signed in to: send `speaker POST _speaker/browser/<site> \'{"args":["snapshot","-i"]}\'`, then `click`, `fill`, `type`, `press` with its refs, `open <url>`, `get url|text`, `screenshot`.',
-    "- Never `sleep` to wait for a decision: the `[speaker]` message about it arrives only between your tool calls. Keep working on what does not need it.",
     "",
     "## Your tools",
     "",
@@ -205,17 +191,9 @@ export const briefing = (
     "- `bash`: everything else. Search contents with `rg`, find files with `fdfind`.",
     '- `subagent`: one child `{agent, task}`; parallel children `{workflow: "parallel", args: {tasks: [{agent, task}, ...]}}`. An unknown agent or model returns the valid choices. A child that finishes wakes you: do not poll or sleep. One writer per folder.',
     "",
-    "## Asking for access (`request_capability`)",
+    "## Access",
     "",
     ...FIXED_GUIDANCE.split("\n").map((line) => `- ${line}`),
-    "",
-    "## Grants at this Pi start",
-    "",
-    ...(rows.length ? rows.map((row) => `- ${row}`) : ["- none"]),
-    "",
-    "A grant ends at its expiry time. After that, requests it covered return 403 until the owner approves a new one.",
-    "A denied HTTP request returns 403. The owner can change grants while you run, so trust the result of the request over this list.",
-    "The owner decides in a separate trusted surface. Nothing you print to this terminal grants anything.",
     ...notes,
     ...(agent.attended ? attendedNote : unattendedNote),
   ].join("\n");
@@ -259,8 +237,7 @@ export const writeGuestConfig = (
   directory: string,
   config: Config,
   catalog: Catalog,
-  agent: { name: string; model: string; prompt?: string; attended: boolean; folders?: string[]; launchExt?: string[] },
-  grants: Grant[],
+  agent: { name: string; model: string; prompt?: string; attended: boolean; folders?: string[] },
   mcpIds: string[],
   extIds: string[],
 ) => {
@@ -283,7 +260,7 @@ export const writeGuestConfig = (
   // proper-base is always on for session titles; its proactive subagent delegation is not wanted in a bottle.
   writeJson("proper-base.json", { proactiveDelegation: false });
   writeFileSync(`${directory}/SYSTEM.md`, SYSTEM_PROMPT);
-  writeFileSync(`${directory}/briefing.md`, briefing(agent, grants, catalog, extIds));
+  writeFileSync(`${directory}/briefing.md`, briefing(agent, catalog, extIds));
   writeJson("mcp.json", { mcpServers: mcpServers(catalog, mcpIds) });
 
   const [provider, ...model] = agent.model.split("/");

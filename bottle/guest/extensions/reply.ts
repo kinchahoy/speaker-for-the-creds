@@ -4,33 +4,34 @@
 type State = { state: string; until?: string | null };
 export type CatalogView = {
   secrets?: Record<string, { state?: string; hosts: string[]; environment?: Record<string, string>; git?: string; release?: unknown }>;
-  services?: Record<string, { mcp?: boolean; read?: State; full?: State }>;
-  groups?: Record<string, { items: string[] }>;
+  services?: Record<string, { mcp?: boolean; read?: State; full?: State; about?: string }>;
+  groups?: Record<string, { items: string[]; description?: string }>;
   ssh?: { item: string; commands: string[] }[];
-  grants?: { item: string; applying?: boolean }[];
-  extensions?: Record<string, { tools: string[]; state?: string }>;
+  grants?: { item: string; applying?: boolean; expiresAt?: string | null }[];
+  extensions?: Record<string, { tools: string[]; state?: string; description?: string }>;
   mcp?: Record<string, { tools: string[]; state?: string }>;
   browsers?: Record<string, { state?: string; open?: boolean }>;
+  requests?: (Decision & { id: string; want: string[] })[];
 };
 /** The part of POST /_speaker/requests the reply reads. */
-export type Decision = { status: string; granted?: string[]; applying?: string[]; denied?: string[]; expiresAt?: string };
+export type Decision = { status: string; granted?: string[]; applying?: string[]; denied?: string[]; expiresAt?: string | null };
 
 export const FIXED_GUIDANCE = [
-  "Ask the owner for access you do not have: a website, secret, folder, SSH target, service, or extension. The owner approves or denies; you cannot grant yourself anything.",
-  "Put every item you need in one call. The owner approves the items together in one decision, so several calls make the owner decide several times.",
-  "If a website returns 403, ask for `site:<that hostname>` and retry after it is granted.",
-  "Folder and SSH target names come from your task or from the owner. Do not guess them.",
-  "The call does not wait. If the owner has not decided yet it replies at once that the request is filed. Keep working on anything that does not need it, and do not ask again for the same items.",
-  "When the owner decides, you get a message starting `[speaker]` with one line per item saying what to do next. Do what the line says. A request can stay open for hours.",
+  'Ask the owner with `request_capability` for access not listed under "What you hold". You cannot grant yourself anything.',
+  'Ask once, at the start: one call with every item the task needs (from "You can ask for", or `site:<hostname>` for each website the task names), and the shortest duration that covers the whole task. The owner decides them together.',
+  "Folder and SSH target names come only from your task or the owner. If a website returns 403, ask for `site:<that hostname>`.",
+  "The call does not wait. Keep working on what does not need the items. Do not ask again for items that are waiting or were denied, and never `sleep` to wait.",
+  "The decision, and any later change the owner makes to your access, arrives as a message starting `[speaker]` that says what to do next and lists what you hold. Do what it says.",
+  "`speaker [-H 'Name: value'] [METHOD] <service>/<path> [body | @file]` calls a service you hold. Write paths as they are; it encodes them. A failure prints one line saying what to do.",
 ].join("\n");
 
 /** Sent with every model call, so it stays short and fixed (the prompt cache survives grant changes); FIXED_GUIDANCE goes
  * once, in the briefing. The lists come back when `want` is empty. */
 export const toolDescription =
-  "Ask the owner for access you do not have: a website (site:<hostname>), secret, folder, SSH target, service, or extension. Put every item in one call. An empty `want` lists what you hold and what you can ask for. Your briefing has the rules.";
+  "Ask the owner for access you do not have: a website (site:<hostname>), secret, folder, SSH target, service, or extension. Put every item in one call. An empty `want` lists what you hold, what is waiting, and what you can ask for. Your briefing has the rules.";
 
 /** A logged-in browser site's first command; its refs feed click, fill and type. */
-const browse = (site: string) => `speaker POST _speaker/browser/${site} '{"args":["snapshot","-i"]}'`;
+const browse = (site: string) => `speaker POST _speaker/browser/${site} '{"args":["snapshot","-i"]}', then click|fill|type|press <ref>`;
 
 /** One line per thing the agent holds, each with the exact way to use it. */
 export const accessBlock = (catalog: CatalogView) => {
@@ -73,37 +74,35 @@ export const accessBlock = (catalog: CatalogView) => {
   return [
     "What you hold (call exactly as shown):",
     ...(rows.length ? rows.map(([name, mode, how]) => `${name!.padEnd(width)}  ${mode!.padEnd(6)}  ${how}`) : ["nothing yet"]),
+    ...(catalog.requests ?? [])
+      .filter((request) => request.status === "pending")
+      .map((request) => `Waiting for the owner: ${request.want.join(", ")}. Do not ask for these again.`),
     "Anything else: ask with request_capability, never by calling a service not listed here.",
   ].join("\n");
 };
 
-/** What can still be asked for, one line each with its state. */
-export const askList = (catalog: CatalogView) =>
-  [
-    ...Object.entries(catalog.services ?? {}).flatMap(([name, { read, full }]) =>
-      (
-        [
-          [`${name}.read`, read],
-          [`${name}.full`, full],
-        ] as const
-      ).flatMap(([item, state]) => (state && state.state !== "granted" ? [`${item} ${state.state}`] : [])),
-    ),
-    ...Object.entries(catalog.secrets ?? {})
-      .filter(([, secret]) => secret.state !== "granted")
-      .map(([name]) => `secret:${name} ask`),
-    ...Object.entries(catalog.groups ?? {}).map(([name, group]) => `group:${name} ask: ${group.items.join(", ")}`),
-    ...Object.entries(catalog.extensions ?? {})
-      .filter(([, entry]) => entry.state !== "granted")
-      .map(([name]) => `ext:${name} ask`),
-    ...Object.entries(catalog.mcp ?? {})
-      .filter(([, entry]) => entry.state !== "granted")
-      .map(([name]) => `mcp:${name} ask`),
-    ...Object.entries(catalog.browsers ?? {})
-      .filter(([, entry]) => entry.state !== "granted")
-      .map(([name]) => `browser:${name} ask`),
-  ].join("\n") || "nothing more to ask for";
+/** What can still be asked for, one line each with what it is for. */
+export const askList = (catalog: CatalogView) => {
+  const ask = (state?: { state?: string }) => state && state.state !== "granted" && state.state !== "never";
+  const rows = [
+    ...Object.entries(catalog.services ?? {}).flatMap(([name, { read, full, about }]) => {
+      const modes = [ask(read) && ".read", ask(full) && ".full"].filter(Boolean);
+      return modes.length ? [[`${name}${modes.join("|")}`, about ?? ""]] : [];
+    }),
+    ...Object.entries(catalog.groups ?? {}).map(([name, group]) => [
+      `group:${name}`,
+      `${group.description ? `${group.description}: ` : ""}${group.items.join(", ")}`,
+    ]),
+    ...Object.entries(catalog.secrets ?? {}).flatMap(([name, secret]) => (ask(secret) ? [[`secret:${name}`, `a token for ${secret.hosts.join(", ")}`]] : [])),
+    ...Object.entries(catalog.extensions ?? {}).flatMap(([name, entry]) => (ask(entry) ? [[`ext:${name}`, entry.description ?? ""]] : [])),
+    ...Object.entries(catalog.mcp ?? {}).flatMap(([name, entry]) => (ask(entry) ? [[`mcp:${name}`, entry.tools.join(", ")]] : [])),
+    ...Object.entries(catalog.browsers ?? {}).flatMap(([name, entry]) => (ask(entry) ? [[`browser:${name}`, "a website the owner signed in to"]] : [])),
+    ["site:<hostname>", "a website your task names"],
+  ];
+  return rows.map(([item, about]) => (about ? `${item}: ${about}` : item)).join("\n");
+};
 
-const until = (iso: string | undefined, now = Date.now()) => {
+const until = (iso: string | null | undefined, now = Date.now()) => {
   if (!iso) return "";
   const date = new Date(iso);
   const stamp = date.toISOString();
@@ -145,13 +144,14 @@ export const changeMessage = (change: GrantChange, active: string[]) => {
 const baseOf = (item: string) => item.replace(/\[.*\]$/s, "");
 
 /** One line for a granted item. `help` is the service notes from GET /_speaker/help/<service>, if any. */
-export const grantedLine = (granted: string, catalog: CatalogView, expiresAt?: string, help = "") => {
+export const grantedLine = (granted: string, catalog: CatalogView, expiresAt?: string | null, help = "") => {
   const item = baseOf(granted);
   const head = `Granted: ${granted}${until(expiresAt)}`;
   if (item.startsWith("site:")) return `${head}. Requests to ${item.slice(5)} now go through. Retry what failed.`;
   if (item.startsWith("secret:")) {
     const secret = catalog.secrets?.[item.slice(7)];
     if (!secret) throw new Error(`speaker's catalog does not show ${item} as granted`);
+    if (secret.release) return `${head}. Read it with: curl -s $SPEAKER_URL/_speaker/secrets/${item.slice(7)}. Do not print it or save it to a file.`;
     const [name, value] = Object.entries(secret.environment ?? {})[0] ?? [];
     if (!name || !value) throw new Error(`speaker's catalog gives no variable for ${item}`);
     return (
@@ -177,13 +177,13 @@ export const grantedLine = (granted: string, catalog: CatalogView, expiresAt?: s
       "Keep working on anything that does not need them."
     );
   }
-  if (item.startsWith("browser:")) return `${head}. A website the owner signed in to: ${browse(item.slice(8))}, then click, fill, type or press with its refs.`;
+  if (item.startsWith("browser:")) return `${head}. A website the owner signed in to: ${browse(item.slice(8))}.`;
   if (/\.(read|full)$/.test(item)) {
     const service = item.replace(/\.(read|full)$/, "");
     const how = catalog.services?.[service]?.mcp
       ? `It is an MCP server. Send JSON-RPC with POST to $SPEAKER_URL/${service}: first initialize, then tools/list, then tools/call.`
       : `Call it like this: speaker <METHOD> ${service}/<path> [json-body]`;
-    return `${head}. ${how}${help ? ` Notes from the service: ${help}` : ""}`;
+    return `${head}. ${how}${help ? `\n${help}` : ""}`;
   }
   return `${head}.`;
 };
@@ -195,21 +195,53 @@ export const deniedLine = (item: string) =>
 export const pendingKey = (want: string[]) => [...new Set(want)].sort().join(" ");
 
 /** What the tool answers when speaker has not decided yet. */
-export const filedText = (id: number | string) =>
-  `Filed as request ${id}. Not decided yet. Keep working on anything that doesn't need it; you will get a message starting \`[speaker]\` when it is decided. Don't ask again for the same items.`;
-
-/** What the tool answers when these items are already waiting for the owner. */
-export const alreadyPendingText = (id: number | string) =>
-  `Already pending as request ${id}. Not decided yet. Keep working on anything that doesn't need it; you will get a message starting \`[speaker]\` when it is decided. Don't ask again for the same items.`;
+export const filedText = (id: number | string, already = false) =>
+  `${already ? "Already pending" : "Filed"} as request ${id}. Not decided yet. Keep working on anything that doesn't need it; you will get a message starting \`[speaker]\` when it is decided. Don't ask again for the same items.`;
 
 export const reply = (decision: Decision, catalog: CatalogView, help: Record<string, string> = {}) =>
   [
-    ...(decision.granted ?? []).map((item) => grantedLine(item, catalog, decision.expiresAt, help[baseOf(item).replace(/\.(read|full)$/, "")])),
+    ...(decision.granted ?? []).map((item) => grantedLine(item, catalog, decision.expiresAt, help[serviceOf(item)])),
     ...(decision.denied ?? []).map(deniedLine),
   ].join("\n") || "The owner answered but granted and denied nothing. Work without it.";
 
-/** The one message the agent gets when a filed request is decided (`want` is what it asked for). */
-export const decisionMessage = (decision: Decision, want: string[], catalog: CatalogView, help: Record<string, string> = {}) =>
-  decision.status === "expired"
-    ? `[speaker] The owner did not decide on ${want.join(", ")}. Ask again only if you still need it.`
-    : `[speaker] ${reply(decision, catalog, help)}\n\n${accessBlock(catalog)}`;
+/** The service a `<service>.read|full` item names; any other item gives "". */
+export const serviceOf = (item: string) => (/\.(read|full)$/.test(baseOf(item)) ? baseOf(item).replace(/\.(read|full)$/, "") : "");
+
+/** What the agent was last told: requests waiting for the owner (id: items) and the items it held. */
+export type Known = { pending: Record<string, string[]>; held: string[] };
+
+/** Grants in force; ext: and mcp: count at once (they load when Pi restarts, and the restart says so). */
+export const known = (catalog: CatalogView): Known => ({
+  pending: Object.fromEntries((catalog.requests ?? []).filter((request) => request.status === "pending").map((request) => [request.id, request.want])),
+  held: (catalog.grants ?? []).filter((grant) => !grant.applying || needsRestart(grant.item)).map((grant) => grant.item),
+});
+
+/**
+ * What changed since `before`, one line each: decided requests, items the owner gave or that ended outside a request, in
+ * that order. `help` holds the notes of each newly granted service. Empty when nothing changed.
+ */
+export const changeLines = (before: Known, catalog: CatalogView, help: Record<string, string> = {}) => {
+  const now = known(catalog);
+  const lines: string[] = [];
+  const covered = new Set<string>();
+  for (const [id, want] of Object.entries(before.pending)) {
+    if (now.pending[id]) continue;
+    const request = catalog.requests?.find((entry) => entry.id === id);
+    if (!request)
+      lines.push(
+        `Speaker no longer knows request ${id} for ${want.join(", ")} (it restarted, or the request is over a day old). Ask again only if you still need it.`,
+      );
+    else if (request.status === "expired") lines.push(`The owner did not decide on ${want.join(", ")}. Ask again only if you still need it.`);
+    else {
+      const granted = [...(request.granted ?? []), ...(request.applying ?? [])];
+      for (const item of granted) covered.add(item);
+      lines.push(reply({ ...request, granted }, catalog, help));
+    }
+  }
+  const expiry = (item: string) => catalog.grants?.find((grant) => grant.item === item)?.expiresAt;
+  for (const item of now.held.filter((entry) => !before.held.includes(entry) && !covered.has(entry)))
+    lines.push(grantedLine(item, catalog, expiry(item), help[serviceOf(item)]));
+  const ended = before.held.filter((item) => !now.held.includes(item));
+  if (ended.length) lines.push(`Ended: ${ended.join(", ")}. Calls they covered now fail; ask again only if the task still needs them.`);
+  return lines;
+};

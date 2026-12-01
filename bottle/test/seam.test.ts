@@ -12,6 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Config } from "../src/config.ts";
 import { egressDecision, listen as openDoor, modelDoor, secretRoute, type Live } from "../src/sandbox.ts";
 import { speakerClient, watchGrants, type Snapshot } from "../src/speaker.ts";
+import { changeLines, known, type CatalogView } from "../guest/extensions/reply.ts";
 import { control, startBottle, startSpeaker, listen, port, until } from "./fixture.ts";
 
 const text = async (response: Response) => [response.status, await response.text()] as const;
@@ -202,4 +203,18 @@ test("the control API's state has what the Herdr mod reads", async (t) => {
   assert.deepEqual(after.agents, []);
   assert.equal(typeof after.speaker, "string");
   assert.deepEqual([after.finished[0].id, after.finished[0].state, after.finished[0].model], [agent.id, "archived", agent.model]);
+});
+
+test("the guest learns of its launch request's decision from speaker's catalog", async (t) => {
+  const f = await startBottle(t);
+  const { agent, approve } = await f.launch();
+  const catalog = async () => (await (await fetch(`${f.doors.speaker}/_speaker/catalog`)).json()) as CatalogView;
+  const atStart = known(await catalog());
+  assert.deepEqual(Object.values(atStart.pending), [["plain.read", "svc:narrow.read", "site:example.com", "ext:notes", "secret:RELEASED", "llm.full"]]);
+  assert.deepEqual(changeLines(atStart, await catalog()), []);
+  await approve();
+  await until(async () => (await catalog()).grants?.every((grant) => !grant.applying || grant.item.startsWith("ext:")) ?? false);
+  const decided = await catalog();
+  assert.match(changeLines(atStart, decided).join("\n"), /^Granted: plain\.read until .*\nGranted: svc:narrow\.read/);
+  await f.agents.close(agent);
 });

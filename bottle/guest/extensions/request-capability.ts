@@ -3,18 +3,20 @@ import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   accessBlock,
-  alreadyPendingText,
   askList,
+  changeLines,
   changeMessage,
-  decisionMessage,
   filedText,
+  known,
   needsRestart,
   pendingKey,
   reply,
+  serviceOf,
   toolDescription,
   type CatalogView,
   type Decision,
   type GrantChange,
+  type Known,
 } from "./reply.ts";
 
 const control = { url: process.env.BOTTLE_CONTROL!, token: process.env.BOTTLE_TOKEN! };
@@ -31,10 +33,11 @@ const SHORT_DESCRIPTIONS = {
   write: "Create or overwrite a file.",
   subagent: "Delegate work to child agents (see your briefing).",
 };
-/** Requests filed and not yet delivered, kept so a Pi restart re-arms them. */
-const PENDING = "/work/.speaker/pending.json";
+/** What the agent was last told about its access (reply.ts `Known`), kept so a Pi restart neither repeats nor loses a change. */
+const KNOWN = "/work/.speaker/known.json";
 const FILE_WAIT_S = 3;
-const RETRY_MS = 10_000;
+/** How often the guest looks for decisions and access changes in speaker's catalog. */
+const FOLLOW_MS = 5_000;
 /** Bottle's note of what the last restart changed, and the last change this guest told the agent about (/etc/bottle is read-only). */
 const CHANGE = "/etc/bottle/change.json";
 const REPORTED = "/work/.speaker/last-change-id";
@@ -103,79 +106,85 @@ export default async function (pi: ExtensionAPI) {
   });
   // Pi's session name (set by the always-on proper-base, or /name) is the task title the owner sees beside the agent.
   pi.on("session_info_changed", (event) => event.name && report(!idle, undefined, event.name));
-  // Requests the owner has not decided yet, by item set. A background watcher per request delivers the decision.
-  type Pending = { id: number | string; params: { want: string[]; reason: string; duration: string } };
-  const pending: Record<string, Pending> = existsSync(PENDING) ? JSON.parse(readFileSync(PENDING, "utf8")) : {};
-  const watching = new Set<string>();
-  const savePending = () => {
+  let told: Known = existsSync(KNOWN) ? JSON.parse(readFileSync(KNOWN, "utf8")) : { pending: {}, held: [] };
+  /** Bumped when the tool changes `told`, so a look at the catalog that began before it is dropped. */
+  let filed = 0;
+  const remember = (next: Known) => {
+    told = next;
     mkdirSync("/work/.speaker", { recursive: true });
-    writeFileSync(PENDING, JSON.stringify(pending));
+    writeFileSync(KNOWN, JSON.stringify(told));
   };
-  const tell = (text: string) => {
-    if (idle) {
+  /** Wakes an idle agent for news it can act on; a mere ending waits for its next turn. */
+  const tell = (text: string, wake = true) => {
+    if (!idle) pi.sendUserMessage(text, { deliverAs: "steer" });
+    else if (!wake) pi.sendMessage({ customType: "speaker", content: text, display: true }, { deliverAs: "nextTurn" });
+    else {
       idle = false;
       pi.sendUserMessage(text);
-    } else pi.sendUserMessage(text, { deliverAs: "steer" });
+    }
   };
-  /** The reply for a decided request, after waiting (up to 2 minutes) for items that apply at once to be in force. */
-  const settle = async (decision: Decision, want: string[], signal: AbortSignal | undefined, asMessage: boolean) => {
-    // Speaker lists a granted item under `applying` until the sandbox reports it in force (ext: and mcp: stay
-    // there until Pi restarts), so both count as granted here.
-    decision = { ...decision, granted: [...(decision.granted ?? []), ...(decision.applying ?? [])] };
-    const granted = decision.granted ?? [];
-    // Sites, secrets, folders and services reach the VM within seconds; wait so the message is true when read.
+  const fetchCatalog = async (signal?: AbortSignal) => (await call(speaker, "GET", "catalog", undefined, signal)) as CatalogView;
+  /** Each held service's notes (GET /_speaker/help/<service>), by service. */
+  const notes = async (items: string[], signal?: AbortSignal) => {
+    const help: Record<string, string> = {};
+    for (const service of new Set(items.map(serviceOf).filter(Boolean))) {
+      const response = await fetch(`${speaker.url}/help/${service}`, { headers: { authorization: `Bearer ${speaker.token}` }, signal });
+      if (response.ok) help[service] = (await response.text()).replace(/^# .*\n+/, "").trim();
+    }
+    return help;
+  };
+  /** The tool's reply for a request decided at once, after waiting (up to 2 minutes) for items that apply at once to be in force. */
+  const settle = async (decision: Decision, signal: AbortSignal | undefined) => {
+    // Speaker lists a granted item under `applying` until the sandbox reports it in force (ext: and mcp: stay there until Pi restarts).
+    const granted = [...(decision.granted ?? []), ...(decision.applying ?? [])];
     const waitFor = granted.filter((item) => !needsRestart(item));
-    const fetchCatalog = async () => (await call(speaker, "GET", "catalog", undefined, signal)) as CatalogView;
     const applying = (view: CatalogView) => (view.grants ?? []).filter((grant) => grant.applying && waitFor.includes(grant.item)).map((grant) => grant.item);
-    let catalog = await fetchCatalog();
+    let catalog = await fetchCatalog(signal);
     for (const start = Date.now(); applying(catalog).length && Date.now() - start < APPLY_MAX_MS;) {
       await sleep(APPLY_POLL_MS);
-      catalog = await fetchCatalog();
+      catalog = await fetchCatalog(signal);
     }
-    const help: Record<string, string> = {};
-    for (const item of granted.filter((entry) => /\.(read|full)$/.test(entry))) {
-      const service = item.replace(/\.(read|full)$/, "");
-      const response = await fetch(`${speaker.url}/help/${service}`, { headers: { authorization: `Bearer ${speaker.token}` }, signal });
-      if (response.ok) help[service] = (await response.text()).trim();
-    }
-    let text = asMessage ? decisionMessage(decision, want, catalog, help) : reply(decision, catalog, help);
+    filed++;
+    remember({ ...told, held: known(catalog).held });
     const late = applying(catalog);
-    if (late.length) text += `\nNot in force yet after 2 minutes: ${late.join(", ")}. Retry in a minute; if it still fails, say so in /output/NOTES.md.`;
-    return { text, decision };
+    return (
+      reply({ ...decision, granted }, catalog, await notes(granted, signal)) +
+      (late.length ? `\nNot in force yet after 2 minutes: ${late.join(", ")}. Retry in a minute; if it still fails, say so in /output/NOTES.md.` : "")
+    );
   };
-  // One long-poll at a time per request, by id: watching never files a new request, even after a decision.
-  const watch = async (key: string) => {
-    if (watching.has(key)) return;
-    watching.add(key);
-    const entry = pending[key]!;
+  /** Tells the agent each decision and every other change to its access (the owner's own grants in /admin, revokes, expiries). */
+  let following = false;
+  let waitingSince: number | undefined;
+  const follow = async () => {
+    if (following) return;
+    following = true;
     for (;;) {
+      await sleep(FOLLOW_MS);
       try {
-        const decision = (await call(speaker, "GET", `requests/${entry.id}`, undefined, undefined, 60)) as Decision;
-        if (decision.status === "pending") continue;
-        const { text } = await settle(decision, entry.params.want, undefined, true);
-        delete pending[key];
-        savePending();
-        watching.delete(key);
-        return tell(text);
-      } catch (error) {
-        if (error instanceof SpeakerError && (error.status === 400 || error.status === 404)) {
-          delete pending[key];
-          savePending();
-          watching.delete(key);
-          return tell(
-            error.status === 404
-              ? `[speaker] Speaker no longer knows request ${entry.id} for ${entry.params.want.join(", ")} (it restarted, or the request is over a day old). Ask again only if you still need it.`
-              : `[speaker] Request for ${entry.params.want.join(", ")} was refused: ${error.body.message ?? error.message}`,
+        const seen = filed;
+        const catalog = await fetchCatalog();
+        // Items that apply in the VM are announced once in force, so the message is true when read; after 2 minutes, anyway.
+        const fresh = (catalog.grants ?? []).filter((grant) => !told.held.includes(grant.item));
+        if (!fresh.some((grant) => grant.applying && !needsRestart(grant.item))) waitingSince = undefined;
+        else if (Date.now() - (waitingSince ??= Date.now()) < APPLY_MAX_MS) continue;
+        const help = changeLines(told, catalog).length ? await notes(fresh.map((grant) => grant.item)) : {};
+        if (seen !== filed) continue;
+        const lines = changeLines(told, catalog, help);
+        remember(known(catalog));
+        if (lines.length)
+          tell(
+            `[speaker] ${lines.join("\n")}\n\n${accessBlock(catalog)}`,
+            lines.some((line) => !line.startsWith("Ended:")),
           );
-        }
-        await sleep(RETRY_MS);
+      } catch {
+        // Speaker or the door is unreachable for now; the next look tries again.
       }
     }
   };
   // The access block rides on the briefing and on a restart's change message, so the model reads it once per run, not in every call.
   const withAccess = (text: string) =>
-    call(speaker, "GET", "catalog").then(
-      (catalog) => `${text}\n\n${accessBlock(catalog as CatalogView)}`,
+    fetchCatalog().then(
+      (catalog) => `${text}\n\n${accessBlock(catalog)}`,
       () => text,
     );
   // Skills are off in a bottle (--no-skills), but extension packages still list theirs, and proper-base adds a block on
@@ -184,15 +193,27 @@ export default async function (pi: ExtensionAPI) {
     event.systemPromptOptions.skills = [];
     delete event.systemPromptOptions.sections.proper_base_skills;
   });
-  pi.on("session_start", (_event, ctx) => {
+  pi.on("session_start", async (_event, ctx) => {
     report(false);
-    for (const key of Object.keys(pending)) void watch(key);
     // A fresh session gets the briefing once: with the owner's one-shot prompt it starts the run; without one it waits
-    // for the owner's first message. A restart resumes without replaying either.
+    // for the owner's first message. It shows what the agent holds, what waits for the owner (the launch request) and what
+    // it can ask for, with the notes of each held service. A restart resumes without replaying either.
     if (!ctx.sessionManager.getBranch().some((entry) => entry.type === "message")) {
-      const brief = readFileSync(BRIEFING, "utf8");
-      if (existsSync(PROMPT)) void withAccess(`${brief}\n\n## Owner prompt\n\n${readFileSync(PROMPT, "utf8")}`).then(tell);
-      else void withAccess(brief).then((content) => pi.sendMessage({ customType: "bottle-briefing", content, display: false }, { deliverAs: "nextTurn" }));
+      let brief = readFileSync(BRIEFING, "utf8");
+      try {
+        const catalog = await fetchCatalog();
+        remember(known(catalog));
+        const help = await notes(told.held);
+        brief += [
+          "",
+          ...Object.entries(help).map(([service, text]) => `## Service ${service}\n\n${text}\n`),
+          `## Access now\n\n${accessBlock(catalog)}\n\nYou can ask for:\n${askList(catalog)}`,
+        ].join("\n");
+      } catch {
+        brief += "\n\nSpeaker did not answer at start: call request_capability with `want: []` to see what you hold and can ask for.";
+      }
+      if (existsSync(PROMPT)) tell(`${brief}\n\n## Owner prompt\n\n${readFileSync(PROMPT, "utf8")}`);
+      else pi.sendMessage({ customType: "bottle-briefing", content: brief, display: false }, { deliverAs: "nextTurn" });
     }
     // After a restart that changed ext:/mcp: grants, tell the agent once what loaded, what did not and what is gone.
     else if (existsSync(CHANGE)) {
@@ -200,9 +221,10 @@ export default async function (pi: ExtensionAPI) {
       if (change.id > (existsSync(REPORTED) ? Number(readFileSync(REPORTED, "utf8")) : 0)) {
         mkdirSync("/work/.speaker", { recursive: true });
         writeFileSync(REPORTED, String(change.id));
-        void withAccess(changeMessage(change, pi.getActiveTools())).then(tell);
+        void withAccess(changeMessage(change, pi.getActiveTools())).then((text) => tell(text));
       }
     }
+    void follow();
   });
 
   pi.registerTool(
@@ -220,29 +242,25 @@ export default async function (pi: ExtensionAPI) {
       }),
       async execute(_id, params, signal) {
         const done = (text: string, details: object = {}) => ({ content: [{ type: "text" as const, text }], details });
-        const catalog = async () => (await call(speaker, "GET", "catalog", undefined, signal)) as CatalogView;
         if (!params.want.length) {
-          const view = await catalog();
+          const view = await fetchCatalog(signal);
           return done(`${accessBlock(view)}\n\nYou can ask for:\n${askList(view)}`);
         }
         const key = pendingKey(params.want);
-        if (pending[key]) return done(alreadyPendingText(pending[key].id), pending[key]);
-        let decision: Decision & { id?: number | string };
+        const waiting = Object.entries(told.pending).find(([, want]) => pendingKey(want) === key);
+        if (waiting) return done(filedText(waiting[0], true));
+        let decision: Decision & { id?: string };
         try {
           decision = (await call(speaker, "POST", "requests", params, signal, FILE_WAIT_S)) as typeof decision;
         } catch (error) {
           if (error instanceof SpeakerError && error.status === 400)
-            return done(`Not requested: ${error.body.message ?? error.message}\n\nYou can ask for:\n${askList(await catalog())}`);
+            return done(`Not requested: ${error.body.message ?? error.message}\n\nYou can ask for:\n${askList(await fetchCatalog(signal))}`);
           throw error;
         }
-        if (decision.status === "pending") {
-          pending[key] = { id: decision.id ?? "(no id)", params };
-          savePending();
-          void watch(key);
-          return done(filedText(pending[key].id), decision);
-        }
-        const settled = await settle(decision, params.want, signal, false);
-        return done(settled.text, settled.decision);
+        if (decision.status !== "pending") return done(await settle(decision, signal), decision);
+        filed++;
+        remember({ ...told, pending: { ...told.pending, [decision.id ?? "(no id)"]: params.want } });
+        return done(filedText(decision.id ?? "(no id)"), decision);
       },
     }),
   );
