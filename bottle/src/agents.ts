@@ -333,6 +333,8 @@ export class Agents {
           // pi-subagents, always on in the image, kept small: 2 children per delegation and no nesting. pi.ts holds their model to the agent's own.
           PI_SUBAGENT_MAX_SPAWNS_PER_RUN: "2",
           PI_SUBAGENT_MAX_DEPTH: "1",
+          // pi-cc-loop: recurring jobs end by maxFires or the agent's deadline, not after its default 7 days.
+          PI_LOOP_MAX_AGE_DAYS: "0",
         },
         { url: this.config.speaker.url, agentToken: speakerAgent.agentToken, ca },
       );

@@ -32,6 +32,12 @@ const SHORT_DESCRIPTIONS = {
   edit: "Replace exact, unique text in one file.",
   write: "Create or overwrite a file.",
   subagent: "Delegate work to child agents (see your briefing).",
+  // pi-cc-loop's own descriptions are 6 KB, sent with every call; its briefing note holds what matters in a bottle.
+  cron_create:
+    "Schedule a prompt on a 5-field cron in local time (M H DoM Mon DoW); recurring unless recurring: false. Returns the job id and its real next run.",
+  cron_list: "List scheduled jobs: ids, schedules, next run times, prompts.",
+  cron_delete: "Cancel a scheduled job or a self-paced /loop by id.",
+  schedule_wakeup: "In a self-paced /loop only: as the turn's last and only call, set the next run (delaySeconds, reason), or stop: true to end it.",
 };
 /** What the agent was last told about its access (reply.ts `Known`), kept so a Pi restart neither repeats nor loses a change. */
 const KNOWN = "/work/.speaker/known.json";
