@@ -64,7 +64,7 @@ table.data-table{margin:0 0 8px;font-size:.9rem}table.data-table th{color:var(--
 .rw{--nw:12rem;display:grid;grid-template-columns:calc(20px + var(--in,0rem)) minmax(0,calc(var(--nw) - var(--in,0rem))) minmax(0,20rem) 1.8rem 4.6rem 2.6rem minmax(var(--ac),1fr);align-items:center;gap:0 8px;min-height:32px;padding:0;color:var(--pico-color);font-weight:400;cursor:default}.rw>*{min-width:0}.rw::after{content:none}.rw>.k{justify-self:end}.rw code{font-size:.84rem;padding:0;background:none}.rw.sv{--nw:14rem;--ac:9rem;grid-template-columns:calc(20px + var(--in,0rem)) minmax(0,calc(var(--nw) - var(--in,0rem))) minmax(0,20rem) 1fr var(--ac);min-height:36px}.rw.cs{grid-template-columns:20px minmax(0,1fr)}.n{text-align:right}.acts{display:flex;justify-content:flex-end}.nm{display:flex;gap:6px;align-items:center}.nm strong{overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}.nm>*{flex:none}
 .lv{font:700 .72rem var(--pico-font-family-monospace);color:var(--pico-muted-color)}.lv.w{color:var(--warn)}
 .cs div{display:flex;flex-wrap:wrap;gap:4px 6px;padding:3px 0}.cs span.c{display:inline-flex;align-items:center;gap:4px;padding:0 0 0 9px;border:1px solid var(--line);border-radius:999px;font:.8rem var(--pico-font-family-monospace);min-height:24px}.cs span.c.held{padding-right:9px}.cs .c .ib{opacity:.6}.cs .c:hover .ib{opacity:1}
-.ev>summary{display:grid;grid-template-columns:6.5rem 8rem minmax(0,1fr) 7rem 1rem;gap:0 10px;min-height:30px;padding:0;color:var(--pico-color);font-weight:400;font-size:.84rem;border-top:1px solid var(--line)}.ev>summary>*{min-width:0}.ev>summary::after{margin:0}.ev code{padding:0;background:none}.ev time .dim{opacity:.6}.ev .kv{padding:6px 0 6px 6.5rem}.ev.g>summary{grid-template-columns:4.4rem minmax(0,1fr) 7rem 1rem}.ev.g .kv{padding-left:4.4rem}
+.ev>summary{display:grid;grid-template-columns:6.5rem 8rem minmax(0,1fr) 7rem 1rem;gap:0 10px;min-height:30px;padding:0;color:var(--pico-color);font-weight:400;font-size:.84rem;border-top:1px solid var(--line)}.ev>summary>*{min-width:0}.ev>summary::after{margin:0}.ev code{display:inline;padding:0;background:none}.ev.run>summary code{font-weight:650}.runs{padding-left:1.4rem}.ev time .dim{opacity:.6}.ev .kv{padding:6px 0 6px 6.5rem}.ev.g>summary{grid-template-columns:4.4rem minmax(0,1fr) 7rem 1rem}.ev.g .kv{padding-left:4.4rem}
 .gh{display:flex;gap:10px;align-items:baseline;margin:14px 0 2px;font-size:.9rem}.gh .r{margin-left:auto}
 .keyline{display:flex;gap:8px;align-items:center;margin:0 0 12px}.keyline input{margin:0;min-height:38px;min-width:0;font:.84rem var(--pico-font-family-monospace)}.keyline button{flex:none}
 .seg{display:inline-flex;margin:0 0 0 auto}.seg a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;border:1px solid var(--line);color:var(--pico-color);text-decoration:none;font-size:.86rem;font-weight:600}.seg a:first-child{border-radius:.45rem 0 0 .45rem}.seg a:last-child{border-radius:0 .45rem .45rem 0;border-left:0}.seg a[aria-current]{background:var(--pico-primary-background);color:var(--pico-primary-inverse);border-color:var(--pico-primary-background)}
@@ -958,7 +958,27 @@ export function log(
   const line = (e: LogEntry, i: number, list: LogEntry[]) => {
     const { kind, text } = what(e)
     const repeat = i > 0 && list[i - 1].time.slice(0, 16) === e.time.slice(0, 16)
-    return html`<details class="ev ${grouped ? 'g' : ''}"><summary>${local(Date.parse(e.time), undefined, grouped ? 'time' : '', repeat)}${grouped ? '' : html`<span class="clip ag">${s(e.label)}</span>`}<span class="clip w" title="${text}">${kind ? ico(kind) : ''}<code>${text}</code></span><span class="clip">${result(e)}</span></summary><dl class="kv">${Object.entries(e).map(([k, v]) => html`<dt>${k}</dt><dd>${typeof v === 'string' ? v : JSON.stringify(v)}</dd>`)}</dl></details>`
+    return row(e, kind, text, result(e), repeat, html`<dl class="kv">${Object.entries(e).map(([k, v]) => html`<dt>${k}</dt><dd>${typeof v === 'string' ? v : JSON.stringify(v)}</dd>`)}</dl>`)
+  }
+  const row = (e: LogEntry, kind: string, text: string, end: Html | string, repeat: boolean, body: Html, cls = '') =>
+    html`<details class="ev ${grouped ? 'g' : ''} ${cls}"><summary>${local(Date.parse(e.time), undefined, grouped ? 'time' : '', repeat)}${grouped ? '' : html`<span class="clip ag">${s(e.label)}</span>`}<span class="clip w" title="${text}">${kind ? ico(kind) : ''}<code>${text}</code></span><span class="clip">${end}</span></summary>${body}</details>`
+  // Back-to-back events of one kind by one agent (the same call to the same service, repeated sign-ins) fold into one
+  // row with their count; it opens to the single events.
+  const key = (e: LogEntry) => [e.agent, e.event, e.service, e.method, e.share ?? e.target, e.item].join('|')
+  const runs = (list: LogEntry[]) => {
+    const out: LogEntry[][] = []
+    for (const e of list) {
+      const last = out.at(-1)
+      if (last && key(last[0]) === key(e)) last.push(e)
+      else out.push([e])
+    }
+    return out.map((run) => {
+      if (run.length === 1) return line(run[0], 0, [run[0]])
+      const [e] = run
+      const failed = run.filter((x) => Number(x.status) >= 400).length
+      const text = `${e.event === 'proxy' ? `${s(e.service)} ${s(e.method)}` : what(e).text} ×${run.length}`
+      return row(e, what(e).kind, text, failed ? html`<span class="warn">${failed} failed</span>` : result(e), false, html`<div class="runs">${run.map(line)}</div>`, 'run')
+    })
   }
   const byAgent = new Map<string, LogEntry[]>()
   for (const e of entries) byAgent.set(e.agent ?? '', [...(byAgent.get(e.agent ?? '') ?? []), e])
@@ -967,9 +987,9 @@ export function log(
   const body = grouped
     ? groups.map(
         ([id, list]) =>
-          html`<div class="gh"><strong>${id ? (names.agent.get(id) ?? list[0].label ?? id) : 'Owner and host events'}</strong>${id && machines[id] ? html`<small>${machines[id]}</small>` : ''}<small>${plural(list.length, 'event', 'events')}</small><small class="r">latest ${local(Date.parse(list[0].time), undefined, '')}</small></div>${list.map(line)}`,
+          html`<div class="gh"><strong>${id ? (names.agent.get(id) ?? list[0].label ?? id) : 'Owner and host events'}</strong>${id && machines[id] ? html`<small>${machines[id]}</small>` : ''}<small>${plural(list.length, 'event', 'events')}</small><small class="r">latest ${local(Date.parse(list[0].time), undefined, '')}</small></div>${runs(list)}`,
       )
-    : entries.map(line)
+    : runs(entries)
   return html`<section class="panel"><h2>Activity <small class="count">${total > entries.length ? `${entries.length} of ${total}` : total}</small></h2><form method="get" action="/admin/log" class="log-filter"><label><input type="search" name="q" value="${query.q ?? ''}" placeholder="Search" aria-label="Search"></label>${grouped ? hidden('group', 'agent') : ''}<button>Apply</button><nav class="seg" aria-label="Order"><a href="${href('', false)}" ${raw(grouped ? '' : 'aria-current="true"')}>By time</a><a href="${href('', true)}" ${raw(grouped ? 'aria-current="true"' : '')}>By agent</a></nav><details><summary>Filters${on.length - (query.q ? 1 : 0) ? ` (${on.length - (query.q ? 1 : 0)} active)` : ''}</summary><div class="filters">${Object.entries(choices).map(([name, options]) => choose(name, options))}</div></details></form>${on.length ? html`<p class="on">${on.map((n) => html`<a href="${href(n)}" aria-label="Remove ${n} filter">${n === 'q' ? 'Search' : n[0].toUpperCase() + n.slice(1)}: ${n === 'q' ? query.q : (names[n].get(query[n] ?? '') ?? query[n])} ×</a>`)}<a class="action-btn" href="/admin/log${grouped ? '?group=agent' : ''}">Clear filters</a></p>` : ''}${
     entries.length
       ? html`<div class="log">${body}</div>`
