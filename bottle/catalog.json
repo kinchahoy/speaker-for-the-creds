@@ -4,8 +4,8 @@
     "pi-web-access": {
       "label": "Web search and fetch (pi-web-access)",
       "guestPath": "/opt/pi/plugins/pi-web-access",
-      "description": "web_search through keyless Exa and fetch_content over plain HTTP (each page host needs its own site request).",
-      "tools": ["web_search", "fetch_content", "get_search_content", "source_check"],
+      "description": "web_search through keyless Exa and fetch_content over plain HTTP (each page host needs its own site grant); web_enable loads the tools.",
+      "tools": ["web_enable", "web_search", "fetch_content", "get_search_content", "source_check"],
       "sites": ["mcp.exa.ai"],
       "files": {
         "web-search.json": {
@@ -24,7 +24,7 @@
           "allowBrowserCookies": false,
           "workflow": "none",
           "autoOpenBrowser": false,
-          "toolActivation": "eager",
+          "toolActivation": "dynamic",
           "commands": {
             "curator": {
               "enabled": false
@@ -48,7 +48,7 @@
       "description": "/loop, cron_create, cron_list, cron_delete, and schedule_wakeup: Pi wakes itself on a schedule while idle.",
       "tools": ["cron_create", "cron_list", "cron_delete", "schedule_wakeup"],
       "sites": [],
-      "note": "Scheduled jobs fire only while you are idle. The task stays open between wakes until its deadline or `/output/DONE`.\n- Give every recurring job `maxFires` and the longest interval that still serves the goal; prefer 20-30 minutes for idle checks. Each wake spends model requests from this agent's capped budget. Jobs do not expire otherwise.\n- Create jobs with `durable: true`. Durable jobs live in `/work/.pi/scheduled_tasks.json` and survive a Pi restart (Pi restarts when grants change), but not the end of this agent.\n- Make the job's prompt a pointer, not a paraphrase: `Scheduled wake: reread /etc/bottle/prompt.md and do its steps for each run.` Keep what later wakes need in a file in `/space/current` (or `/output`).\n- Times are local; the scheduler adds a fixed per-job offset (up to half the period, at most 30 min), so the next run shown can differ from the cron minute.\n- Cancel your jobs with `cron_delete` before you write `/output/DONE`."
+      "note": "Scheduled jobs fire only while you are idle, and each wake spends model requests from this agent's budget.\n- A wake starts from a fresh context: this briefing, the owner's prompt and the job's prompt. Earlier wakes are not in it, so what later wakes need lives in a file.\n- A job made without `durable: true` is lost when Pi restarts, which every change to your `ext:` or `mcp:` grants causes. Durable jobs are in `/work/.pi/scheduled_tasks.json`.\n- A job runs until `maxFires`, `cron_delete` or the end of this agent. Times are local."
     },
     "pi-cc-monitor": {
       "label": "Background monitors (pi-cc-monitor)",

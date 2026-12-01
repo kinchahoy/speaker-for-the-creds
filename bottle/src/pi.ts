@@ -95,8 +95,9 @@ export const loadCatalog = (config: Config): Catalog => {
 
 const SESSION = "/work/.pi-session/agent.jsonl";
 // Every declared tool costs its declaration on every model call. grep, find and ls stay off (bash with rg and fdfind does
-// the same); so do pi-subagents' bg_wait and subagent_supervisor. The last two are pi-subagents', always on in the image.
-// request-capability.ts shortens the declared descriptions; the details are in the briefing's "Your tools".
+// the same); so do pi-subagents' bg_wait and subagent_supervisor. pi-subagents is always on in the image: `subagent` is
+// declared once the agent calls its small loader, subagents_enable (writeGuestConfig sets that mode).
+// request-capability.ts shortens long descriptions and keeps each original in /work/.tools.
 const BUILT_IN_TOOLS = "read,bash,edit,write,request_capability,subagents_enable,subagent";
 
 /** Hosted providers listed in models.json work once the agent holds its model's scope of their speaker service (agents.ts `#modelService`). */
@@ -154,8 +155,11 @@ const modelsJson = (config: Config) => ({
 export const SYSTEM_PROMPT =
   "You are a coding agent in a disposable VM. Your briefing is the first message; reread /etc/bottle/briefing.md if it is out of view.";
 
-/** Everything else the agent needs, sent once as the session's first message and kept at /etc/bottle/briefing.md. */
-export const briefing = (agent: { name: string; attended: boolean; folders?: string[] }, catalog: Catalog, extIds: string[]) => {
+/**
+ * What the agent cannot find out cheaply for itself: where things are, who is there, how access works. Sent once as the
+ * session's first message and kept at /etc/bottle/briefing.md. It states facts and leaves the conduct of the task to the agent.
+ */
+export const briefing = (agent: { name: string; attended: boolean; prompt?: string; folders?: string[] }, catalog: Catalog, extIds: string[]) => {
   const launched = (agent.folders ?? []).filter((mount) => !["/space/current", "/input/archived-ignore"].includes(mount));
   const notes = extIds.flatMap((id) => {
     const note = catalog.extensions[id]?.note;
@@ -164,63 +168,26 @@ export const briefing = (agent: { name: string; attended: boolean; folders?: str
   return [
     `# Task: ${agent.name}`,
     "",
-    "You run inside a disposable micro-VM.",
+    `You run in a disposable micro-VM. ${agent.attended ? "The owner is at this terminal; `ask_user_question` asks them." : "Nobody is at this terminal."}`,
     "",
-    "- `/space/<name>` holds read-write folders of the owner's that outlive this agent (other agents may use them too). `/input/<name>` holds read-only ones.",
+    "- `/work`: scratch. It holds this session and is destroyed when the task closes.",
+    "- `/output`: kept for the owner. `/output/NOTES.md` is where the owner looks for assumptions, blockers and unfinished work.",
+    ...(agent.prompt ? ["- Writing `/output/DONE` (one line on what was delivered) ends the task; the VM is then archived."] : []),
+    "- `/space/<name>`: the owner's read-write folders, which outlive this agent and may be shared with other agents. `/input/<name>`: read-only ones.",
     ...(agent.folders?.includes("/space/current")
-      ? [
-          "- Work and keep state in `/space/current`; it is yours and outlives this agent. `/input/archived-ignore` is read-only history of every agent: read it only when something there is clearly needed.",
-        ]
+      ? ["- `/space/current` is yours and outlives this agent. `/input/archived-ignore` is the read-only history of every agent."]
       : []),
-    ...(launched.length ? [`- The owner gave you these folders at launch: ${launched.map((mount) => `\`${mount}\``).join(", ")}.`] : []),
-    "- `/work` is your scratch space. It holds this session. The owner destroys it when the task closes.",
-    "- `/output` is permanent. Write everything the owner should keep there.",
-    "- Work directly on the owner's goal. Keep updates concise.",
-    "- Deliver the simplest working version first. Improve it only when the owner asks.",
-    "- Do not read a tool's source code to debug it. Use `--help` or the docs, or try another approach.",
-    "- When the owner says stop or wrap up, hand over what exists in that same turn.",
-    "- Test each deliverable the way its user will use it. Fix failures before moving on.",
-    "- Record assumptions and anything unfinished in `/output/NOTES.md`. One line is fine. State only what you observed.",
-    "- Write `/output/DONE` (one line saying what was delivered) only when the whole task is complete and verified. Never write it for partial work.",
-    "- When blocked, say so in `/output/NOTES.md` and in your final reply.",
-    "",
-    "## Environment",
-    "",
-    "- What is installed and how to use it (Python only through uv, TypeScript, the browser for pages and screenshots): read `/opt/locally-available-tools.md` before installing anything. Get a missing tool from a package registry (`uv add`, `pnpm add`); request direct binary downloads only when no registry package exists.",
-    "- Subagents (`subagent`) run in this VM with your access and spend your model request budget. Limits: at most 2 children per call, children cannot delegate further, and every child uses your model. Delegate only independent work large enough to be worth a fresh context, and write the final answer yourself.",
-    "",
-    "## Your tools",
-    "",
-    "- `read`: a file or image. Long files are cut at 2000 lines or 50 KB; continue with `offset`/`limit`.",
-    "- `edit`: one file per call. Each `oldText` must match exactly once and not overlap another; merge nearby changes into one edit.",
-    "- `write`: new files and full rewrites only.",
-    "- `bash`: everything else. Search contents with `rg`, find files with `fdfind`.",
-    '- `subagent`: one child `{agent, task}`; parallel children `{workflow: "parallel", args: {tasks: [{agent, task}, ...]}}`. An unknown agent or model returns the valid choices. A child that finishes wakes you: do not poll or sleep. One writer per folder.',
+    ...(launched.length ? [`- Given at launch: ${launched.map((mount) => `\`${mount}\``).join(", ")}.`] : []),
+    "- `/opt/locally-available-tools.md`: what is installed (Python through uv, Node, a browser). Anything else comes from a package registry (`uv add`, `pnpm add`).",
+    "- `/work/.tools/<name>.md`: the full description of a tool whose declaration is one line.",
+    "- `subagents_enable` loads `subagent`: at most 2 children per call, in this VM, with your access, model and model-request budget.",
     "",
     "## Access",
     "",
     ...FIXED_GUIDANCE.split("\n").map((line) => `- ${line}`),
     ...notes,
-    ...(agent.attended ? attendedNote : unattendedNote),
   ].join("\n");
 };
-
-/** Attended: the owner watches the terminal and answers questions through the ask-user-question extension. */
-const attendedNote = [
-  "",
-  "## Attended task",
-  "",
-  "The owner is watching this terminal. When only the owner can make a decision that blocks you, ask with `ask_user_question`. Otherwise, keep working without asking.",
-];
-
-/** Unattended: nobody answers, so the agent keeps working and records its assumptions instead of asking. */
-const unattendedNote = [
-  "",
-  "## Unattended task",
-  "",
-  "Nobody is watching this terminal, and nobody will answer questions here. Make reasonable assumptions and record each one in `/output/NOTES.md`.",
-  "Do not ask a question and wait. Keep working until the task is complete. Access requests still reach the owner through `request_capability`.",
-];
 
 /** The attended-mode extension. It is presence, not access, so it comes from the launch mode instead of a grant. */
 export const ASK_USER_EXTENSION = {
@@ -249,7 +216,9 @@ export const writeGuestConfig = (
 ) => {
   mkdirSync(`${directory}/extensions`, { recursive: true });
   rmSync(`${directory}/agent-files`, { recursive: true, force: true });
-  mkdirSync(`${directory}/agent-files`);
+  // pi-subagents declares only its loader until the agent calls it, whatever the model ("auto" would declare `subagent` at once).
+  mkdirSync(`${directory}/agent-files/extensions/subagent`, { recursive: true });
+  writeFileSync(`${directory}/agent-files/extensions/subagent/config.json`, JSON.stringify({ toolActivation: "dynamic" }));
   if (agent.prompt) writeFileSync(`${directory}/prompt.md`, agent.prompt);
   copyFileSync(`${import.meta.dirname}/../guest/extensions/request-capability.ts`, `${directory}/extensions/request-capability.ts`);
   copyFileSync(`${import.meta.dirname}/../guest/extensions/reply.ts`, `${directory}/extensions/reply.ts`);

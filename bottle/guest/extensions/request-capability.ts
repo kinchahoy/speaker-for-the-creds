@@ -28,19 +28,21 @@ const PROMPT = "/etc/bottle/prompt.md";
 const WAKE = "pi-cc-loop-tick";
 /** Rules, folders, tools and grants: sent once as the session's first message (Pi's system prompt holds one line). */
 const BRIEFING = "/etc/bottle/briefing.md";
-const SHORT_DESCRIPTIONS = {
+/** Every declared tool's description goes with every model call, so the long ones are declared as one line; TOOL_DOCS keeps each original. */
+const SHORT_DESCRIPTIONS: Record<string, string> = {
   read: "Read a file or image; offset/limit for long files.",
   bash: "Run a shell command.",
   edit: "Replace exact, unique text in one file.",
   write: "Create or overwrite a file.",
-  subagent: "Delegate work to child agents (see your briefing).",
-  // pi-cc-loop's own descriptions are 6 KB, sent with every call; its briefing note holds what matters in a bottle.
   cron_create:
     "Schedule a prompt on a 5-field cron in local time (M H DoM Mon DoW); recurring unless recurring: false. Returns the job id and its real next run.",
   cron_list: "List scheduled jobs: ids, schedules, next run times, prompts.",
   cron_delete: "Cancel a scheduled job or a self-paced /loop by id.",
   schedule_wakeup: "In a self-paced /loop only: as the turn's last and only call, set the next run (delaySeconds, reason), or stop: true to end it.",
+  Monitor:
+    "Run a shell command in the background. Each line it prints reaches you as a message while you work, until it exits, timeout_ms passes or monitor_stop.",
 };
+const TOOL_DOCS = "/work/.tools";
 /** What the agent was last told about its access (reply.ts `Known`), kept so a Pi restart neither repeats nor loses a change. */
 const KNOWN = "/work/.speaker/known.json";
 const FILE_WAIT_S = 3;
@@ -177,8 +179,7 @@ export default async function (pi: ExtensionAPI) {
     remember({ pending, held: known(catalog).held });
     const late = applying(catalog);
     return (
-      reply({ ...decision, granted }, catalog, await notes(granted, signal)) +
-      (late.length ? `\nNot in force yet after 2 minutes: ${late.join(", ")}. Retry in a minute; if it still fails, say so in /output/NOTES.md.` : "")
+      reply({ ...decision, granted }, catalog, await notes(granted, signal)) + (late.length ? `\nNot in force yet after 2 minutes: ${late.join(", ")}.` : "")
     );
   };
   /** Tells the agent each decision and every other change to its access (the owner's own grants in /admin, revokes, expiries). */
@@ -218,7 +219,11 @@ export default async function (pi: ExtensionAPI) {
     );
   // Skills are off in a bottle (--no-skills), but extension packages still list theirs, and proper-base adds a block on
   // loading them: drop both, so the system prompt stays SYSTEM.md. Runs after the always-on extensions (loaded first).
+  // The tools a grant brought at this restart. An extension with a loader (pi-web-access's web_enable) keeps them out of
+  // a session that began without it, so the next run makes them active, after every extension's session_start.
+  let granted: string[] = [];
   pi.on("before_agent_start", async (event) => {
+    if (granted.length) pi.setActiveTools([...new Set([...pi.getActiveTools(), ...granted.splice(0)])]);
     event.systemPromptOptions.skills = [];
     delete event.systemPromptOptions.sections.proper_base_skills;
     // A wake sees no access news from before it (see "context"), so it starts with the access block as it is now.
@@ -252,7 +257,7 @@ export default async function (pi: ExtensionAPI) {
           `## Access now\n\n${accessBlock(catalog)}\n\nYou can ask for:\n${askList(catalog)}`,
         ].join("\n");
       } catch {
-        brief += "\n\nSpeaker did not answer at start: call request_capability with `want: []` to see what you hold and can ask for.";
+        brief += "\n\nSpeaker did not answer at start. `request_capability` with `want: []` lists what you hold and can ask for.";
       }
       if (existsSync(PROMPT)) tell(`${brief}\n\n## Owner prompt\n\n${readFileSync(PROMPT, "utf8")}`);
       else pi.sendMessage({ customType: "bottle-briefing", content: brief, display: false }, { deliverAs: "nextTurn" });
@@ -263,7 +268,13 @@ export default async function (pi: ExtensionAPI) {
       if (change.id > (existsSync(REPORTED) ? Number(readFileSync(REPORTED, "utf8")) : 0)) {
         mkdirSync("/work/.speaker", { recursive: true });
         writeFileSync(REPORTED, String(change.id));
-        void withAccess(changeMessage(change, pi.getActiveTools())).then((text) => tell(text));
+        granted = change.tools.added;
+        void withAccess(
+          changeMessage(
+            change,
+            pi.getAllTools().map((tool) => tool.name),
+          ),
+        ).then((text) => tell(text));
       }
     }
     void follow();
@@ -274,12 +285,14 @@ export default async function (pi: ExtensionAPI) {
       name: "request_capability",
       label: "Request capability",
       description: toolDescription,
-      // Every declared tool's description goes with every model call, so the declared ones are one line each; the
-      // details are in the briefing ("Your tools"), sent once.
-      prepareLoadout: () => ({ descriptions: SHORT_DESCRIPTIONS }),
+      prepareLoadout: ({ declared }) => {
+        mkdirSync(TOOL_DOCS, { recursive: true });
+        for (const tool of declared) if (tool.name in SHORT_DESCRIPTIONS) writeFileSync(`${TOOL_DOCS}/${tool.name}.md`, tool.description);
+        return { descriptions: SHORT_DESCRIPTIONS };
+      },
       parameters: Type.Object({
-        want: Type.Array(Type.String(), { description: "Items to ask for, written as in the list this tool returns when want is empty ([])." }),
-        reason: Type.Optional(Type.String({ description: "One sentence on what this unblocks." })),
+        want: Type.Array(Type.String(), { description: "Items, written as in the list an empty want returns." }),
+        reason: Type.Optional(Type.String({ description: "One sentence for the owner." })),
         duration: Type.Optional(Type.Union(["30m", "1h", "2h", "1d", "30d"].map((v) => Type.Literal(v)))),
       }),
       async execute(_id, params, signal) {

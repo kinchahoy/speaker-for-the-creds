@@ -1,7 +1,7 @@
 #!/bin/sh
 # speaker [--all] [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]: calls a speaker service. The door adds the credential.
 # The path is written as it is (spaces, brackets, any characters); this encodes it. A body is sent as JSON unless a -H sets Content-Type.
-# Output is cut at $SPEAKER_MAX bytes (default 6000; 0 or --all: no cut). A failure is one line saying what to do next.
+# Output is cut at $SPEAKER_MAX bytes (default 6000; 0 or --all: no cut). A failure is one line saying what happened.
 usage() { echo "usage: speaker [--all] [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]" >&2; exit 2; }
 max=${SPEAKER_MAX:-6000}
 headers=0
@@ -29,18 +29,18 @@ note=$(header speaker-note); size=$(($(wc -c <"$tmp/b")))
 case $code in
   2*) if [ "$max" -gt 0 ] && [ "$size" -gt "$max" ]; then
         head -c "$max" "$tmp/b"; echo
-        echo "[cut: $((size - max)) of $size bytes not shown. Narrow the call (a filter, a single item), or SPEAKER_MAX=0 speaker ... / speaker --all ... for all of it]"
+        echo "[cut: $((size - max)) of $size bytes not shown; speaker --all shows everything]"
         [ -z "$note" ] || echo "Note: $note"
       else cat "$tmp/b"; fi
     exit 0 ;;
 esac
 upstream=$(header speaker-upstream-path)
-if [ -n "$upstream" ]; then echo "the service answered $code for $upstream (its own answer, not an access problem; check the path and body against its notes): $(head -c 300 "$tmp/b" | tr '\n' ' ')"
+if [ -n "$upstream" ]; then echo "the service itself answered $code for $upstream: $(head -c 300 "$tmp/b" | tr '\n' ' ')"
 else
-  line=$(jq -r '"\(.message // "")\(if .next then " " + .next else "" end)\(if .item then "|" + .item else "" end)"' "$tmp/b" 2>/dev/null) || line=$(head -c 300 "$tmp/b")
+  # speaker's `next` is written for agents that hold their own token and wait with Speaker-Wait; here the decision arrives as a [speaker] message.
   if [ "$(jq -r .error "$tmp/b" 2>/dev/null)" = approval_required ]; then
-    echo "not granted: ask with request_capability for ${line##*|}, keep working, do not retry until the [speaker] message arrives"
-  else echo "speaker refused ($code): ${line%|*}"; fi
+    echo "not granted: $(jq -r '"\(.item) (request \(.request // "not filed") is with the owner)"' "$tmp/b")"
+  else echo "speaker refused ($code): $(jq -r '"\(.message // "")\(if .next then " " + .next else "" end)"' "$tmp/b" 2>/dev/null || head -c 300 "$tmp/b")"; fi
 fi
 [ -z "$note" ] || echo "Note: $note"
 exit 1
