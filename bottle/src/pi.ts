@@ -99,7 +99,7 @@ const SESSION = "/work/.pi-session/agent.jsonl";
 // request-capability.ts shortens the declared descriptions; the details are in the briefing's "Your tools".
 const BUILT_IN_TOOLS = "read,bash,edit,write,request_capability,subagents_enable,subagent";
 
-/** Hosted providers listed in models.json work once the agent holds their speaker service (`<service>.full`). */
+/** Hosted providers listed in models.json work once the agent holds its model's scope of their speaker service (agents.ts `#modelService`). */
 export const availableModels = (config: Config) => [
   ...config.localModel.models.map((model) => ({
     id: `local/${model.id}`,

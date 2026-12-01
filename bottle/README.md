@@ -158,7 +158,7 @@ _AI-drafted_
 
 _AI-drafted_
 
-The VM reaches models only at `http://model.internal`. Local models are forwarded to `localModel.upstream`. A hosted provider is a speaker service (starters `openrouter`, `anthropic`, `openai`): enter its key once in speaker's Setup, set `hostedProviders[].service` to its id and launch with `-m <id>/<model>`. The agent's first request then includes `<service>.full` (a chat completion is a POST), and a prompted agent waits for that card before Pi starts. Pi's key in `models.json` is a dummy; the model door sends the call to `$SPEAKER_URL/<service>/…` with the agent's token, and speaker adds the real key and audits. Approving a provider approves every model behind it.
+The VM reaches models only at `http://model.internal`. Local models are forwarded to `localModel.upstream`. A hosted provider is a speaker service (starters `openrouter`, `anthropic`, `openai`): enter its key once in speaker's Setup, set `hostedProviders[].service` to its id and launch with `-m <id>/<model>`. The agent's first request then includes `<service>.full[POST /chat/completions body.model=<model>]` (`/v1/messages` for Anthropic): the model's calls only, not the provider's whole API. The grant is bottle's, so the agent's access list leaves it out. A prompted agent waits for that card before Pi starts. Pi's key in `models.json` is a dummy; the model door sends the call to `$SPEAKER_URL/<service>/…` with the agent's token, and speaker adds the real key and audits.
 
 ## The VM and its doors
 
