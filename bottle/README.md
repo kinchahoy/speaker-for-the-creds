@@ -105,7 +105,7 @@ Then `systemctl --user enable --now bottle` and `loginctl enable-linger $USER`; 
 
 _AI-drafted_
 
-`templates` in `config.json` is an array: `id`, `label`, `limits`, `want`, `duration`, optional `model` (id or alias) and `folders`. `want` lists items (`site:pypi.org`, `ext:pi-cc-loop`, `notes.read`, `group:<name>` from speaker's config); with `label` and `duration` it becomes the agent's first request, one card. `limits` sets CPU, memory, disk, `maxRuntimeHours` (the deadline) and optional `maxModelRequests` (429 past it). `workGiB` is only a launch-time free-space check; enforce quotas on the host filesystem.
+`templates` in `config.json` is an array: `id`, `label`, `limits`, `want`, `duration`, optional `model` (id or alias) and `folders` (extra launch folders). `want` lists items (`site:pypi.org`, `ext:pi-cc-loop`, `notes.read`, `group:<name>` from speaker's config); with `label` and `duration` it becomes the agent's first request, one card. `limits` sets CPU, memory, disk, `maxRuntimeHours` (the deadline) and optional `maxModelRequests` (429 past it). `workGiB` is only a launch-time free-space check; enforce quotas on the host filesystem.
 
 | Shipped template | Adds |
 | --- | --- |
@@ -116,7 +116,7 @@ _AI-drafted_
 
 Each of the first three is a superset of the one before. Writes (`.full`, `ssh:`, write tokens) are in no template; the agent asks mid-run. `bottle run` defaults to `builder`. Model: `-m`, then the template's `model`, then the first configured. `bottle templates [--json]` lists templates and models and whether the local server answers, without a running bottle.
 
-**Launch folders.** `bottle run -f <path>[:rw]` (repeatable) and a template's `folders` bind host folders straight into the VM, with no grant or SSH: naming them is the owner's approval, recorded in `policy-events.jsonl`. Read-only at `/input/<name>`, `:rw` at `/space/<name>`. The shipped templates mount `~/agent-space` read-write, shared by every agent on the host: `mkdir -p ~/agent-space` once. Folders on other machines, or asked for mid-run, are speaker shares.
+**Launch folders.** `bottle run -f <path>[:rw]` (repeatable) and a template's `folders` bind host folders straight into the VM, with no grant or SSH: naming them is the owner's approval, recorded in `policy-events.jsonl`. Read-only at `/input/<name>`, `:rw` at `/space/<name>`. **Agent space.** With `agentSpace` set (the example: `~/agent-space`), every agent gets `<agentSpace>/<agent name, slugged>` (made at launch) read-write at `/space/current`, and the whole `agentSpace` read-only at `/input/archived-ignore`; its briefing says to keep its work and state in `current` and to read `archived-ignore` only when clearly needed. The folder follows the launch name (`--name`, else the template id), so relaunching an agent by the same name gives it its state back. Every agent can read every other agent's folder. Folders on other machines, or asked for mid-run, are speaker shares.
 
 **Extensions without sites** in `want` (such as `pi-cc-monitor`, `pi-cc-loop`) load at launch without a card, since the owner wrote the template and started it; they last the whole run and are not revocable grants. Everything else, including a hosted model's service, goes to speaker. Always loaded (`/opt/pi/extensions`): pi-loop-police, pi-token-speed, proper-base, pi-subagents (2 children, same VM and policy).
 

@@ -9,7 +9,7 @@ import { kindOf, type ItemKind } from "../../speaker/items.ts";
 import { type Table, transition } from "../../speaker/lifecycle.ts";
 import { localModelReady, type Config } from "./config.ts";
 import { boot, note, type Boot, type Guest, type Live } from "./sandbox.ts";
-import { givenAtLaunch, launchFolders, launchRequest, refOf, secretHosts, siteRef, StatusError, unexpired } from "./grants.ts";
+import { expandHome, givenAtLaunch, launchFolders, launchRequest, refOf, secretHosts, siteRef, StatusError, unexpired } from "./grants.ts";
 import { availableModels, grantChange, pi, writeGrantChange, writeGuestConfig, type Catalog } from "./pi.ts";
 import { speakerCa, speakerClient, watchGrants, type Grant, type SecretInfo, type Snapshot } from "./speaker.ts";
 
@@ -249,7 +249,19 @@ export class Agents {
     const model = resolveModel(this.config, input.model ?? template.model);
     if (model.startsWith("local/") && !(await localModelReady(this.config)))
       throw new StatusError(400, `the local model server ${this.config.localModel.upstream} is not answering; start it or pick another model with -m`);
-    const folders = launchFolders([...template.folders, ...(input.folders ?? [])]);
+    const slug = slugify(name);
+    // The agent space: this agent's own folder (by name, so a relaunch finds its state) read-write, every agent's read-only.
+    const space = this.config.agentSpace && expandHome(this.config.agentSpace);
+    if (space) mkdirSync(`${space}/${slug}`, { recursive: true });
+    const folders = [
+      ...(space
+        ? [
+            { path: `${space}/${slug}`, writable: true, mount: "/space/current" },
+            { path: space, writable: false, mount: "/input/archived-ignore" },
+          ]
+        : []),
+      ...launchFolders([...template.folders, ...(input.folders ?? [])]),
+    ];
     const launchExt = givenAtLaunch(template, this.catalog.extensions);
     const hours = input.hours ?? template.limits.maxRuntimeHours;
     if (hours > template.limits.maxRuntimeHours)
@@ -263,7 +275,6 @@ export class Agents {
     }
 
     const id = randomBytes(4).toString("hex");
-    const slug = slugify(name);
     const workDir = `${this.config.stateRoot}/agents/${id}/work`;
     const guestConfigDir = `${this.config.stateRoot}/agents/${id}/guest-config`;
     const outputDir = `${this.config.outputRoot}/${stamp(new Date())}--${slug}--${id}`;

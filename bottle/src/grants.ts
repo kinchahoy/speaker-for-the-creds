@@ -115,11 +115,13 @@ export const speakerRequestAllowed = (speaker: URL, url: URL, method: string, mo
  * Host folders the owner names at launch (`<absolute path or ~/…>[:rw]`), bind-mounted by bottle without speaker: the launch
  * itself is the owner's approval. Read-write ones appear at /space/<folder name>, read-only ones at /input/<folder name>.
  */
+export const expandHome = (path: string) => (path === "~" || path.startsWith("~/") ? homedir() + path.slice(1) : path);
+
 export const launchFolders = (specs: string[]) => {
   const folders = specs.map((spec) => {
     const writable = spec.endsWith(":rw");
     const raw = writable ? spec.slice(0, -3) : spec;
-    const path = raw === "~" || raw.startsWith("~/") ? homedir() + raw.slice(1) : raw;
+    const path = expandHome(raw);
     if (!isAbsolute(path)) throw new StatusError(400, `folder ${spec} must be an absolute path or start with ~/`);
     if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new StatusError(400, `folder ${path} does not exist; create it (mkdir -p ${path})`);
     return { path, writable, mount: `${writable ? "/space" : "/input"}/${basename(path)}` };

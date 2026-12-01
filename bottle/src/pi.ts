@@ -156,6 +156,7 @@ export const SYSTEM_PROMPT =
 
 /** Everything else the agent needs, sent once as the session's first message and kept at /etc/bottle/briefing.md. */
 export const briefing = (agent: { name: string; attended: boolean; folders?: string[] }, catalog: Catalog, extIds: string[]) => {
+  const launched = (agent.folders ?? []).filter((mount) => !["/space/current", "/input/archived-ignore"].includes(mount));
   const notes = extIds.flatMap((id) => {
     const note = catalog.extensions[id]?.note;
     return note ? ["", `## Extension ${id}`, "", note] : [];
@@ -166,7 +167,12 @@ export const briefing = (agent: { name: string; attended: boolean; folders?: str
     "You run inside a disposable micro-VM.",
     "",
     "- `/space/<name>` holds read-write folders of the owner's that outlive this agent (other agents may use them too). `/input/<name>` holds read-only ones.",
-    ...(agent.folders?.length ? [`- The owner gave you these folders at launch: ${agent.folders.map((mount) => `\`${mount}\``).join(", ")}.`] : []),
+    ...(agent.folders?.includes("/space/current")
+      ? [
+          "- Work and keep state in `/space/current`; it is yours and outlives this agent. `/input/archived-ignore` is read-only history of every agent: read it only when something there is clearly needed.",
+        ]
+      : []),
+    ...(launched.length ? [`- The owner gave you these folders at launch: ${launched.map((mount) => `\`${mount}\``).join(", ")}.`] : []),
     "- `/work` is your scratch space. It holds this session. The owner destroys it when the task closes.",
     "- `/output` is permanent. Write everything the owner should keep there.",
     "- Work directly on the owner's goal. Keep updates concise.",

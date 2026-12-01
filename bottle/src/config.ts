@@ -47,6 +47,9 @@ const ConfigFile = z
     // The Pi tree (`bottle build pi` writes it; a container deployment mounts the Pi image there): mounted read-only at /opt/pi.
     piRoot: z.string(),
     outputRoot: z.string(),
+    // Host folder (`~/` allowed) with one folder per agent name: each agent gets its own read-write at /space/current and the
+    // whole folder read-only at /input/archived-ignore. Leave it out for no agent space.
+    agentSpace: z.string().optional(),
     // The guest's model endpoint (guestHost) always exists for hosted providers; the local model server behind it is
     // optional: no upstream means hosted models only.
     localModel: z.object({

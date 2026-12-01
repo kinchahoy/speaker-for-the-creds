@@ -151,7 +151,7 @@ export async function initBottle(flags: BottleFlags) {
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   // The shared folder the starter templates mount read-write into every agent.
   mkdirSync(join(homedir(), "agent-space"), { recursive: true });
-  ok(`Wrote ${configPath}; state and output are under ${home}. Agents share ~/agent-space.`);
+  ok(`Wrote ${configPath}; state and output are under ${home}. Each agent keeps its own folder under ~/agent-space.`);
   if (flags.link) linkCli();
 
   p.log.info(
