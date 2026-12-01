@@ -243,8 +243,8 @@ export default async function (pi: ExtensionAPI) {
       prepareLoadout: () => ({ descriptions: SHORT_DESCRIPTIONS }),
       parameters: Type.Object({
         want: Type.Array(Type.String(), { description: "Items to ask for, written as in the list this tool returns when want is empty ([])." }),
-        reason: Type.String({ description: "One sentence on what this unblocks." }),
-        duration: Type.Union(["30m", "1h", "2h", "1d", "30d"].map((v) => Type.Literal(v))),
+        reason: Type.Optional(Type.String({ description: "One sentence on what this unblocks." })),
+        duration: Type.Optional(Type.Union(["30m", "1h", "2h", "1d", "30d"].map((v) => Type.Literal(v)))),
       }),
       async execute(_id, params, signal) {
         const done = (text: string, details: object = {}) => ({ content: [{ type: "text" as const, text }], details });
@@ -252,6 +252,8 @@ export default async function (pi: ExtensionAPI) {
           const view = await fetchCatalog(signal);
           return done(`${accessBlock(view)}\n\nYou can ask for:\n${askList(view)}`);
         }
+        // Optional only so `want: []` needs neither; a real request has both.
+        if (!params.reason || !params.duration) return done("Not requested: reason and duration are required when want is not empty.");
         const key = pendingKey(params.want);
         const waiting = Object.entries(told.pending).find(([, want]) => pendingKey(want) === key);
         if (waiting) return done(filedText(waiting[0], true));
