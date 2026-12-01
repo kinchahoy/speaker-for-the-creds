@@ -494,16 +494,23 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
             ? `granted ${until(grant.expiresAt)}.`
             : `needs \`${name}.${write ? 'full' : 'read'}\`; not granted yet.`
         }
-        // An agent a sandbox host created (bottle) calls its host's door, $SPEAKER_URL in its sandbox, with a placeholder
-        // token; a direct agent gets the address it used, like /_speaker/help, and uses its header file.
-        const auth = agent.host ? 'the header `Authorization: Bearer $SPEAKER_TOKEN`' : 'your header file'
+        // A sandboxed agent (bottle) calls with its host's command and asks with its host's tool, so it gets neither line.
+        const direct = !agent.host
         const lines = [
           `# ${name}`,
           '',
-          `- Call \`$SPEAKER_URL/${name}/<path>\` with ${auth}. Speaker sends \`<path>\` to the service's API root and adds the real credential. Send no other credentials.`,
+          ...(direct
+            ? [
+                `- Call \`$SPEAKER_URL/${name}/<path>\` with your header file. Speaker sends \`<path>\` to the service's API root and adds the real credential. Send no other credentials.`,
+              ]
+            : []),
           `- Read (GET, HEAD, OPTIONS${service.readPaths?.length ? `, POST to ${service.readPaths.join(', ')}` : ''}): ${access(false)}`,
           `- Everything else (\`${name}.full\`): ${access(true)}`,
-          '- Without access, add `Speaker-Wait: 60` (and `Speaker-Reason: <one sentence>`). Speaker asks the owner and answers the call once they decide. Without that header, the call answers at once. `denied` is final.',
+          ...(direct
+            ? [
+                '- Without access, add `Speaker-Wait: 60` (and `Speaker-Reason: <one sentence>`). Speaker asks the owner and answers the call once they decide. Without that header, the call answers at once. `denied` is final.',
+              ]
+            : []),
           ...(service.mcp
             ? [
                 `- MCP server (streamable HTTP) at \`$SPEAKER_URL/${name}\`. Listing tools and read-only tools count as read. Other tool calls need full.`,
@@ -514,7 +521,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
             : '- No notes for this service. Use the upstream API documentation for paths.',
         ]
         const text = `${lines.join('\n')}\n`
-        return c.text(agent.host ? text : withAddress(c, text), 200, { 'content-type': 'text/markdown; charset=utf-8' })
+        return c.text(direct ? withAddress(c, text) : text, 200, { 'content-type': 'text/markdown; charset=utf-8' })
       })
       // A released secret: the owner approved `secret:NAME`, so the agent reads the value itself. Any other name is the same
       // 404 as an unknown route, so an agent learns nothing beyond the catalog.

@@ -114,7 +114,20 @@ export function catalogView(
     services: Object.fromEntries(
       listed.map(([id, service]) => [
         id,
-        { read: state(id, false), full: state(id, true), ...(service.mcp ? { mcp: true } : {}) },
+        {
+          read: state(id, false),
+          full: state(id, true),
+          ...(service.mcp ? { mcp: true } : {}),
+          // What the service is for: the first sentence of its notes, so the list says what to ask for without the full help.
+          ...(service.notes
+            ? {
+                about: service.notes
+                  .trim()
+                  .split(/(?<=\.)\s|\n/)[0]!
+                  .slice(0, 160),
+              }
+            : {}),
+        },
       ]),
     ),
     grants: mine.map((grant) => ({
