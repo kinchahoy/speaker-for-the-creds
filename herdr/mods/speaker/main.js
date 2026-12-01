@@ -109,13 +109,13 @@ export default class Speaker extends View {
   watchEvents(cx) {
     this.sse?.abort();
     if (!token || !settings()?.url) return;
-    const ac = new AbortController();
+    // Herdr's runtime has no AbortController: a stop flag that the read loop checks.
+    const ac = { aborted: false, abort() { this.aborted = true; } };
     this.sse = ac;
     cx.spawn(async (cx) => {
       try {
         const response = await fetch(`${settings().url}/admin/api/events`, {
           headers: { authorization: `Bearer ${token}` },
-          signal: ac.signal,
         });
         if (response.status === 401) { token = undefined; cx.notify(); return; }
         if (!response.ok || !response.body) throw new Error(`events answered ${response.status}`);
@@ -125,7 +125,7 @@ export default class Speaker extends View {
         let first = true;
         for (;;) {
           const { value, done } = await reader.read();
-          if (done) break;
+          if (done || ac.aborted) break;
           buf += dec.decode(value, { stream: true });
           const frames = buf.split("\n\n");
           buf = frames.pop() ?? "";
@@ -135,10 +135,10 @@ export default class Speaker extends View {
           }
         }
       } catch (error) {
-        if (ac.signal.aborted) return;
+        if (ac.aborted) return;
         log(`speaker SSE -> ${error.message}`);
       }
-      if (!ac.signal.aborted && token) cx.timer.after(5_000, (cx) => this.watchEvents(cx));
+      if (!ac.aborted && token) cx.timer.after(5_000, (cx) => this.watchEvents(cx));
     });
   }
 
