@@ -7,7 +7,7 @@ import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Button } fr
 import { writeFile } from "fs/promises";
 import { appHome, closeOverlay, exec, nextCommand, notify, openOverlay, props, run, setShared, shared, terminals, theme } from "herdr";
 
-const settings = () => shared("speaker.settings"); // { url, bottle, machine } once saved in the inbox
+const settings = () => shared("speaker.settings"); // { url, bottle, machine, archives } once saved in the inbox
 let token; // the owner API bearer token; gone when Herdr quits, the speaker URL changes, or speaker answers 401
 let publicUrl; // speaker's PUBLIC_URL, from the same sign-in
 
@@ -93,7 +93,8 @@ export default class Speaker extends View {
       this.urlInput = field("e.g. https://speaker.example.com or a tailnet address", settings()?.url);
       this.bottleInput = field("usually empty; only when bottle's control API is reachable from here, e.g. http://127.0.0.1:7001", settings()?.bottle);
       this.machineInput = field("a name from hc machine ls, e.g. home-server (not a web address; empty: this computer)", settings()?.machine);
-      for (const input of [this.urlInput, this.bottleInput, this.machineInput]) input.on("submit", (_e, cx) => this.save(cx));
+      this.archivesInput = field("bottle's outputRoot on that machine; empty: ~/.bottle/output", settings()?.archives);
+      for (const input of [this.urlInput, this.bottleInput, this.machineInput, this.archivesInput]) input.on("submit", (_e, cx) => this.save(cx));
       this.prompt = TextareaState.new({ placeholder: "optional task for the agent", rows: 3 });
       this.folders = field("optional, comma-separated: ~/code/proj:rw, ~/docs");
       if (!settings()?.url) this.urlInput.focus();
@@ -234,7 +235,7 @@ export default class Speaker extends View {
   save(cx) {
     this.act(cx, async () => {
       const clean = (input) => input.value().trim().replace(/\/$/, "");
-      const next = { url: clean(this.urlInput), bottle: clean(this.bottleInput), machine: clean(this.machineInput) };
+      const next = { url: clean(this.urlInput), bottle: clean(this.bottleInput), machine: clean(this.machineInput), archives: clean(this.archivesInput) };
       if (!next.url) throw new Error("Speaker URL is required");
       if (next.url !== settings()?.url) {
         this.sse?.abort();
@@ -267,9 +268,11 @@ export default class Speaker extends View {
     });
   }
 
+  // bottle names each archive by its folder under outputRoot; the Archives folder setting says where that is.
   openArchive(a) {
-    if (machine()) run("space.new", { machine: machine(), folder: a.outputDir, name: a.name });
-    else run("tab.new", { folder: a.outputDir, name: a.name });
+    const folder = `${settings()?.archives || "~/.bottle/output"}/${a.outputDir}`;
+    if (machine()) run("space.new", { machine: machine(), folder, name: a.name });
+    else run("tab.new", { folder, name: a.name });
     closeOverlay(props().overlay);
   }
 
@@ -382,6 +385,7 @@ export default class Speaker extends View {
             .child(labeled("Speaker URL", field(this.urlInput)))
       .child(labeled("Bottle machine: the Herdr machine bottle runs on; its bottle command is run there", field(this.machineInput)))
       .child(labeled("Bottle URL: optional, a direct address for bottle's control API in place of that command", field(this.bottleInput)))
+      .child(labeled("Archives folder: where finished agents' folders are on the bottle machine", field(this.archivesInput)))
       .child(h_flex().gap(8).pt(4).child(button("save", "Save", true, (_e, cx) => this.save(cx))).child(note("A new speaker URL signs out.")));
     const header = (title, ...btns) => h_flex().justify_between().items_center().child(div().text_size(15).font_semibold().child(title)).child(h_flex().gap(6).children(btns));
     const shell = () => v_flex().id("inbox").size_full().p(16).gap(8).bg(t.popover).text_color(t.foreground).text_size(12.5).overflow_y_scrollbar()
@@ -403,7 +407,7 @@ export default class Speaker extends View {
         .when(Boolean(model), (el) => el.child(note(`${model.label} (${model.id})${model.up ? "" : ": not running, so it cannot start"}`, model.up ? t.dim : t.blocked)))
         .child(labeled("Task", Textarea.new(this.prompt).h(70).px(10).rounded(8).border_1().border_color(t.input).bg(t.background)))
         .child(labeled("Extra folders", field(this.folders)))
-        .child(note("e.g. ~/code/proj:rw, ~/docs (read-only unless :rw). ~/agent-space is always read-write."))
+        .child(note("e.g. ~/code/proj:rw, ~/docs (read-only unless :rw). Each agent also gets its own folder at /space/current."))
         .child(h_flex().gap(8).pt(6).child(button("start", this.launching ? "Starting…" : "Start agent", true, this.launching ? undefined : go))
           .child(button("cancel", "Cancel", false, back)));
     }

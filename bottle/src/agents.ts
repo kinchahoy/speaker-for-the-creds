@@ -48,7 +48,7 @@ const piExited = "Pi exited; attach to restart it on the same session";
 export const closed = (agent: Pick<Agent, "state">) => ["closing", "archived", "failed-archive"].includes(agent.state);
 
 const ArchivedAgent = z.object({ id: z.string(), name: z.string(), state: z.string(), model: z.string(), closedAt: z.string() });
-/** The newest finished agents, read from their archive folders (<time>--<name>--<id>): each one's final agent.json plus its folder. */
+/** The newest finished agents, read from their archive folders (<time>--<name>--<id>): each one's final agent.json plus its folder's name under outputRoot. */
 export const finishedAgents = (outputRoot: string, count = 5) =>
   readdirSync(outputRoot)
     .sort()
@@ -57,7 +57,7 @@ export const finishedAgents = (outputRoot: string, count = 5) =>
       const outputDir = join(outputRoot, folder);
       try {
         const { id, name, state, model, closedAt } = ArchivedAgent.parse(JSON.parse(readFileSync(join(outputDir, "_control", "agent.json"), "utf8")));
-        return [{ id, name, state, model, closedAt, outputDir }];
+        return [{ id, name, state, model, closedAt, outputDir: folder }];
       } catch {
         return []; // a live agent's folder has no agent.json yet
       }

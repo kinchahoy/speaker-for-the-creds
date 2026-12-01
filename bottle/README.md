@@ -124,7 +124,7 @@ Each of the first three is a superset of the one before. Writes (`.full`, `ssh:`
 
 **Asking without waiting.** `request_capability` files a request and answers at once ("Filed as request <id>. Not decided yet." or the decision). A guest loop reads speaker's catalog every 5 s and sends one `[speaker]` message for each change to the agent's access: a decision (including the template's launch request) once in force, a grant the owner gives in `/admin`, a revoke or an expiry, followed by what the agent now holds. What it last told the agent survives Pi restarts. The briefing ends with what the agent holds, what waits for the owner, the notes of each held service and a one-line-per-item list of what it can ask for, so the agent can ask for everything in one call on its first turn.
 
-**Loops.** With `pi-cc-loop` and `pi-cc-monitor`, Pi wakes itself (`/loop`, cron jobs, `schedule_wakeup`, `Monitor`). bottle never archives for idleness; `/output/DONE` or the deadline ends the run. Example: `bottle run -d -t cron "Every weekday at 9:00, summarize new arXiv papers on X into /space/agent-space/digest.md"`. Keep anything later runs need in the agent space.
+**Loops.** With `pi-cc-loop` and `pi-cc-monitor`, Pi wakes itself (`/loop`, cron jobs, `schedule_wakeup`, `Monitor`). bottle never archives for idleness; `/output/DONE` or the deadline ends the run. Example: `bottle run -d -t cron "Every weekday at 9:00, summarize new arXiv papers on X into /space/current/digest.md"`. Keep anything later runs need in the agent space.
 
 ### catalog.json
 
@@ -178,7 +178,7 @@ The guest's only doors are host unix sockets on vsock ports, exposed by `socat` 
 
 _AI-drafted_
 
-Mounts: `/input` read-only shares, `/space` read-write shares, `/work` scratch and the Pi session, `/output` kept artifacts, `/etc/bottle` trusted config. Pi runs as guest root. At close bottle stops Pi, exports the session and transcript, closes the VM, deletes the agent in speaker and removes the work tree. An archive holds `artifacts/` and `_control/` (`agent.json`, grant and policy events, a hashed `manifest.json`, `pi-session.jsonl`, `transcript.html`, `model-calls.jsonl`: one line per model call with status, timing, request and raw reply, cut at 8 and 32 MiB). The owner deletes archives by hand. If archiving fails, bottle keeps the work tree. SIGINT or SIGTERM archives open agents first.
+Mounts: `/input` read-only shares, `/space` read-write shares, `/work` scratch and the Pi session, `/output` kept artifacts, `/etc/bottle` trusted config. Pi runs as guest root. At close bottle stops Pi, exports the session and transcript, closes the VM, deletes the agent in speaker and removes the work tree. An archive holds `artifacts/` and `_control/` (`agent.json`, grant and policy events, a hashed `manifest.json`, `pi-session.jsonl`, `transcript.html`, `model-calls.jsonl`: one line per model call with status, timing, request and raw reply, cut at 8 and 32 MiB). The CLI, `bottle ls --json` and the control API name an archive by its folder under `outputRoot` (`2026-12-01_0827--morning-brief--0b810357`), so the name means the same inside a container and on the host; the Herdr mod's Archives folder setting says where `outputRoot` is on the bottle machine. The owner deletes archives by hand. If archiving fails, bottle keeps the work tree. SIGINT or SIGTERM archives open agents first.
 
 ## Security boundary
 

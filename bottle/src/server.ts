@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { serve } from "@hono/node-server";
 import { Hono, type ErrorHandler } from "hono";
 import { bearerAuth } from "hono/bearer-auth";
@@ -60,7 +60,7 @@ export const startControl = (config: Config, agents: Agents) => {
       state: agent.state,
       attended: agent.attended,
       model: agent.model,
-      outputDir: agent.outputDir,
+      outputDir: basename(agent.outputDir),
       startedAt: agent.startedAt,
       sessionId: agent.guest.sessionId,
       speakerAgentId: agent.speakerAgentId,
@@ -76,7 +76,7 @@ export const startControl = (config: Config, agents: Agents) => {
     .post(
       "/api/agents",
       validator("json", (body) => NewAgent.parse(body)),
-      async (context) => context.json(await agents.create(context.req.valid("json")).then(({ id, outputDir }) => ({ id, outputDir }))),
+      async (context) => context.json(await agents.create(context.req.valid("json")).then(({ id, outputDir }) => ({ id, outputDir: basename(outputDir) }))),
     )
     .post("/api/agents/:id/resume", async (context) => context.json({ resumed: await agents.resume(agents.get(context.req.param("id"))) }))
     .post("/api/agents/:id/close", (context) => {
