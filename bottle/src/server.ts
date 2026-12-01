@@ -158,7 +158,8 @@ export const bottlePid = (home: string) => {
   const pidFile = join(home, "bottle.pid");
   const pid = existsSync(pidFile) ? z.coerce.number().int().positive().safeParse(readFileSync(pidFile, "utf8")).data : undefined;
   try {
-    return pid !== undefined && process.kill(pid, 0) ? pid : undefined;
+    // In a fresh container a stale file's pid can be this very process or its parent (tini, sh): neither is a running bottle.
+    return pid !== undefined && pid !== process.pid && pid !== process.ppid && process.kill(pid, 0) ? pid : undefined;
   } catch {
     return undefined;
   }
