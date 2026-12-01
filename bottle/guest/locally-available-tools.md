@@ -97,7 +97,7 @@ Write TypeScript and run it with `node file.ts`. Check types with `tsc --noEmit`
 ## Network and sessions
 
 - `curl` (apt curl), `wget` (apt wget): fetch URLs (through bottle's proxy; only granted hosts answer)
-- `speaker` (image speaker): call a speaker service you hold: `speaker [METHOD] <service>/<path> [json-body]`
+- `speaker` (image speaker): call a speaker service you hold: `speaker [-H 'Name: value'] [METHOD] <service>/<path> [body | @file]` (write paths as they are; it encodes them)
 - `tmux` (mise tmux): terminal sessions
 - `ip` (apt iproute2): network interfaces
 

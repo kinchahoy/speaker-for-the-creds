@@ -57,10 +57,10 @@ const close = (server: Server) => {
 
 /** A fake upstream that records every call it gets. */
 export const upstream = async (t: TestContext) => {
-  const seen: { url?: string; authorization?: string }[] = [];
+  const seen: { url?: string; authorization?: string; accept?: string }[] = [];
   const server = await listen(
     createServer((req, res) => {
-      seen.push({ url: req.url, authorization: req.headers.authorization });
+      seen.push({ url: req.url, authorization: req.headers.authorization, ...(req.headers.accept === "text/x-test" && { accept: req.headers.accept }) });
       req.resume().on("end", () => res.setHeader("content-type", "text/plain").end("upstream"));
     }),
   );

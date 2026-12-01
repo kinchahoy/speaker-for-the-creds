@@ -167,7 +167,7 @@ test("a local model that cannot be reached is woken once and the call is sent ag
   assert.equal(agent.live.modelRequests, 2);
 });
 
-test("the guest's speaker command prints a granted body, marks a cut, and answers a call that is not granted in one line", async (t) => {
+test("the guest's speaker command prints a granted body, marks a cut, encodes the path, passes headers, and answers a call that is not granted in one line", async (t) => {
   const f = await startBottle(t);
   const { agent, approve } = await f.launch();
   await approve();
@@ -178,6 +178,8 @@ test("the guest's speaker command prints a granted body, marks a cut, and answer
     }).catch((failed: { stdout: string }) => failed);
   assert.equal((await run("6000", "plain/a")).stdout, "upstream");
   assert.match((await run("3", "plain/a")).stdout, /^ups\n\[cut: 5 of 8 bytes not shown/);
+  assert.equal((await run("6000", "-H", "accept: text/x-test", "plain/a b[1]é")).stdout, "upstream");
+  assert.deepEqual(f.up.seen.at(-1), { url: "/plain/a%20b%5B1%5D%C3%A9", authorization: "Bearer plain-key", accept: "text/x-test" });
   assert.equal(
     (await run("6000", "PUT", "plain/a", "{}")).stdout,
     "not granted: ask with request_capability for plain.full, keep working, do not retry until the [speaker] message arrives\n",
