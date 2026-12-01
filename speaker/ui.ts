@@ -958,7 +958,14 @@ export function log(
   const line = (e: LogEntry, i: number, list: LogEntry[]) => {
     const { kind, text } = what(e)
     const repeat = i > 0 && list[i - 1].time.slice(0, 16) === e.time.slice(0, 16)
-    return row(e, kind, text, result(e), repeat, html`<dl class="kv">${Object.entries(e).map(([k, v]) => html`<dt>${k}</dt><dd>${typeof v === 'string' ? v : JSON.stringify(v)}</dd>`)}</dl>`)
+    return row(
+      e,
+      kind,
+      text,
+      result(e),
+      repeat,
+      html`<dl class="kv">${Object.entries(e).map(([k, v]) => html`<dt>${k}</dt><dd>${typeof v === 'string' ? v : JSON.stringify(v)}</dd>`)}</dl>`,
+    )
   }
   const row = (e: LogEntry, kind: string, text: string, end: Html | string, repeat: boolean, body: Html, cls = '') =>
     html`<details class="ev ${grouped ? 'g' : ''} ${cls}"><summary>${local(Date.parse(e.time), undefined, grouped ? 'time' : '', repeat)}${grouped ? '' : html`<span class="clip ag">${s(e.label)}</span>`}<span class="clip w" title="${text}">${kind ? ico(kind) : ''}<code>${text}</code></span><span class="clip">${end}</span></summary>${body}</details>`
@@ -977,7 +984,15 @@ export function log(
       const [e] = run
       const failed = run.filter((x) => Number(x.status) >= 400).length
       const text = `${e.event === 'proxy' ? `${s(e.service)} ${s(e.method)}` : what(e).text} ×${run.length}`
-      return row(e, what(e).kind, text, failed ? html`<span class="warn">${failed} failed</span>` : result(e), false, html`<div class="runs">${run.map(line)}</div>`, 'run')
+      return row(
+        e,
+        what(e).kind,
+        text,
+        failed ? html`<span class="warn">${failed} failed</span>` : result(e),
+        false,
+        html`<div class="runs">${run.map(line)}</div>`,
+        'run',
+      )
     })
   }
   const byAgent = new Map<string, LogEntry[]>()
