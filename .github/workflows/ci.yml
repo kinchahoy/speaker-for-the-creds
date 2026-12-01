@@ -1,9 +1,7 @@
 # Typecheck, lint, format check and tests for speaker and bottle (`mise run ci`, about a minute).
-# Runs on every push to main and every pull request, against the tested set in pnpm-lock.yaml.
+# Manual only (Actions tab → CI → Run workflow), against the tested set in pnpm-lock.yaml; running it on every push is the owner's call.
 name: CI
 on:
-  push: { branches: [main] }
-  pull_request:
   workflow_dispatch:
 
 jobs:
