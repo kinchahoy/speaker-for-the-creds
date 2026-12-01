@@ -193,11 +193,9 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
           }
         : status === 'expired'
           ? { next: 'The owner did not decide in time. POST /_speaker/requests again if the task still needs it' }
-          : denied.length
-            ? { next: 'Stop asking for the denied items and tell the user' }
-            : waiting.length
-              ? { next: 'Granted; the sandbox is applying it. Retry what was blocked in a few seconds' }
-              : {}),
+          : waiting.length
+            ? { next: 'Granted; the sandbox is applying it. Retry what was blocked in a few seconds' }
+            : {}),
     }
   }
   async function ask(c: Context<Env>, agent: Agent, input: z.infer<typeof requestSchema>) {
@@ -249,9 +247,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
     if (admission.to === 'open') return {}
     if (admission.to !== 'ask') {
       const why = admission.to === 'never' ? `the owner blocks ${item}` : `${item} is unavailable: ${admission.why}`
-      return blocked(why, 'denied', `${why[0].toUpperCase()}${why.slice(1)}`, {
-        next: 'Stop: the owner blocks this; do not request it.',
-      })
+      return blocked(why, 'denied', `${why[0].toUpperCase()}${why.slice(1)}`, {})
     }
     const held = core.engine.held(agent.id, covers)
     if (held) return { grant: held }
@@ -261,7 +257,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         `${item} denied by the owner, locked until ${new Date(until).toISOString()}`,
         'denied',
         `The owner denied ${item}`,
-        { next: 'Stop: the owner denied this request.', retry_after: new Date(until).toISOString() },
+        { retry_after: new Date(until).toISOString() },
       )
     const request = core.engine.request('agent', agent.id, [item], {
       reason: c.req.header('speaker-reason')?.trim().slice(0, 500) ?? '',
@@ -273,10 +269,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
     const grant = await core.engine.serial(() => core.engine.held(agent.id, covers))
     if (grant) return { grant, asked: true }
     return core.engine.statusOf(request) === 'decided'
-      ? blocked(`no grant for ${item}`, 'denied', `The owner denied ${item}`, {
-          request: request.id,
-          next: 'Stop: the owner denied this request.',
-        })
+      ? blocked(`no grant for ${item}`, 'denied', `The owner denied ${item}`, { request: request.id })
       : blocked(`no grant for ${item}`, 'approval_required', `${item} needs the owner's approval`, {
           request: request.id,
           next: 'Repeat this call with Speaker-Wait: 60 (and Speaker-Reason: <one sentence>)',
@@ -488,7 +481,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         const access = (write: boolean) => {
           const rule = write ? service.write : service.read
           if (rule === 'open') return 'open: needs no grant.'
-          if (rule === 'never') return 'never granted by the owner. Do not ask for it.'
+          if (rule === 'never') return 'never granted by the owner.'
           const grant = core.coverFor(agent.id, name, write)
           return grant
             ? `granted ${until(grant.expiresAt)}.`
