@@ -565,8 +565,19 @@ self.addEventListener('notificationclick', (e) => {
     return redirect(c)
   })
   admin.post('/requests/:id/approve', async (c) => {
-    const { duration, items, shown } = decisionSchema.parse(await fields(c))
+    const form = await fields(c)
+    const { duration, items, shown } = decisionSchema.parse(form)
+    // "Approve this and the next N launches": the whole card, as asked.
+    const request = core.engine.requests.get(c.req.param('id'))
+    const later = form.standing === undefined ? 0 : z.coerce.number().int().min(1).max(10).parse(form.standing)
+    if (later && (!request || pendingOf(request.id).some((item) => !items.includes(item))))
+      throw new HTTPException(409, { message: 'Later launches are approved only with every item ticked' })
     await core.engine.decide(c.req.param('id'), items, shown, duration)
+    if (later && request) core.addStanding(request, duration, later)
+    return redirect(c)
+  })
+  admin.post('/standing/:id/revoke', (c) => {
+    core.revokeStanding(c.req.param('id'))
     return redirect(c)
   })
   admin.post('/requests/:id/deny', async (c) => {

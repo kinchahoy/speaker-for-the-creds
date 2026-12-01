@@ -198,7 +198,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
             : {}),
     }
   }
-  async function ask(c: Context<Env>, agent: Agent, input: z.infer<typeof requestSchema>) {
+  async function ask(c: Context<Env>, agent: Agent, input: z.infer<typeof requestSchema> & { template?: string }) {
     let items: string[]
     try {
       items = resolveItems(input.want, agent)
@@ -219,6 +219,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       throw error
     }
     const request = core.engine.request('agent', agent.id, items, { ...input, as: selfName(c) })
+    await core.useStanding(request)
     await hold(c, () => settled(request))
     return core.engine.serial(() => outcome(c, request))
   }
@@ -283,7 +284,8 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
     (_c, next) =>
       next()
   const hostBody = hostSchema.pick({ name: true, kinds: true, tokenHash: true })
-  const requestBody = requestSchema.extend({ agentId: idSchema.optional() })
+  // `template`: the bottle template a sandbox host's launch request is for (see standing approvals in core.ts).
+  const requestBody = requestSchema.extend({ agentId: idSchema.optional(), template: idSchema.optional() })
   const enrollmentLimit = rateLimiter<Env>({
     windowMs: 15 * 60_000,
     limit: 20,
@@ -332,7 +334,13 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       })
       .post('/_speaker/hosts', locked, enrollmentLimit, json<z.input<typeof hostBody>>(), async (c) => {
         const input = hostBody.parse(await c.req.json())
-        const host: Host = { id: core.rid(), ...input, source: core.sourceOf(c), registeredAt: Date.now() }
+        const host: Host = {
+          id: core.rid(),
+          ...input,
+          source: core.sourceOf(c),
+          registeredAt: Date.now(),
+          standing: [],
+        }
         core.audit('host_registered', { host: host.id, name: host.name })
         core.registerHost(host)
         return c.json(
@@ -446,6 +454,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
           if (agent?.host !== caller.host.id) throw invalid('Agent not found', undefined, 404)
         } else {
           if (input.agentId && input.agentId !== caller.agent.id) throw invalid('An agent requests only for itself')
+          if (input.template) throw invalid('Only a sandbox host names a template')
           agent = caller.agent
         }
         const result = await ask(c, agent, input)

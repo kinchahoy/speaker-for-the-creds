@@ -75,6 +75,27 @@ test("launching creates one card with the template's items; approving puts them 
   assert.deepEqual(agent.grants.map(({ item }) => item).sort(), [llm, "plain.read", "secret:RELEASED", "svc:narrow.read"]);
 });
 
+test("approving a launch with its next launches decides the same launch of that template from that host at once", async (t) => {
+  const f = await startBottle(t);
+  const first = await f.launch();
+  const items = first.card.items.map(({ item }) => item);
+  await f.speaker.form(`/requests/${first.card.id}/approve`, { duration: "1h", items, shown: items, standing: "10" });
+  await f.agents.close(first.agent);
+  const second = await f.agents.create({ template: "work" });
+  await until(() => second.grants.length === items.length);
+  assert.deepEqual(await f.speaker.pending(), []);
+  // Anything else from the same host and template is a normal card.
+  const other = await speakerClient(f.config, f.hostToken).request({
+    agentId: second.speakerAgentId,
+    want: [llm],
+    reason: "x",
+    duration: "1h",
+    template: "work",
+  });
+  assert.equal(other.status, "pending");
+  await f.agents.close(second);
+});
+
 test("without word from speaker the grants are dropped and come back with it; a locked speaker is not a reason to stop", async (t) => {
   const sp = await startSpeaker(t);
   const token = await sp.host();

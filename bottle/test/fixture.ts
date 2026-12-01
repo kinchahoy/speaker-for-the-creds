@@ -122,8 +122,12 @@ export async function startSpeaker(t: TestContext) {
   const pending = async () => ((await owner("/pending")) as { pending: { id: string; items: { item: string }[] }[] }).pending;
   const decide = async (id: string, verdict: "approve" | "deny" = "approve") => void (await owner(`/requests/${id}/${verdict}`, { duration: "1h" }));
   /** Owner forms that have no JSON route: services, secrets, host approval. */
-  const form = async (path: string, fields: Record<string, string>) => {
-    const response = await post(path, { cookie }, new URLSearchParams(fields));
+  const form = async (path: string, fields: Record<string, string | string[]>) => {
+    const response = await post(
+      path,
+      { cookie },
+      new URLSearchParams(Object.entries(fields).flatMap(([name, value]) => [value].flat().map((one) => [name, one]))),
+    );
     if (response.status !== 303) throw new Error(`${path} answered ${response.status}`);
   };
   let hostId = "";

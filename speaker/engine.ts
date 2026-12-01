@@ -74,6 +74,9 @@ export type Request = {
   trigger?: string
   // The name the agent gave itself for this task (Speaker-Agent), shown on the card; self-reported, never trusted.
   as?: string
+  // The bottle template a sandbox host's launch request is for, and the standing approval that decided it, if one did.
+  template?: string
+  standing?: string
   approvals: string[]
   createdAt: number
   decidedAt?: number
@@ -154,6 +157,7 @@ export function createEngine(env: {
       from: 'pending',
       granted,
       denied,
+      ...(request.standing ? { standing: request.standing } : {}),
     })
   }
   function end(approval: Approval, event: Exclude<ApprovalEvent, 'grant' | 'extend' | 'open'>, why?: string) {
@@ -196,6 +200,7 @@ export function createEngine(env: {
       duration: Duration
       trigger?: string
       as?: string
+      template?: string
     },
   ) {
     const itemsOf = (r: Request) => of(r).map((a) => a.item)
@@ -219,6 +224,7 @@ export function createEngine(env: {
       duration: input.duration,
       trigger: input.trigger,
       as: input.as,
+      template: input.template,
       approvals: [],
       createdAt: Date.now(),
     }
@@ -371,6 +377,7 @@ export function createEngine(env: {
         reason: r.reason,
         trigger: r.trigger,
         as: r.as,
+        template: r.template,
         duration: env.subjects[r.type].durations.includes(r.duration) ? r.duration : env.subjects[r.type].durations[0],
         durations: env.subjects[r.type].durations,
         want: r.want,

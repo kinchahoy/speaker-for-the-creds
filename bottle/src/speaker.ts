@@ -35,7 +35,8 @@ export type Snapshot = {
   secrets?: SecretInfo[];
 };
 const SpeakerAgent = z.object({ id: z.string(), token: z.string() }).transform(({ id, token }) => ({ id, agentToken: token }));
-export type RequestBody = { agentId: string; want: string[]; reason: string; duration: (typeof durationNames)[number]; sshKey?: string };
+/** `template`: the template a launch request is for, so the owner can approve later launches of it at once (speaker's standing approvals). */
+export type RequestBody = { agentId: string; want: string[]; reason: string; duration: (typeof durationNames)[number]; sshKey?: string; template?: string };
 
 /** `bottle register` writes the sandbox host token that speaker's owner approved. */
 export const readHostToken = (config: Config) => {

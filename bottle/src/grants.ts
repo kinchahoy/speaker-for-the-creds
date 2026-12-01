@@ -73,7 +73,9 @@ export const givenAtLaunch = (template: Template, extensions: Record<string, { s
 /** The agent's first request to speaker, from its template's want list (less what launch gives, plus items the launch itself needs); none if empty. */
 export const launchRequest = (template: Template, agentId: string, extra: string[] = [], given: string[] = []) => {
   const want = [...new Set([...template.want.filter((item) => !given.includes(refOf(item)) || !item.startsWith("ext:")), ...extra])];
-  return want.length ? { agentId, want, reason: `launch template ${template.id}: ${template.label}`, duration: template.duration } : undefined;
+  return want.length
+    ? { agentId, want, reason: `launch template ${template.id}: ${template.label}`, duration: template.duration, template: template.id }
+    : undefined;
 };
 
 /** An entry carries its own expiry; every use compares it with the current time. */
