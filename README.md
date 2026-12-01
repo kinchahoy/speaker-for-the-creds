@@ -73,7 +73,7 @@ _AI-drafted_
 | Approve, deny, extend, or revoke an agent's access in real time | Done | `/admin` (SSE live updates), plus the Herdr mod. |
 | Approve from a phone | Done | `/admin` installs as an iOS Home Screen PWA with Web Push alerts. |
 | Approve from the terminal | Done | The Herdr mod (`herdr/mods/speaker`): docked bar, instant toasts, inbox, agent list, launch. |
-| Start a sandboxed agent from a template | Done | `sealed`, `builder`, `trusted`, and `cron` templates; groups approved on one card. |
+| Start a sandboxed agent from a template | Done | `sealed`, `builder`, `trusted`, and `cron` templates; groups approved on one card, optionally for the template's next 10 launches. |
 | Use an API or MCP server without seeing its key | Done | Anthropic, OpenAI, Obsidian, Home Assistant, remote MCP; read and write are separate. |
 | Use a token (such as GitHub's) without seeing it | Done | Speaker's proxy swaps a placeholder for the real token only for allowed hosts. |
 | Run SSH commands or mount a folder, scoped and revocable | Done | Through speaker's SSH/SFTP boundary. |
