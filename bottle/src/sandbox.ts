@@ -563,7 +563,18 @@ export async function boot(
 /** The owner's terminal into a running guest, as a command to spawn. */
 export const attach = (sessionId: string, command: string[]) => ({
   file: "env",
-  args: [`MSB_HOME=${microsandboxHome()}`, `${import.meta.dirname}/../node_modules/.bin/msb`, "exec", "-t", sessionId, "--", ...command],
+  // msb exec sets only -e variables in the guest; the host path is unset here as well, so it never reaches a VM.
+  args: [
+    "-u",
+    "BOTTLE_HOST_OUTPUT",
+    `MSB_HOME=${microsandboxHome()}`,
+    `${import.meta.dirname}/../node_modules/.bin/msb`,
+    "exec",
+    "-t",
+    sessionId,
+    "--",
+    ...command,
+  ],
 });
 
 /** Removes the VMs a crashed service left behind; returns how many. */

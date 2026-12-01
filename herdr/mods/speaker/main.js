@@ -7,7 +7,7 @@ import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Button } fr
 import { writeFile } from "fs/promises";
 import { appHome, closeOverlay, exec, nextCommand, notify, openOverlay, props, run, setShared, shared, terminals, theme } from "herdr";
 
-const settings = () => shared("speaker.settings"); // { url, bottle, machine, archives } once saved in the inbox
+const settings = () => shared("speaker.settings"); // { url, bottle, machine } once saved in the inbox
 let token; // the owner API bearer token; gone when Herdr quits, the speaker URL changes, or speaker answers 401
 let publicUrl; // speaker's PUBLIC_URL, from the same sign-in
 
@@ -93,8 +93,7 @@ export default class Speaker extends View {
       this.urlInput = field("e.g. https://speaker.example.com or a tailnet address", settings()?.url);
       this.bottleInput = field("usually empty; only when bottle's control API is reachable from here, e.g. http://127.0.0.1:7001", settings()?.bottle);
       this.machineInput = field("a name from hc machine ls, e.g. home-server (not a web address; empty: this computer)", settings()?.machine);
-      this.archivesInput = field("bottle's outputRoot on that machine; empty: ~/.bottle/output", settings()?.archives);
-      for (const input of [this.urlInput, this.bottleInput, this.machineInput, this.archivesInput]) input.on("submit", (_e, cx) => this.save(cx));
+      for (const input of [this.urlInput, this.bottleInput, this.machineInput]) input.on("submit", (_e, cx) => this.save(cx));
       this.prompt = TextareaState.new({ placeholder: "optional task for the agent", rows: 3 });
       this.folders = field("optional, comma-separated: ~/code/proj:rw, ~/docs");
       if (!settings()?.url) this.urlInput.focus();
@@ -188,6 +187,7 @@ export default class Speaker extends View {
       } else state = JSON.parse((await must("bottle", ["ls", "--json"], machine())).stdout);
       this.agents = state.agents.filter((a) => !closed.includes(a.state));
       this.finished = state.finished;
+      this.archives = state.archives;
       [this.bottleAt, this.bottleErr, this.bottleIdle] = [Date.now()];
     } catch (error) {
       log(`bottle ${bottle} -> ${error.message}`);
@@ -235,7 +235,7 @@ export default class Speaker extends View {
   save(cx) {
     this.act(cx, async () => {
       const clean = (input) => input.value().trim().replace(/\/$/, "");
-      const next = { url: clean(this.urlInput), bottle: clean(this.bottleInput), machine: clean(this.machineInput), archives: clean(this.archivesInput) };
+      const next = { url: clean(this.urlInput), bottle: clean(this.bottleInput), machine: clean(this.machineInput) };
       if (!next.url) throw new Error("Speaker URL is required");
       if (next.url !== settings()?.url) {
         this.sse?.abort();
@@ -268,9 +268,9 @@ export default class Speaker extends View {
     });
   }
 
-  // bottle names each archive by its folder under outputRoot; the Archives folder setting says where that is.
+  // bottle names each archive by its folder under `archives`, the archive root as the bottle machine sees it.
   openArchive(a) {
-    const folder = `${settings()?.archives || "~/.bottle/output"}/${a.outputDir}`;
+    const folder = `${this.archives}/${a.outputDir}`;
     if (machine()) run("space.new", { machine: machine(), folder, name: a.name });
     else run("tab.new", { folder, name: a.name });
     closeOverlay(props().overlay);
@@ -385,7 +385,6 @@ export default class Speaker extends View {
             .child(labeled("Speaker URL", field(this.urlInput)))
       .child(labeled("Bottle machine: the Herdr machine bottle runs on; its bottle command is run there", field(this.machineInput)))
       .child(labeled("Bottle URL: optional, a direct address for bottle's control API in place of that command", field(this.bottleInput)))
-      .child(labeled("Archives folder: where finished agents' folders are on the bottle machine", field(this.archivesInput)))
       .child(h_flex().gap(8).pt(4).child(button("save", "Save", true, (_e, cx) => this.save(cx))).child(note("A new speaker URL signs out.")));
     const header = (title, ...btns) => h_flex().justify_between().items_center().child(div().text_size(15).font_semibold().child(title)).child(h_flex().gap(6).children(btns));
     const shell = () => v_flex().id("inbox").size_full().p(16).gap(8).bg(t.popover).text_color(t.foreground).text_size(12.5).overflow_y_scrollbar()

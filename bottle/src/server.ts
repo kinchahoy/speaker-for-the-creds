@@ -72,7 +72,16 @@ export const startControl = (config: Config, agents: Agents) => {
     }));
 
   const routes = app
-    .get("/api/state", (context) => context.json({ agents: listAgents(), speaker: agents.speakerStatus(), finished: finishedAgents(config.outputRoot) }))
+    .get("/api/state", (context) =>
+      context.json({
+        agents: listAgents(),
+        speaker: agents.speakerStatus(),
+        finished: finishedAgents(config.outputRoot),
+        // Where archives are on the bottle machine itself: outputRoot, or BOTTLE_HOST_OUTPUT when bottle runs in a container.
+        // It stays in this process: the guest's environment and /etc/bottle are built from explicit values only.
+        archives: process.env.BOTTLE_HOST_OUTPUT || config.outputRoot,
+      }),
+    )
     .post(
       "/api/agents",
       validator("json", (body) => NewAgent.parse(body)),
