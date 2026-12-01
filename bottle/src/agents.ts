@@ -335,6 +335,9 @@ export class Agents {
           PI_SUBAGENT_MAX_DEPTH: "1",
           // pi-cc-loop: recurring jobs end by maxFires or the agent's deadline, not after its default 7 days.
           PI_LOOP_MAX_AGE_DAYS: "0",
+          // A recurring job runs late by a fixed share of its period (from its id): at most 2.9 minutes for a daily job, 22 s
+          // for a 3-hourly one. pi-cc-loop's default (half the period, up to 30 minutes) ran a 07:30 daily job at 08:00.
+          PI_LOOP_JITTER: "0.002",
         },
         { url: this.config.speaker.url, agentToken: speakerAgent.agentToken, ca },
       );
