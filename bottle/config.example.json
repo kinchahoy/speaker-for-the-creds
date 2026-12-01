@@ -10,6 +10,7 @@
     "sshPort": 7004
   },
   "stateRoot": "/srv/bottle/state",
+  "piRoot": "/srv/bottle/pi",
   "outputRoot": "/srv/bottle/output",
   "localModel": {
     "guestHost": "model.internal",

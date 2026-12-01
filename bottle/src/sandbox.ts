@@ -519,7 +519,8 @@ export async function boot(
       .disableNetwork()
       .volume("/work", (mount) => mount.bind(paths.work))
       .volume("/output", (mount) => mount.bind(paths.artifacts))
-      .volume("/etc/bottle", (mount) => mount.bind(paths.guestConfig).readonly());
+      .volume("/etc/bottle", (mount) => mount.bind(paths.guestConfig).readonly())
+      .volume("/opt/pi", (mount) => mount.bind(config.piRoot).readonly().owner(0, 0));
     for (const folder of paths.folders)
       builder = builder.volume(folder.mount, (mount) => (folder.writable ? mount.bind(folder.path) : mount.bind(folder.path).readonly()));
     for (const [door, [port]] of Object.entries(DOORS)) builder = builder.vsock(`${socketDir}/${door}.sock`, port);

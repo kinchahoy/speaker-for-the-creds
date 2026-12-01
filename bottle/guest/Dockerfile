@@ -1,8 +1,9 @@
 # syntax=docker/dockerfile:1
-# The Linux system inside every agent's VM (not a container to run). `bottle build` (guest/build.sh) builds it and
-# loads it into microsandbox; run that again after editing. To add a command-line tool, add a line to
+# The Linux system inside every agent's VM (not a container to run), and Pi as a second, separate target. `bottle build`
+# (guest/build.sh) builds the last stage (the system) and loads it into microsandbox, and builds the `pi` target into the
+# folder config.json's piRoot names, which bottle mounts read-only at /opt/pi in every VM; run that again after editing. To add a command-line tool, add a line to
 # locally-available-tools.md; to add a Pi extension, pin it in pi-package.json and list it in ../catalog.json.
-# The guest image, on Debian slim, in five layers (least-changing first). Latest releases throughout, except the pinned
+# The guest image, on Debian slim, in four layers (least-changing first). Latest releases throughout, except the pinned
 # Pi extensions. guest/build.sh builds it for the host architecture (linux/amd64 and linux/arm64 share this file) and
 # loads it into microsandbox, which runs it as is.
 # microsandbox needs socat (vsock doors), sshfs and fuse3 (folders), dtach (attach), openssh-client, git, curl, ca-certificates.
@@ -15,7 +16,7 @@ RUN mkdir /lists && grep '^- ' /tools.md | sed 's/: .*//' > /lists/prefixes \
  && for s in apt base browser mise uv; do grep -o "($s [^)]*)" /lists/prefixes | sed "s/^($s //; s/)\$//" > /lists/$s.txt; done \
  && grep -o '`[^`]*`' /lists/prefixes | tr -d '`' > /lists/commands.txt
 
-FROM debian:trixie-slim
+FROM debian:trixie-slim AS base
 ENV DEBIAN_FRONTEND=noninteractive
 
 # 1. System: the `apt` lines (the git client, C libraries and their tools, kernel-facing tools, compilers).
@@ -85,26 +86,33 @@ RUN --mount=type=cache,target=/root/.cache/mise \
  && uv pip install --python /opt/uv/venv --only-binary :all: -r /tmp/uv.txt \
  && git lfs install --system
 
-# 5. Agent: Pi and its extensions in one pnpm project (pi-package.json; their install scripts stay unrun), so the extensions share a single Pi instead of
-# each installing their own as a peer dependency. Every dependency that declares a `pi` extension is linked automatically: the
-# ALWAYS_ON ones into /opt/pi-extensions (pi-launch loads them in every agent), the rest into /opt/pi-plugins, the paths
-# catalog.json names. /opt/pi-plugins.manifest lists what is linked there; `bottle build` copies it to the host, and
-# bottle checks every catalog guestPath against it.
+# Pi and its extensions: one pnpm project (pi-package.json; their install scripts stay unrun), so the extensions share a single
+# Pi instead of each installing their own as a peer dependency. Built on the system stage (it needs node and pnpm), but the
+# `pi` stage is only the tree, which is not in the system image. Every dependency that declares a `pi` extension is linked
+# automatically: the ALWAYS_ON ones into /opt/pi/extensions (pi-launch loads them in every agent), the rest into /opt/pi/plugins,
+# the paths catalog.json names. /opt/pi/plugins.manifest lists what is linked there; bottle checks every catalog guestPath
+# against it.
+FROM base AS pi-build
 ARG ALWAYS_ON="pi-loop-police pi-token-speed proper-base pi-subagents"
 COPY pi-package.json /opt/pi/package.json
 RUN --mount=type=cache,target=/root/.local/share/pnpm \
     --mount=type=cache,target=/root/.cache/pnpm \
     cd /opt/pi && pnpm install --config.strictDepBuilds=false \
- && ln -s /opt/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js /usr/local/bin/pi \
- && mkdir -p /opt/pi-extensions /opt/pi-plugins \
+ && mkdir -p extensions plugins \
  && for p in $(jq -r '.dependencies | keys[]' package.json); do \
       dir="/opt/pi/node_modules/$p"; \
       jq -e .pi "$dir/package.json" >/dev/null || continue; \
-      case " $ALWAYS_ON " in *" $p "*) to=/opt/pi-extensions ;; *) to=/opt/pi-plugins ;; esac; \
+      case " $ALWAYS_ON " in *" $p "*) to=extensions ;; *) to=plugins ;; esac; \
       ln -s "$dir" "$to/${p##*/}"; \
     done \
- && { ls -d /opt/pi-plugins/*; find -L /opt/pi-plugins -maxdepth 2 -name index.ts; } | sort -u > /opt/pi-plugins.manifest
+ && { ls -d /opt/pi/plugins/*; find -L /opt/pi/plugins -maxdepth 2 -name index.ts; } | sort -u > plugins.manifest
 
+FROM scratch AS pi
+COPY --from=pi-build /opt/pi /
+
+# The system image (the default target): `pi` on PATH is a link into the mounted tree.
+FROM base AS guest
+RUN ln -s /opt/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js /usr/local/bin/pi
 COPY rootfs/ /
 # The agent's list of what is installed (its system note points here), and a check that every command it names exists.
 COPY locally-available-tools.md /opt/locally-available-tools.md

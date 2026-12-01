@@ -128,7 +128,7 @@ _AI-drafted_
 | How speaker runs | `speaker/.env` (from `speaker/.env.example`) | Ports, `PUBLIC_URL`, `DATA_DIR`, `TRUSTED_PROXY`, browser broker |
 | What speaker offers | `/admin` Setup | Services, groups, secrets, SSH targets/shares, browser sites (`DATA_DIR/store.json` encrypted; `DATA_DIR/config.json` plain, hot-reloaded) |
 | bottle | `~/.bottle/config.json` (from `bottle/config.example.json`) | Host, ports, speaker's URL, models, launch templates |
-| Extensions and in-VM MCPs | `bottle/catalog.json` | Must match the guest image built from `bottle/guest/` |
+| Extensions and in-VM MCPs | `bottle/catalog.json` | Must match the Pi tree built from `bottle/guest/` |
 | Guest tools | `bottle/guest/locally-available-tools.md` | One line per tool installed in the guest image |
 | Herdr mod (optional) | Mod Settings in Herdr | Speaker's URL, bottle's control URL, bottle's machine |
 
@@ -145,7 +145,7 @@ _AI-drafted_
 | `mise run bottle run ["<prompt>"] [-d] [-t template] [-m model] [-f path[:rw]]` | Launch a sandboxed agent |
 | `mise run bottle ls` / `attach [<id>]` / `stop [<id>]` | List, join, or stop and archive agents |
 | `mise run bottle templates [--json]` | List templates and models |
-| `mise run bottle serve` / `down` / `register` / `build bottle-guest` | Run, stop, register, or build the guest image |
+| `mise run bottle serve` / `down` / `register` / `build [pi|guest]` | Run, stop, register, or build the guest image and Pi tree |
 | `mise run bottle:logs` | Follow bottle's log |
 
 Once on `PATH` (see [bottle's README](bottle/README.md#build-and-run)), every `mise run bottle <command>` also runs as `bottle <command>`.

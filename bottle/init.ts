@@ -91,8 +91,8 @@ export async function initBottle(flags: BottleFlags) {
   checkHost();
   ok("KVM access and Docker are available.");
 
-  const [stateRoot, outputRoot] = ["state", "output"].map((name) => join(home, name));
-  for (const directory of [home, stateRoot, outputRoot]) mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const [stateRoot, outputRoot, piRoot] = ["state", "output", "pi"].map((name) => join(home, name));
+  for (const directory of [home, stateRoot, outputRoot, piRoot]) mkdirSync(directory, { recursive: true, mode: 0o700 });
   // The guest image and VM disks need room, and microsandbox refuses a folder with a group- or world-writable ancestor.
   const msbHome = microsandboxHome();
   const disk = statfsSync(existingAncestor(msbHome));
@@ -138,7 +138,7 @@ export async function initBottle(flags: BottleFlags) {
   const model = endpoint === "none" ? undefined : await pickModel(endpoint, flags.model, yes);
 
   const example = JSON.parse(readFileSync(join(here, "config.example.json"), "utf8"));
-  const config = { ...example, bindHost: "127.0.0.1", speaker: { ...example.speaker, url: speakerUrl }, stateRoot, outputRoot };
+  const config = { ...example, bindHost: "127.0.0.1", speaker: { ...example.speaker, url: speakerUrl }, stateRoot, outputRoot, piRoot };
   const known = example.localModel.models?.some((entry: { id: string }) => entry.id === model);
   config.localModel = model
     ? { ...example.localModel, upstream: endpoint, models: known ? example.localModel.models : [{ id: model, label: model }] }
@@ -157,7 +157,7 @@ export async function initBottle(flags: BottleFlags) {
   p.log.info(
     [
       "Next:",
-      "  1. mise run bottle build      builds the guest image (about 10 GiB and several minutes the first time)",
+      "  1. mise run bottle build      builds the guest image and Pi (about 10 GiB and several minutes the first time)",
       "  2. mise run bottle register   registers this machine with speaker (speaker must be running and signed in)",
       `  3. approve the sandbox host at ${speakerUrl}/admin (register prints the link)`,
       `  4. mise run bottle run${model ? "" : " -m openrouter/<model>"} "<prompt>"   bottle starts on demand and stops 10 minutes after its last agent`,

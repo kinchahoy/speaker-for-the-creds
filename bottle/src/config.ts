@@ -44,6 +44,8 @@ const ConfigFile = z
     // sshPort is speaker's SSH_PORT: where the guest reaches the jump server for `folder:` grants.
     speaker: z.object({ url: z.url(), proxyPort: port, sshPort: port }),
     stateRoot: z.string(),
+    // The Pi tree (`bottle build pi` writes it; a container deployment mounts the Pi image there): mounted read-only at /opt/pi.
+    piRoot: z.string(),
     outputRoot: z.string(),
     // The guest's model endpoint (guestHost) always exists for hosted providers; the local model server behind it is
     // optional: no upstream means hosted models only.
@@ -144,6 +146,7 @@ export const validateConfig = (data: unknown): Config => {
   const config = ConfigFile.parse(data);
   assertDirectory("stateRoot", config.stateRoot);
   assertDirectory("outputRoot", config.outputRoot);
+  assertDirectory("piRoot", config.piRoot);
   return config;
 };
 

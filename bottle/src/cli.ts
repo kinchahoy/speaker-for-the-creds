@@ -384,7 +384,7 @@ program.command("down").helpGroup("Host operations:").description("Stop bottle; 
 program
   .command("build")
   .helpGroup("Host operations:")
-  .description("Build the guest image (default tag bottle-guest) and load it into microsandbox")
+  .description("Build the guest image into microsandbox and the Pi tree into piRoot; `build pi` or `build guest` builds one")
   .allowUnknownOption()
   .argument("[args...]")
   .action((args: string[]) => runHere(join(import.meta.dirname, "..", "guest/build.sh"), args));

@@ -3,7 +3,7 @@
   "extensions": {
     "pi-web-access": {
       "label": "Web search and fetch (pi-web-access)",
-      "guestPath": "/opt/pi-plugins/pi-web-access",
+      "guestPath": "/opt/pi/plugins/pi-web-access",
       "description": "web_search through keyless Exa and fetch_content over plain HTTP (each page host needs its own site request).",
       "tools": ["web_search", "fetch_content", "get_search_content", "source_check"],
       "sites": ["mcp.exa.ai"],
@@ -44,7 +44,7 @@
     },
     "pi-cc-loop": {
       "label": "Scheduled wake-ups (pi-cc-loop)",
-      "guestPath": "/opt/pi-plugins/pi-cc-loop",
+      "guestPath": "/opt/pi/plugins/pi-cc-loop",
       "description": "/loop, cron_create, cron_list, cron_delete, and schedule_wakeup: Pi wakes itself on a schedule while idle.",
       "tools": ["cron_create", "cron_list", "cron_delete", "schedule_wakeup"],
       "sites": [],
@@ -52,7 +52,7 @@
     },
     "pi-cc-monitor": {
       "label": "Background monitors (pi-cc-monitor)",
-      "guestPath": "/opt/pi-plugins/pi-cc-monitor",
+      "guestPath": "/opt/pi/plugins/pi-cc-monitor",
       "description": "Monitor, monitor_list, and monitor_stop: run a background command and wake Pi when it prints.",
       "tools": ["Monitor", "monitor_list", "monitor_stop"],
       "sites": []

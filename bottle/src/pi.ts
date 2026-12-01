@@ -34,7 +34,7 @@ export const Catalog = z
       z
         .object({
           label: z.string().min(1),
-          guestPath: z.string().startsWith("/", "an extension lives in the pinned guest image"),
+          guestPath: z.string().startsWith("/", "an extension lives in the Pi tree"),
           description: z.string().min(1),
           /** The tools the extension registers; `--tools` is an allowlist, so unlisted tools stay hidden. */
           tools: z.array(z.string().regex(/^[A-Za-z0-9_-]+$/)),
@@ -73,10 +73,10 @@ export const Catalog = z
 
 export type Catalog = z.infer<typeof Catalog>;
 
-/** `bottle build` writes this list of the guest image's linked plugins next to the agent state. */
-const manifestPath = (config: Config) => `${config.stateRoot}/guest-plugins.txt`;
+/** The Pi tree's list of its linked plugins (written by the Pi build, so it always matches the tree the VMs mount). */
+const manifestPath = (config: Config) => `${config.piRoot}/plugins.manifest`;
 
-/** Reads and validates the repository's catalog.json (it describes the guest image built from this repository); every extension's guestPath must exist in the guest image, per the build's manifest. */
+/** Reads and validates the repository's catalog.json (it describes the Pi tree built from this repository); every extension's guestPath must exist in the tree, per its manifest. */
 const catalogPath = fileURLToPath(new URL("../catalog.json", import.meta.url));
 export const loadCatalog = (config: Config): Catalog => {
   const catalog = Catalog.parse(JSON.parse(readFileSync(catalogPath, "utf8")));
@@ -84,13 +84,13 @@ export const loadCatalog = (config: Config): Catalog => {
   try {
     manifest = new Set(readFileSync(manifestPath(config), "utf8").split("\n"));
   } catch {
-    throw new Error(`${manifestPath(config)} is missing, so the catalog cannot be checked against the guest image. Fix: run bottle build`);
+    throw new Error(`${manifestPath(config)} is missing, so the catalog cannot be checked against the Pi tree. Fix: run bottle build pi`);
   }
   for (const [id, { guestPath }] of Object.entries(catalog.extensions))
     if (!manifest.has(guestPath))
       throw new Error(
-        `catalog extension "${id}" names ${guestPath}, which is not in the guest image (${config.guestImage}). ` +
-          `Fix: correct guestPath in ${catalogPath}, or pin the package in guest/pi-package.json and run bottle build`,
+        `catalog extension "${id}" names ${guestPath}, which is not in the Pi tree (${config.piRoot}). ` +
+          `Fix: correct guestPath in ${catalogPath}, or pin the package in guest/pi-package.json and run bottle build pi`,
       );
   return catalog;
 };
@@ -240,7 +240,7 @@ const unattendedNote = [
 
 /** The attended-mode extension. It is presence, not access, so it comes from the launch mode instead of a grant. */
 export const ASK_USER_EXTENSION = {
-  guestPath: "/opt/pi-plugins/rpiv-ask-user-question",
+  guestPath: "/opt/pi/plugins/rpiv-ask-user-question",
   tools: ["ask_user_question"],
 };
 

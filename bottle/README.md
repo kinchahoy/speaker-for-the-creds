@@ -23,7 +23,7 @@ mise run init bottle --yes --speaker-url http://192.168.1.10:3000 --model-endpoi
 
 Other flags: `--model` (needed under `--yes` when the server lists several) and `--link` (links `bottle` into `~/.local/bin`); `--help` lists them.
 
-Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME` (at most 60 characters: microsandbox keeps unix sockets under it): `config.json`; `state/` (`speaker.token`, this host's login, and running agents' work folders); `output/` (one archive per finished agent); `microsandbox/` (guest image, VM disks; `MSB_HOME` moves these roughly 20 GiB); `bottle.log`. `BOTTLE_CONFIG` selects another config file. The repository holds only code, `catalog.json` and the guest image recipe.
+Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME` (at most 60 characters: microsandbox keeps unix sockets under it): `config.json`; `state/` (`speaker.token`, this host's login, and running agents' work folders); `output/` (one archive per finished agent); `pi/` (the Pi tree, below); `microsandbox/` (guest image, VM disks; `MSB_HOME` moves these roughly 20 GiB); `bottle.log`. `BOTTLE_CONFIG` selects another config file. The repository holds only code, `catalog.json` and the guest image recipe.
 
 ### config.json
 
@@ -33,6 +33,7 @@ Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME` (at most
 | `speaker.url` | Speaker's address as the VM reaches it; on one machine use the LAN address, not `127.0.0.1`. |
 | `speaker.proxyPort`, `speaker.sshPort` | Speaker's `PROXY_PORT` and `SSH_PORT`. `bottle register` learns and writes them. |
 | `stateRoot`, `outputRoot` | Existing writable absolute directories. |
+| `piRoot` | Existing absolute directory holding the Pi tree (`bottle build pi` writes it; see Guest image). bottle mounts it read-only at `/opt/pi` in every VM and reads `plugins.manifest` from it. |
 | `localModel.upstream` | Optional. A literal loopback, RFC1918 or Tailscale IPv4 `host:port` (or `localhost`); MagicDNS names are rejected. Checked at launch: no `/v1/models` answer in 2 seconds fails the launch. |
 | `localModel.models` | Served model ids (`-m local/<id>` or an alias). Local inference needs no grant. |
 | `localModel.wake` | Optional `{ "command", "waitSeconds": 180 }` for a server that sleeps: bottle runs the command once (for example a Home Assistant webhook) and waits. |
@@ -48,7 +49,7 @@ _AI-drafted_
 `init` prints these as its next steps:
 
 ```sh
-mise run bottle build bottle-guest
+mise run bottle build
 mise run bottle register   # prints the approve link
 mise run bottle serve      # foreground; `bottle run` otherwise starts bottle on demand,
                            # stopping it 10 minutes after its last agent
@@ -117,7 +118,7 @@ Each of the first three is a superset of the one before. Writes (`.full`, `ssh:`
 
 **Launch folders.** `bottle run -f <path>[:rw]` (repeatable) and a template's `folders` bind host folders straight into the VM, with no grant or SSH: naming them is the owner's approval, recorded in `policy-events.jsonl`. Read-only at `/input/<name>`, `:rw` at `/space/<name>`. The shipped templates mount `~/agent-space` read-write, shared by every agent on the host: `mkdir -p ~/agent-space` once. Folders on other machines, or asked for mid-run, are speaker shares.
 
-**Extensions without sites** in `want` (such as `pi-cc-monitor`, `pi-cc-loop`) load at launch without a card, since the owner wrote the template and started it; they last the whole run and are not revocable grants. Everything else, including a hosted model's service, goes to speaker. Always loaded (`/opt/pi-extensions`): pi-loop-police, pi-token-speed, proper-base, pi-subagents (2 children, same VM and policy).
+**Extensions without sites** in `want` (such as `pi-cc-monitor`, `pi-cc-loop`) load at launch without a card, since the owner wrote the template and started it; they last the whole run and are not revocable grants. Everything else, including a hosted model's service, goes to speaker. Always loaded (`/opt/pi/extensions`): pi-loop-police, pi-token-speed, proper-base, pi-subagents (2 children, same VM and policy).
 
 **How grants arrive.** Snapshots from speaker replace the live grants. Sites, secrets and folders apply at once; an `mcp:` or `ext:` grant applies when Pi restarts at its next idle point on the same session (the launch prompt is not replayed), and one message then names new tools, expected tools that did not load, and removals. So a one-shot unattended agent may run its first turn without them: approve unattended launches promptly. After a restart bottle waits up to 60 seconds for Pi to load; if Pi does not stay up the agent goes to `pi-down` with the tail of `/run/pi.err`. Silent from speaker for 30 seconds, bottle drops all its agents' grants until reconnected.
 
@@ -130,16 +131,28 @@ Each of the first three is a superset of the one before. Writes (`.full`, `ssh:`
 `bottle/catalog.json` lists `mcps` and `extensions` the guest image provides, so it must match the image built from `guest/`. bottle sends it to speaker on every connection, and agents see it in `GET /_speaker/catalog`.
 
 - **`mcp:<id>`:** an in-VM stdio server: `transport: "stdio"`, absolute `command`, `args`, `tools` and `write`. Granting adds it to Pi's `mcp.json` at the next restart. The shipped catalog has none. Remote MCP servers are speaker services, not catalog entries.
-- **`ext:<id>`:** `guestPath` (`/opt/pi-plugins/<name>`), the `tools` to declare (Pi's `--tools` is an allowlist, so unlisted tools stay hidden), `sites` it contacts (added to the same card and ended with the extension), optional `note` and `files` (`{ "<name>.json": {…} }` written to `~/.pi/agent/` in the guest; it cannot replace Pi's own files).
-- At startup bottle checks every `guestPath` against the image's manifest (`<stateRoot>/guest-plugins.txt`, copied by `bottle build`) and stops naming a wrong one.
+- **`ext:<id>`:** `guestPath` (`/opt/pi/plugins/<name>`), the `tools` to declare (Pi's `--tools` is an allowlist, so unlisted tools stay hidden), `sites` it contacts (added to the same card and ended with the extension), optional `note` and `files` (`{ "<name>.json": {…} }` written to `~/.pi/agent/` in the guest; it cannot replace Pi's own files).
+- At startup bottle checks every `guestPath` against the Pi tree's `<piRoot>/plugins.manifest` and stops naming a wrong one.
 
-**Adding an extension:** pin the npm package in `guest/pi-package.json` (packages declaring a `pi` extension are linked into `/opt/pi-plugins/<name>`, except `ALWAYS_ON` ones in the Dockerfile), run `bottle build`, add the entry to `catalog.json`, then reload with `pkill -HUP -f "bottle/src/server.ts"`. A bad catalog is refused and the old one stays; running agents keep theirs.
+**Adding an extension:** pin the npm package in `guest/pi-package.json` (packages declaring a `pi` extension are linked into `/opt/pi/plugins/<name>`, except `ALWAYS_ON` ones in the Dockerfile, which go to `/opt/pi/extensions`), run `bottle build pi`, add the entry to `catalog.json`, then reload with `pkill -HUP -f "bottle/src/server.ts"`. A bad catalog is refused and the old one stays; running agents keep theirs.
 
 ### Guest image
 
-`guest/Dockerfile` builds a Debian slim image in five layers: apt packages; mise with Node and uv; Playwright's Chromium (also used by agent-browser); the other tools plus uv's CPython; Pi with its extensions (`guest/pi-package.json`). Every tool except Pi's comes from [`guest/locally-available-tools.md`](guest/locally-available-tools.md), one line per command with its source and purpose; the build fails if a named command is missing, and the file ships in the image for Pi to read. To add a tool, add a line there. Python is uv only; agent-browser runs Chromium with `--no-sandbox` (the VM is the sandbox) and the system certificate bundle.
+`guest/Dockerfile` has two targets. The default builds a Debian slim system image in four layers: apt packages; mise with Node and uv; Playwright's Chromium (also used by agent-browser); the other tools plus uv's CPython. Every tool comes from [`guest/locally-available-tools.md`](guest/locally-available-tools.md), one line per command with its source and purpose; the build fails if a named command is missing, and the file ships in the image for Pi to read. To add a tool, add a line there. Python is uv only; agent-browser runs Chromium with `--no-sandbox` (the VM is the sandbox) and the system certificate bundle.
 
-`bottle build` uses `docker buildx` for the host architecture (`PI_GUEST_PLATFORMS=linux/amd64,linux/arm64` for both), then loads the image into microsandbox; it needs internet and about 10 GiB, and the first build takes over 10 minutes. Any OCI image with Node, Pi, git, curl, `socat`, `sshfs`, `dtach`, `openssh-client` and `ca-certificates` works: `docker save <image> | msb load --tag <guestImage>`. bottle never pulls.
+The `pi` target is only the Pi tree: Pi and its extensions in one pnpm project (`guest/pi-package.json`), plus `plugins.manifest`. It is not in the system image: bottle mounts `piRoot` read-only at `/opt/pi` in every VM (owned by root there), and `/usr/local/bin/pi` links into it. A Pi or extension update is therefore `bottle build pi` (a Docker build and a folder swap, no 4 GB `msb load`), then restart agents; `bottle build guest` rebuilds the system image alone, `bottle build` both. Pi's own state lives in `~/.pi` in the guest, not under `/opt/pi`, and nothing in bottle writes there, so the read-only mount takes nothing from agents; only an agent that tried to edit the installed Pi tree itself would now fail.
+
+`bottle build` uses `docker buildx` for the host architecture (`PI_GUEST_PLATFORMS=linux/amd64,linux/arm64` for both system images), then loads the image into microsandbox; it needs internet and about 10 GiB, and the first build takes over 10 minutes. Any OCI image with Node, git, curl, `socat`, `sshfs`, `dtach`, `openssh-client` and `ca-certificates` works as `guestImage`: `docker save <image> | msb load --tag <guestImage>`. bottle never pulls.
+
+**In a container.** The hardened bottle container needs no Docker: build the `pi` target as an image (`docker build --target pi -t bottle-pi guest`) and mount it into the bottle service with a compose `type: image` volume (`source: bottle-pi`, `target: /srv/bottle/pi`, read-only), then set `piRoot` to that target. The tree is root-owned and world-readable, which is all bottle needs from it (uid 1000 only reads it and passes the path to microsandbox). A Pi update is then a new `bottle-pi` image and a container restart; the system image is loaded into microsandbox only when it changes.
+
+## Future options
+
+_AI-drafted_
+
+**Full split of the guest.** Move uv and Python (1.1 GB), Chromium (0.7 GB), the mise tools (0.6 GB) and Pi into separate read-only mounts, leaving a base of about 1.3 GB (Chromium's apt libraries stay in it). Updates get much faster. The cost: agents could no longer `uv pip install` into the default venv, `mise use -g` or `npm -g`, unless a writable overlay is added over those mounts.
+
+**A low-security bottle.** Next to today's high-security one (a micro-VM per agent), run agents in containers (Docker or Podman, optionally gVisor; or LXC/Incus). Gains: ordinary Docker images and layers (no `msb load`) and a lighter agent. Costs: bottle needs the Docker socket or a privileged helper, which is host-root-equivalent; agents share the host kernel (gVisor adds a user-space kernel, but does not exist on macOS); the no-NIC, proxy-only egress design must be kept with `--network none` and bind-mounted sockets. Not planned now.
 
 ## Models
 
