@@ -24,6 +24,8 @@ const control = { url: process.env.BOTTLE_CONTROL!, token: process.env.BOTTLE_TO
 // which the host provisions, to every request body).
 const speaker = { url: `${process.env.SPEAKER_URL}/_speaker`, token: process.env.SPEAKER_TOKEN! };
 const PROMPT = "/etc/bottle/prompt.md";
+/** The custom message pi-cc-loop starts a scheduled run with (a cron job's fire or a self-paced /loop tick). */
+const WAKE = "pi-cc-loop-tick";
 /** Rules, folders, tools and grants: sent once as the session's first message (Pi's system prompt holds one line). */
 const BRIEFING = "/etc/bottle/briefing.md";
 const SHORT_DESCRIPTIONS = {
@@ -195,9 +197,22 @@ export default async function (pi: ExtensionAPI) {
     );
   // Skills are off in a bottle (--no-skills), but extension packages still list theirs, and proper-base adds a block on
   // loading them: drop both, so the system prompt stays SYSTEM.md. Runs after the always-on extensions (loaded first).
-  pi.on("before_agent_start", (event) => {
+  pi.on("before_agent_start", async (event) => {
     event.systemPromptOptions.skills = [];
     delete event.systemPromptOptions.sections.proper_base_skills;
+    // A wake sees no access news from before it (see "context"), so it starts with the access block as it is now.
+    if (event.messageType === "custom" && event.message.customType === WAKE)
+      return fetchCatalog().then(
+        (catalog) => ({ message: { customType: "speaker", content: accessBlock(catalog), display: false } }),
+        () => undefined,
+      );
+  });
+  // Each scheduled wake starts from a fresh context: the model gets the session's opening (briefing, owner prompt) and
+  // the latest wake onward, not every earlier wake. The session file and the owner's view keep the whole history.
+  pi.on("context", (event) => {
+    const opening = event.messages.findIndex((message) => message.role === "assistant");
+    const wake = event.messages.findLastIndex((message) => message.role === "custom" && message.customType === WAKE);
+    if (opening >= 0 && wake > opening) return { messages: [...event.messages.slice(0, opening), ...event.messages.slice(wake)] };
   });
   pi.on("session_start", async (_event, ctx) => {
     report(false);
