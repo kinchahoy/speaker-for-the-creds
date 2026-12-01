@@ -160,7 +160,7 @@ export default async function (pi: ExtensionAPI) {
     return help;
   };
   /** The tool's reply for a request decided at once, after waiting (up to 2 minutes) for items that apply at once to be in force. */
-  const settle = async (decision: Decision, signal: AbortSignal | undefined) => {
+  const settle = async (decision: Decision & { id?: string }, signal: AbortSignal | undefined) => {
     // Speaker lists a granted item under `applying` until the sandbox reports it in force (ext: and mcp: stay there until Pi restarts).
     const granted = [...(decision.granted ?? []), ...(decision.applying ?? [])];
     const waitFor = granted.filter((item) => !needsRestart(item));
@@ -171,7 +171,10 @@ export default async function (pi: ExtensionAPI) {
       catalog = await fetchCatalog(signal);
     }
     filed++;
-    remember({ ...told, held: known(catalog).held });
+    // The look at the catalog during the call's hold may have noted this request as pending; the reply tells this
+    // decision, so the next look must not tell it again.
+    const { [decision.id ?? ""]: _told, ...pending } = told.pending;
+    remember({ pending, held: known(catalog).held });
     const late = applying(catalog);
     return (
       reply({ ...decision, granted }, catalog, await notes(granted, signal)) +
