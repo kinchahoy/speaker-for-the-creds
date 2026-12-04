@@ -6,8 +6,9 @@ import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
 import * as p from "@clack/prompts";
 import { z } from "zod";
-import { localModelProblem } from "./src/modules/local-model.ts";
 import { bottleHome, configPathFromEnv, microsandboxHome, validateConfig } from "./src/config.ts";
+// After config.ts: local-model.ts imports config.ts, which registers local-model.ts.
+import { localModelProblem } from "./src/modules/local-model.ts";
 import { answered, ask, fail, ok } from "../speaker/init.ts";
 
 // The one place that resolves commander for the root init.ts, which has no dependencies of its own.

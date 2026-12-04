@@ -106,7 +106,7 @@ Needs Linux or macOS with `mise`, Docker (to build the guest image), and `/dev/k
 mise trust && mise install
 mise run init speaker      # the owner password and the address others reach this machine at
 mise run speaker           # start speaker (keeps running: use a second terminal)
-mise run init bottle       # host checks, speaker's URL, the model server
+mise run init bottle       # host checks, speaker's URL, the model server (or none: hosted models only)
 ```
 
 `init` is for the first time only: it asks little, writes the settings file and prints the next steps. It stops at once if the file exists (`speaker/.env`, `~/.bottle/config.json`); later changes are edits to that file. Scripts can pass `--yes` and flags (`mise run init speaker --help`, `mise run init bottle --help`).
@@ -116,7 +116,7 @@ Then:
 1. Open `PUBLIC_URL/admin` and sign in. Speaker stays locked until the owner signs in after each restart. (On iOS Safari over HTTPS, use **Share → Add to Home Screen**, then enable push notifications under **Setup → Owner security**.)
 2. In **Setup**, add services, secrets, SSH targets, shares, and browser sites.
 3. **Direct agent:** give it `SPEAKER_URL` and tell it to read `$SPEAKER_URL/_speaker/help`.
-4. **Sandboxed agent:** `mise run bottle build` and `mise run bottle register` once, approve the host card in `/admin`, then `mise run bottle run "<prompt>"` (attaches to Pi; `Ctrl-\` detaches; `-d` runs detached).
+4. **Sandboxed agent:** `mise run bottle build` and `mise run bottle register` once, approve the host card in `/admin`, then `mise run bottle run "<prompt>"` (a hosted model first needs its key on the speaker service, such as `openrouter`, in Setup; attaches to Pi; `Ctrl-\` detaches; `-d` runs detached).
 5. **Stop:** `mise run bottle stop <id>` archives the agent. `bottle` stops itself 10 minutes after its last agent, or immediately with `mise run bottle down`.
 
 ## Where configuration lives
@@ -127,7 +127,7 @@ _AI-drafted_
 | --- | --- | --- |
 | How speaker runs | `speaker/.env` (from `speaker/.env.example`) | Ports, `PUBLIC_URL`, `DATA_DIR`, `TRUSTED_PROXY`, browser broker |
 | What speaker offers | `/admin` Setup | Services, groups, secrets, SSH targets/shares, browser sites (`DATA_DIR/store.json` encrypted; `DATA_DIR/config.json` plain, hot-reloaded) |
-| bottle | `~/.bottle/config.json` (from `bottle/config.example.json`) | Host, ports, speaker's URL, models, launch templates |
+| bottle | `~/.bottle/config.json` (from `bottle/config.example.json`) | Host, ports, speaker's URL, `modules` (hosted models, local model, Herdr tabs, transcript export), launch templates |
 | Extensions and in-VM MCPs | `bottle/catalog.json` | Must match the Pi tree built from `bottle/guest/` |
 | Guest tools | `bottle/guest/locally-available-tools.md` | One line per tool installed in the guest image |
 | Herdr mod (optional) | Mod Settings in Herdr | Speaker's URL, bottle's control URL, bottle's machine |
