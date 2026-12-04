@@ -146,7 +146,7 @@ export default class Speaker extends View {
   act(cx, action) {
     cx.spawn(async (cx) => {
       try {
-        await action();
+        await action(cx);
         this.error = undefined;
       } catch (error) {
         this.error = error.message;
@@ -215,7 +215,7 @@ export default class Speaker extends View {
     if (this.signingIn || !this.password.value()) return;
     this.signingIn = true;
     cx.notify();
-    this.act(cx, async () => {
+    this.act(cx, async (cx) => {
       try {
         ({ token, publicUrl } = await api("/signin", { password: this.password.value() }));
         this.password.set_value("");
@@ -233,7 +233,7 @@ export default class Speaker extends View {
   }
 
   save(cx) {
-    this.act(cx, async () => {
+    this.act(cx, async (cx) => {
       const clean = (input) => input.value().trim().replace(/\/$/, "");
       const next = { url: clean(this.urlInput), bottle: clean(this.bottleInput), machine: clean(this.machineInput) };
       if (!next.url) throw new Error("Speaker URL is required");
