@@ -232,12 +232,15 @@ self.addEventListener('notificationclick', (e) => {
     c.json({
       grants: core.engine.grants().map((g) => ({
         id: g.id,
+        kind: g.kind,
         subject: g.subject,
         who: core.engine.whoOf(g),
         item: g.item,
         expiresAt: g.expiresAt,
+        grantedMs: g.grantedMs,
         ...core.engine.describe(g),
       })),
+      groups: Object.fromEntries(Object.entries(core.groups).map(([k, v]) => [k, v.items])),
     }),
   )
   const pendingOf = (id: string) => {
@@ -256,6 +259,10 @@ self.addEventListener('notificationclick', (e) => {
   })
   admin.post('/api/grants/:id/revoke', (c) => {
     core.engine.revoke(c.req.param('id'))
+    return c.body(null, 204)
+  })
+  admin.post('/api/grants/:id/extend', (c) => {
+    core.engine.extend(c.req.param('id'))
     return c.body(null, 204)
   })
   admin.all('/api/*', (c) => apiError(c, 404, 'No such owner API route'))

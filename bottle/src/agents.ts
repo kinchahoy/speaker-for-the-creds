@@ -305,6 +305,8 @@ export class Agents {
         input.name ?? template.label,
         `${model} · Pi on ${hostname()}`,
         launchExt.map((id) => `ext:${id}`),
+        template.id,
+        template.want,
       ),
     );
     let guest: Guest;

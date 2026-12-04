@@ -966,3 +966,66 @@ test('scoped grants: two scoped items, calls inside and outside, the refusal nam
   assert.equal((await a.as('/notes/things/7')).status, 403)
   assert.equal(f.seen.length, 3)
 })
+
+test('grant legibility: 2-column kind grid, pencil-off read-only, template drift/removals, and owner API extend', async (t) => {
+  const f = await start(t)
+  await f.saveService('obsidian', { secret: 'k' })
+  await f.saveService('obsidian:tasks', { baseUrl: `${f.upstreamUrl}/base/tasks` })
+  await f.saveService('openrouter', { secret: 'k' })
+  assert.equal(
+    (await f.form('/groups/save', { id: 'life', items: 'obsidian:tasks.full\nsite:huggingface.co' })).status,
+    303,
+  )
+  await sandbox(t, f, ['site'])
+  const created = await f.call('/_speaker/hosts/agents', {
+    ...f.json({ label: 'Life assistant', agent: 'Pi on box', template: 'life', baseline: ['group:life'] }),
+    headers: { authorization: 'Bearer host-token', 'content-type': 'application/json' },
+  })
+  assert.equal(created.status, 201)
+  const { id: agentId, token: agentToken } = (await created.json()) as { id: string; token: string }
+  const ask = await f.call('/_speaker/requests', {
+    ...f.json({
+      want: [
+        'obsidian:tasks.full',
+        'openrouter.read',
+        'site:api.exa.ai',
+        'site:*.wikipedia.org',
+        'site:arxiv.org',
+        'site:github.com',
+        'site:lobste.rs',
+      ],
+      reason: 'test',
+      duration: '1h',
+    }),
+    headers: { authorization: `Bearer ${agentToken}`, 'content-type': 'application/json' },
+  })
+  assert.equal(ask.status, 202)
+  const [card] = await f.cards()
+  const adminHtml = async () => (await f.call('/admin', { headers: { cookie: f.cookie() } })).text()
+  const page1 = await adminHtml()
+  assert.match(page1, /class="kgrid"/)
+  assert.match(page1, /obsidian<span class="sc">\/tasks<\/span>/)
+  assert.match(page1, /openrouter<svg class="ic-ro"/)
+  assert.match(page1, /data-more="1">\+1</)
+  await f.decide(card.id, 'approve')
+  const page2 = await adminHtml()
+  assert.match(page2, new RegExp(`data-tpl-btn="${agentId}"`))
+  assert.match(page2, /−huggingface/)
+  assert.match(page2, /class="ibar"/)
+  const svg = await (await f.call('/admin/assets/icons.svg', { headers: { cookie: f.cookie() } })).text()
+  assert.ok(svg.includes('id="i-ro"'))
+  const { token } = (await (await f.call('/admin/api/signin', f.json({ password: ownerPassword }))).json()) as {
+    token: string
+  }
+  const active = (await (
+    await f.call('/admin/api/active', { headers: { authorization: `Bearer ${token}` } })
+  ).json()) as { grants: { id: string; kind: string; item: string }[]; groups: Record<string, string[]> }
+  assert.deepEqual(active.groups.life, ['obsidian:tasks.full', 'site:huggingface.co'])
+  const g0 = active.grants.find((g) => g.item === 'openrouter.read')!
+  assert.equal(g0.kind, 'service')
+  const ext = await f.call(`/admin/api/grants/${g0.id}/extend`, {
+    ...f.json({}),
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+  })
+  assert.equal(ext.status, 204)
+})

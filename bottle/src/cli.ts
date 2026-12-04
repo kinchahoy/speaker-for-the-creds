@@ -345,6 +345,7 @@ program
       ...(template.model && { model: template.model }),
       // What the template gives at launch without a speaker card; the Herdr launch form shows it.
       extensions: givenAtLaunch(template, extensions).map((id) => `ext:${id}`),
+      want: template.want,
     }));
     const models = await Promise.all(
       availableModels(config).map(async ({ id, alias, label }) => {

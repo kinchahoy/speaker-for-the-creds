@@ -57,6 +57,7 @@ export const startControl = (config: Config, agents: Agents) => {
     agents.list().map((agent) => ({
       id: agent.id,
       name: agent.name,
+      template: agent.templateId,
       state: agent.state,
       attended: agent.attended,
       model: agent.model,

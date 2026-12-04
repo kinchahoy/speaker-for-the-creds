@@ -38,12 +38,30 @@ nav.tabs{display:flex;gap:2px;margin-left:10px}nav.tabs a{display:flex;align-ite
 h2{display:flex;align-items:baseline;flex-wrap:wrap;gap:10px;font-size:1.2rem;font-weight:750;letter-spacing:-.02em;margin:0 0 14px}h2 small{font-size:.82rem;font-weight:650;color:var(--pico-muted-color)}h3{font-size:1.02rem;font-weight:700;margin:16px 0 10px}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:.65rem;padding:18px 20px;margin-bottom:18px}.panel.region{background:var(--region);border-color:color-mix(in oklch,var(--pico-primary) 18%,var(--line))}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,380px),1fr));gap:16px;align-items:start}
-.region article{margin:0;padding:18px 18px 0;background:var(--surface);border:1px solid var(--line);border-radius:.65rem;box-shadow:light-dark(0 4px 14px rgba(18,24,40,.06),none)}.region article>header,.region article>footer{margin:0 0 10px;padding:0;background:none;border:0}.region article>footer{padding-bottom:12px;margin:0}
-.card-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}.card-head strong{font-size:1.08rem;font-weight:750}.card-meta{display:block;margin-top:3px;line-height:1.45;color:var(--pico-muted-color)}
-.reason{margin:10px 0 12px;padding:8px 12px;border-radius:.45rem;background:var(--surface-2);font-size:.94rem}.reason-label{font-size:.75rem;font-weight:750;color:var(--pico-muted-color);margin-right:6px;text-transform:uppercase;letter-spacing:.04em}
-.context-note{display:flex;align-items:center;gap:7px;margin:0 0 10px;padding:7px 10px;border-radius:.45rem;background:var(--surface-2);color:var(--pico-muted-color);font-size:.84rem;line-height:1.35}.context-note .ic{width:15px;height:15px}
-.stub{position:relative;margin:14px -18px 0;padding:14px 18px 18px;border-top:2px dashed var(--perf)}.stub::before,.stub::after{content:"";position:absolute;top:-9px;width:16px;height:16px;border-radius:50%;background:var(--region)}.stub::before{left:-9px}.stub::after{right:-9px}
-.list article,.panel>article{margin:0;padding:8px 0;background:none;border:0;box-shadow:none;border-radius:0}.list article+article{border-top:1px solid var(--line)}.panel>article>header,.list article>header{margin:0;padding:0;background:none;border:0}.scope{margin:0 0 8px}.alert{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:.9rem}.alert .mark{width:22px;height:22px}.alert .mark .ic{width:14px;height:14px}.alert code{background:none;padding:0;font-weight:650}
+.region article{margin:0;padding:14px 16px;background:var(--surface);border:1px solid var(--line);border-radius:.65rem;box-shadow:light-dark(0 2px 10px rgba(18,24,40,.05),none)}.region article>header,.region article>footer{margin:0 0 8px;padding:0;background:none;border:0}.region article>footer{margin:8px 0 0}
+.card-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.card-head strong{font-size:1.02rem;font-weight:700}.card-meta{display:block;margin-top:2px;font-size:.82rem;line-height:1.4;color:var(--pico-muted-color)}
+.reason{margin:8px 0;color:var(--pico-muted-color);font-size:.9rem}.reason q{quotes:"\\201C" "\\201D"}
+.context-note{display:flex;align-items:center;gap:7px;margin:6px 0;padding:6px 10px;border-radius:.45rem;background:var(--surface-2);color:var(--pico-muted-color);font-size:.82rem;line-height:1.35}.context-note .ic{width:15px;height:15px}
+.stub{margin:10px 0 0;padding:10px 0 0;border-top:1px solid var(--line)}
+.list article,.panel>article{margin:0;padding:9px 0;background:none;border:0;box-shadow:none;border-radius:0}.list article+article{border-top:1px solid var(--line)}.panel>article>header,.list article>header{margin:0;padding:0;background:none;border:0}.alert{display:flex;align-items:center;gap:7px;margin:5px 0;font-size:.84rem;color:var(--warn)}.alert .mark{width:20px;height:20px}.alert .mark .ic{width:13px;height:13px}.alert code{background:none;padding:0;font-weight:650}
+.tbadge{display:inline-flex;align-items:center;padding:0 7px;min-height:20px;height:20px;border-radius:5px;border:1px solid var(--line);background:var(--surface-2);color:var(--pico-muted-color);font-size:.76rem;font-weight:600;cursor:pointer;vertical-align:middle}
+.tbadge:hover,.tbadge[aria-expanded=true]{border-color:var(--pico-muted-color);color:var(--pico-color)}
+.af{margin-top:6px;display:flex;flex-direction:column;gap:3px;font-size:.88rem;line-height:1.45}
+.afr{display:flex;align-items:baseline;gap:7px}.afr .plus{color:var(--ok);font:700 .84rem var(--pico-font-family-monospace);flex:none}.afr .av{flex:1;min-width:0}
+.kgrid{display:grid;grid-template-columns:1fr 1fr;gap:3px 16px;width:100%}.kcell{display:grid;grid-template-columns:3.4rem 1fr;gap:0 8px;align-items:baseline;min-width:0}.kcell.span{grid-column:1 / -1}
+.lk{color:var(--pico-muted-color);font-size:.78rem;font-weight:600;user-select:none}
+.tok{display:inline;padding:1px 3px;margin:0 -3px;border:0;background:none;color:var(--pico-color);font:inherit;line-height:inherit;border-radius:4px;cursor:pointer;min-height:0;vertical-align:baseline;text-align:left}
+.tok:hover,.tok.on{background:var(--surface-2)}.tok.static{cursor:default}.tok.static:hover{background:none}
+.tok .sc{color:var(--pico-muted-color)}.tok.ro{color:var(--pico-muted-color)}.tok .cond{color:var(--pico-muted-color);font-size:.76rem}
+.ic-ro{width:12px;height:12px;vertical-align:-1.5px;margin-left:3px;fill:none;stroke:var(--pico-muted-color);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
+.more{display:inline;padding:0 5px;margin-left:5px;border:0;background:none;color:var(--pico-muted-color);font:500 .78rem inherit;min-height:0;border-radius:4px;cursor:pointer}.more:hover{background:var(--surface-2);color:var(--pico-color)}
+.rmtok{color:var(--pico-muted-color);text-decoration:line-through;opacity:.75;font-size:.84rem;margin-left:6px}
+.ibar{margin-top:6px;padding:6px 10px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:.82rem}
+.ibar[hidden]{display:none}
+.ibar code{background:none;padding:0;color:var(--pico-color);font-size:.82rem}.ibar .grow{flex:1;min-width:0}.ibar .ib{min-height:26px;min-width:26px}
+.ibar button:not(.ib){min-height:28px;padding:0 10px;font-size:.78rem}
+.tplbox{margin-top:6px;padding:6px 10px;border-radius:6px;background:var(--surface-2);border:1px dashed var(--line);font-size:.84rem}
+.tplbox>small{display:block;color:var(--pico-muted-color);margin-bottom:3px}
 .mark,.k{--h:225;--m:light-dark(oklch(47% .085 var(--h)),oklch(75% .075 var(--h)))}.k{display:inline-grid;place-items:center;vertical-align:middle;margin-right:6px;color:var(--pico-muted-color)}.mark{display:grid;place-items:center;width:30px;height:30px;border-radius:.45rem;background:color-mix(in oklch,var(--m) 13%,transparent);color:var(--m);flex:none}.mark.tier-routine{--m:var(--t1)}.mark.tier-notable{--m:var(--t2)}.mark.tier-sensitive{--m:var(--t3)}.chips .mark{width:20px;height:20px}.chips .mark .ic{width:13px;height:13px}
 mark,.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:.76rem;font-weight:700;vertical-align:middle;line-height:1.45}mark{background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn-line)}.badge{background:var(--surface-2);color:var(--pico-muted-color);border:1px solid var(--line)}
 .warn{color:var(--bad)}p.warn{padding:10px 14px;border-radius:.5rem;background:var(--bad-bg);border:1px solid var(--bad-line);font-weight:600}
@@ -72,7 +90,7 @@ table.data-table{margin:0 0 8px;font-size:.9rem}table.data-table th{color:var(--
 dialog>article{max-width:440px}dialog>article>header,dialog>article>footer{border:0;background:none}dialog>article>header{padding-bottom:0}dialog>article>footer{padding-top:0}
 @media(pointer:fine){.keyline button{min-height:36px}.ib{min-width:28px;min-height:28px}.ib .ic{width:16px;height:16px}.cs .ib{min-width:22px;min-height:22px}.cs .ic{width:13px;height:13px}.rw:not(.sv) .acts{opacity:0}.sv .acts{opacity:.65}.gr:hover .acts,.gr:focus-within .acts{opacity:1}.chips label,.jump-links a,.on a:not(.action-btn),.seg a{min-height:34px}}
 @media(pointer:coarse){.gr{--ac:6rem}.rw.sv{--ac:14rem}.cs .c .ib{min-width:44px;min-height:44px;margin:-10px -12px -10px -6px}}
-@media(max-width:640px){.rw,.ev>summary{display:flex;gap:8px;min-height:44px;font-size:.94rem}.sc{padding-left:1.2rem}.rw>.mc,.rw>.n,.rw>.acts,.ev>summary>.ag{display:none}.rw>.nm1,.ev>summary>.w{flex:1 1 0}.rw.cs{min-height:0}.cs div{flex:1}.cs span.c{font-size:.88rem}details[open]>.xb{display:grid;gap:8px;padding:4px 0 10px 26px;font-size:.94rem}.xb .bt{display:flex;flex-wrap:wrap;gap:8px}.xb .bt>*{flex:1 1 40%}.xb .bt button,.xb .bt .action-btn{width:100%}.ev .kv{padding-left:0}.ah .nt{flex:1 1 100%}.ah .md{flex:1 1 9rem}.stub button{min-height:46px}.keyline{flex-wrap:wrap}.keyline input{flex:1 1 100%}.top .in{padding-inline:10px}h1{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}nav.tabs{margin-left:0}nav.tabs a{padding:0 10px}.bar>a,.bar small:not(.offline){display:none}main{padding:14px 12px calc(56px + env(safe-area-inset-bottom))}.panel{padding:14px}.panel.region{padding:10px}.region article{padding:14px 14px 0}.stub{margin:12px -14px 0;padding:12px 14px 14px}.chips,.jump-links{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.chips>*,.jump-links>*{flex:none}.chips input[type=text]{flex:0 0 9rem}table.data-table thead{display:none}table.data-table,table.data-table tbody,table.data-table tr,table.data-table td{display:block;width:100%!important}table.data-table tr{padding:10px 0;border-top:1px solid var(--line)}table.data-table td{display:flex;align-items:baseline;gap:12px;border:0;padding:3px 0}table.data-table td::before{content:attr(data-label);color:var(--pico-muted-color);font-size:.8rem;font-weight:600;flex:0 0 6rem}table.data-table td:has(>div){display:block}table.data-table td:empty{display:none}table.data-table td:first-child{display:block;text-align:left}table.data-table td:first-child::before{display:block}table.data-table td.act{justify-content:flex-end}table.data-table td.act::before{content:none}}
+@media(max-width:640px){.kgrid{grid-template-columns:1fr}.rw,.ev>summary{display:flex;gap:8px;min-height:44px;font-size:.94rem}.sc{padding-left:1.2rem}.rw>.mc,.rw>.n,.rw>.acts,.ev>summary>.ag{display:none}.rw>.nm1,.ev>summary>.w{flex:1 1 0}.rw.cs{min-height:0}.cs div{flex:1}.cs span.c{font-size:.88rem}details[open]>.xb{display:grid;gap:8px;padding:4px 0 10px 26px;font-size:.94rem}.xb .bt{display:flex;flex-wrap:wrap;gap:8px}.xb .bt>*{flex:1 1 40%}.xb .bt button,.xb .bt .action-btn{width:100%}.ev .kv{padding-left:0}.ah .nt{flex:1 1 100%}.ah .md{flex:1 1 9rem}.stub button{min-height:42px}.keyline{flex-wrap:wrap}.keyline input{flex:1 1 100%}.top .in{padding-inline:10px}h1{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}nav.tabs{margin-left:0}nav.tabs a{padding:0 10px}.bar>a,.bar small:not(.offline){display:none}main{padding:14px 12px calc(56px + env(safe-area-inset-bottom))}.panel{padding:14px}.panel.region{padding:10px}.region article{padding:12px}.chips,.jump-links{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.chips>*,.jump-links>*{flex:none}.chips input[type=text]{flex:0 0 9rem}table.data-table thead{display:none}table.data-table,table.data-table tbody,table.data-table tr,table.data-table td{display:block;width:100%!important}table.data-table tr{padding:10px 0;border-top:1px solid var(--line)}table.data-table td{display:flex;align-items:baseline;gap:12px;border:0;padding:3px 0}table.data-table td::before{content:attr(data-label);color:var(--pico-muted-color);font-size:.8rem;font-weight:600;flex:0 0 6rem}table.data-table td:has(>div){display:block}table.data-table td:empty{display:none}table.data-table td:first-child{display:block;text-align:left}table.data-table td:first-child::before{display:block}table.data-table td.act{justify-content:flex-end}table.data-table td.act::before{content:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
 `
 export const icons: Record<string, [icon: string, hue: number, label?: string]> = {
@@ -91,6 +109,7 @@ export const icons: Record<string, [icon: string, hue: number, label?: string]> 
   browser: ['app-window', 264, 'Browser session'],
   info: ['info', 225],
   edit: ['pencil', 0],
+  ro: ['pencil-off', 0, 'Read-only'],
   log: ['scroll-text', 0],
   del: ['trash', 0],
   revoke: ['circle-x', 0],
@@ -110,7 +129,7 @@ const mark = (kind: string, tier?: string, label?: string) =>
 // relative times, Approve labels that follow the duration and selection, conditional auth header field, live-polling
 // status, deep links that open the disclosure holding their target, and accessible <dialog> confirmations.
 const pageScript = `const units = [['d', 86400], ['h', 3600], ['m', 60]]
-Idiomorph.defaults.callbacks.beforeAttributeUpdated = (name) => name !== 'open'
+Idiomorph.defaults.callbacks.beforeAttributeUpdated = (name, node) => name !== 'open' && !(name === 'hidden' && (node.dataset?.bar || node.dataset?.tplBox))
 Idiomorph.defaults.callbacks.beforeNodeMorphed = (node) => !node.getAttribute?.('id')?.startsWith('request-')
 const syncHeaderField = () => {
   const sel = document.querySelector('select[name=authType]')
@@ -121,6 +140,10 @@ const syncHeaderField = () => {
 }
 const reveal = () => {
   const target = document.getElementById(decodeURIComponent(location.hash.slice(1)))
+  if (target?.dataset.bar) {
+    target.hidden = false
+    document.querySelector('[data-tok="' + CSS.escape(target.dataset.bar) + '"]')?.classList.add('on')
+  }
   for (let d = target?.closest('details'); d; d = d.parentElement.closest('details')) d.open = true
   target?.scrollIntoView()
 }
@@ -184,6 +207,40 @@ document.addEventListener('change', (e) => {
   if (e.target.matches('[name=kind],[name=duration],[name=items]')) tick()
 })
 document.addEventListener('click', (e) => {
+  const more = e.target.closest('[data-more]')
+  if (more) {
+    const w = more.previousElementSibling
+    const open = !w.hidden
+    w.hidden = open
+    more.textContent = open ? '+' + more.dataset.more : 'less'
+    return
+  }
+  const tb = e.target.closest('[data-tpl-btn]')
+  if (tb) {
+    const box = tb.closest('article')?.querySelector('[data-tpl-box="' + CSS.escape(tb.dataset.tplBtn) + '"]')
+    if (box) { box.hidden = !box.hidden; tb.setAttribute('aria-expanded', String(!box.hidden)) }
+    return
+  }
+  const tok = e.target.closest('[data-tok]')
+  if (tok) {
+    const host = tok.closest('article')
+    const id = tok.dataset.tok
+    const was = tok.classList.contains('on')
+    host.querySelectorAll('[data-tok].on').forEach((el) => el.classList.remove('on'))
+    host.querySelectorAll('[data-bar]').forEach((el) => { el.hidden = true })
+    if (!was) {
+      tok.classList.add('on')
+      const bar = host.querySelector('[data-bar="' + CSS.escape(id) + '"]')
+      if (bar) bar.hidden = false
+    }
+    return
+  }
+  if (e.target.closest('[data-bar-close]')) {
+    const host = e.target.closest('article')
+    host.querySelectorAll('[data-tok].on').forEach((el) => el.classList.remove('on'))
+    host.querySelectorAll('[data-bar]').forEach((el) => { el.hidden = true })
+    return
+  }
   if (e.target.matches('[data-copy]')) {
     const b = e.target
     b.closest('.keyline').querySelector('input').select()
@@ -505,6 +562,108 @@ export function agents(
     type === 'host'
       ? html`<small class="card-meta" id="host-${subject}">${registered({ source: who.source, registeredAt: who.at as number })}</small>`
       : html`${who.agent !== undefined ? html`<small class="card-meta">${idLine('self', { agent: who.agent })}</small>` : ''}<small class="card-meta">${idLine('known', who)}${twin(byId.get(subject))}</small>`
+  const kindOrder = ['ssh', 'secret', 'browser', 'folder', 'service', 'mcp', 'ext', 'site', 'host'] as const
+  const kindOfItem = (item: string) => {
+    const m = /^(site|secret|ssh|folder|mcp|ext|group|host|browser):/.exec(parseItem(item).base)
+    return m ? m[1] : 'service'
+  }
+  const shortHost = (host: string) => {
+    const h = host.replace(/^(\*\.|www\.)/, '')
+    const parts = h.split('.')
+    if (parts.length === 2) return parts[0]
+    if (parts.length === 3 && parts[0] === 'api') return parts[1]
+    return parts.length > 2 ? parts.slice(0, -1).join('.') : h
+  }
+  const dupSitesOf = (items: string[]) => {
+    const seen = new Set<string>(),
+      dup = new Set<string>()
+    for (const x of items) {
+      const s = shortHost(parseItem(x).base.slice(5))
+      if (seen.has(s)) dup.add(s)
+      else seen.add(s)
+    }
+    return dup
+  }
+  const shortParts = (item: string, kind: string, dupSites?: Set<string>) => {
+    const { base, conditions } = parseItem(item)
+    if (kind === 'service') {
+      const id = base.replace(/\.(read|full)$/, '')
+      const i = id.indexOf(':')
+      return {
+        lbl: i < 0 ? id : id.slice(0, i),
+        sc: i < 0 ? '' : `/${id.slice(i + 1)}`,
+        cond: conditions !== undefined,
+      }
+    }
+    if (kind === 'site') {
+      const h = base.slice(5)
+      const s = shortHost(h)
+      return { lbl: dupSites?.has(s) ? h.replace(/^\*\./, '') : s, sc: '', cond: false }
+    }
+    if (kind === 'folder') return { lbl: base.slice(7).replace(/:rw$/, ''), sc: '', cond: false }
+    return { lbl: base.slice(base.indexOf(':') + 1), sc: '', cond: false }
+  }
+  const expandBaseline = (want?: string[], launched?: string[]) => {
+    if (!want?.length && !launched?.length) return undefined
+    const out = new Set<string>()
+    for (const w of want ?? []) {
+      if (w.startsWith('group:') && Object.hasOwn(groups, w.slice(6)))
+        for (const x of groups[w.slice(6)].items) out.add(x)
+      else out.add(w)
+    }
+    for (const x of launched ?? []) out.add(x)
+    return out
+  }
+  const roIcon = html`<svg class="ic-ro" aria-label="read-only"><use href="/admin/assets/icons.svg#i-ro"></use></svg>`
+  type GridEntry = { item: string; kind: string; id?: string; title?: string; badge?: string }
+  const kindGrid = (entries: GridEntry[], removed: string[] = [], ask = false) => {
+    const byKind = new Map<string, GridEntry[]>()
+    const rmByKind = new Map<string, string[]>()
+    for (const e of entries) {
+      const list = byKind.get(e.kind) ?? []
+      list.push(e)
+      byKind.set(e.kind, list)
+    }
+    for (const item of removed) {
+      const k = kindOfItem(item)
+      const list = rmByKind.get(k) ?? []
+      list.push(item)
+      rmByKind.set(k, list)
+    }
+    const dupSites = dupSitesOf([...(byKind.get('site') ?? []).map((e) => e.item), ...(rmByKind.get('site') ?? [])])
+    const tokHtml = (e: GridEntry) => {
+      const ro = level(e.item) === 'R'
+      const { lbl, sc, cond } = shortParts(e.item, e.kind, dupSites)
+      const body = html`${lbl}${sc ? html`<span class="sc">${sc}</span>` : ''}${cond ? html` <span class="cond">[scoped]</span>` : ''}${ro ? roIcon : ''}${e.badge ? html` <mark>${e.badge}</mark>` : ''}`
+      return e.id
+        ? html`<button type="button" class="tok${ro ? ' ro' : ''}" data-tok="${e.id}" title="${e.title ?? e.item}">${body}</button>`
+        : html`<span class="tok static${ro ? ' ro' : ''}" title="${e.title ?? e.item}">${body}</span>`
+    }
+    const comma = (list: Html[]) => list.map((el, i) => (i ? html`, ${el}` : el))
+    const cells: Html[] = []
+    for (const k of kindOrder) {
+      const list = byKind.get(k) ?? []
+      const rms = rmByKind.get(k) ?? []
+      if (!list.length && !rms.length) continue
+      const span = k === 'site' || (k === 'service' && list.length + rms.length > 1)
+      const rmHtml = rms.map(
+        (item) => html`<span class="rmtok" title="${item} (removed)">−${shortParts(item, k, dupSites).lbl}</span>`,
+      )
+      let val: Html
+      if (k === 'site' && list.length > 4) {
+        val = html`${comma(list.slice(0, 4).map(tokHtml))}<span hidden>, ${comma(list.slice(4).map(tokHtml))}</span><button type="button" class="more" data-more="${list.length - 4}">+${list.length - 4}</button>${rmHtml}`
+      } else {
+        val = html`${comma(list.map(tokHtml))}${rmHtml}`
+      }
+      cells.push(
+        html`<div class="kcell${span ? ' span' : ''}"><span class="lk">${k === 'site' ? 'web' : k}</span><span>${val}</span></div>`,
+      )
+    }
+    if (!cells.length) return ''
+    const grid = html`<div class="kgrid">${cells}</div>`
+    return html`<div class="af"><div class="afr">${ask ? html`<span class="plus">+</span>` : ''}<div class="av">${grid}</div></div></div>`
+  }
+
   const cardHtml = (r: Card) => {
     const host = r.type === 'host'
     const a = byId.get(r.subject)
@@ -539,18 +698,23 @@ export function agents(
     const risky =
       !host &&
       (['1d', '30d', 'permanent'].includes(r.duration) || r.items.some((i) => i.tier === 'sensitive' && !i.wider))
-    const some = r.items.slice(0, 3).map((i) => i.item)
     const noted = r.items.filter((i) => i.warning || i.tier === 'sensitive')
-    // A bundle reads as its name, size and a scope summary, with sensitive items or server warnings outside the Review; loose items show directly.
-    const bundle = asked.length
-      ? html`<p class="scope"><strong>${asked.map((g) => g.name).join(', ')}</strong> · ${plural(r.items.length, 'capability', 'capabilities')} · <small>${some.join(', ')}${r.items.length > 3 ? ` and ${r.items.length - 3} more` : ''}</small></p>${noted.map(
-          (i) => {
-            const [icon, label] = itemIcon(i)
-            return html`<p class="alert">${mark(icon, i.tier ?? 'sensitive', label)}<span><code>${i.item}</code>${i.warning ? html` <mark title="${i.hint ?? ''}">${i.warning}</mark>` : ''}</span></p>`
-          },
-        )}`
-      : ''
-    return html`<article id="request-${r.id}" data-kind="${[...new Set(r.items.map((i) => i.kind))].join(' ')}"><header><div class="card-head"><strong>${a ? a.label : r.who.label}</strong> <small title="Chosen by the agent; speaker has not verified it">self-reported</small>${a ? title(a) : ''}${r.as ? html` <small>as <code>${r.as}</code></small>` : ''}<small>${host ? 'wants to register' : html`${a?.sandboxHost ? `${a.sandboxHost} · ` : ''}requested ${local(r.createdAt, 'Requested ')}`}</small></div>${meta(r)}</header>${host ? '' : html`<p class="reason"><span class="reason-label">Reason</span> ${r.reason || html`<small>none supplied yet</small>`}</p>`}${bundle}${combo ? html`<p class="context-note">${glyph('info')}<span>${combo}</span></p>` : ''}<form method="post" action="/admin/requests/${r.id}/approve">${r.items.map((i) => hidden('shown', i.item))}${asked.length ? html`<details class="sub-details"><summary>Review ${plural(r.items.length, 'capability', 'capabilities')}</summary>${sets}</details>` : sets}<div class="stub">${duration}<div class="actions"><button class="approve${risky ? ' secondary' : ''}" ${raw(host ? '' : 'data-sync')}>${host ? 'Approve host' : `Approve ${r.duration === 'permanent' ? 'until revoked' : `for ${r.duration}`}`}</button><button class="deny" formaction="/admin/requests/${r.id}/deny">${host ? 'Deny host' : 'Deny'}</button>${r.template ? html`<button class="secondary" name="standing" value="10">Approve this and the next 10 launches of ${r.template}</button>` : ''}</div></div></form>${r.trigger ? html`<footer><small>Triggered by <code>${r.trigger}</code></small></footer>` : ''}</article>`
+    const tpl = r.template ?? a?.template
+    const grid = kindGrid(
+      r.items.map((i) => ({
+        item: i.item,
+        kind: i.kind,
+        title: [i.item, i.text, i.warning].filter(Boolean).join(' · '),
+      })),
+      [],
+      true,
+    )
+    return html`<article id="request-${r.id}" data-kind="${[...new Set(r.items.map((i) => i.kind))].join(' ')}"><header><div class="card-head"><span><strong>${a ? a.label : r.who.label}</strong>${tpl ? html` <span class="tbadge" title="Template ${tpl}">${tpl}</span>` : ''} <small title="Chosen by the agent; speaker has not verified it">self-reported</small>${a ? title(a) : ''}${r.as ? html` <small>as <code>${r.as}</code></small>` : ''}</span><small class="dim">${host ? 'wants to register' : html`${a?.sandboxHost ? `${a.sandboxHost} · ` : ''}${local(r.createdAt, 'Requested ')}`}</small></div>${meta(r)}</header>${grid}${noted.map(
+      (i) => {
+        const [icon, label] = itemIcon(i)
+        return html`<p class="alert">${mark(icon, i.tier ?? 'sensitive', label)}<span><code>${i.item}</code>${i.warning ? html` <mark title="${i.hint ?? ''}">${i.warning}</mark>` : ''}</span></p>`
+      },
+    )}${combo ? html`<p class="context-note">${glyph('info')}<span>${combo}</span></p>` : ''}${host ? '' : html`<p class="reason">${r.reason ? html`<q>${r.reason}</q>` : html`<small>No reason given</small>`}</p>`}<form method="post" action="/admin/requests/${r.id}/approve">${r.items.map((i) => hidden('shown', i.item))}<details class="sub-details"><summary>Pick items (${r.items.length})</summary>${sets}</details><div class="stub">${duration}<div class="actions"><button class="approve${risky ? ' secondary' : ''}" ${raw(host ? '' : 'data-sync')}>${host ? 'Approve host' : `Approve ${r.duration === 'permanent' ? 'until revoked' : `for ${r.duration}`}`}</button><button class="deny" formaction="/admin/requests/${r.id}/deny">${host ? 'Deny host' : 'Deny'}</button>${r.template ? html`<button class="secondary" name="standing" value="10">Approve + next 10 ${r.template}</button>` : ''}</div></div></form>${r.trigger ? html`<footer><small>Triggered by <code>${r.trigger}</code></small></footer>` : ''}</article>`
   }
 
   const end = (g: { expiresAt: string | null }) => (g.expiresAt ? Date.parse(g.expiresAt) : Number.POSITIVE_INFINITY)
@@ -561,87 +725,64 @@ export function agents(
     const c = a.counts
     const odd = [c.refused && `${c.refused} refused`, c.blocked && `${c.blocked} blocked`].filter(Boolean).join(' · ')
     const held = a.launched ?? []
-    // The expiry every grant shares is shown once on the header; a grant shows its own only when it differs.
     const common = mine.length && mine.every((g) => g.expiresAt === mine[0].expiresAt) ? mine[0].expiresAt : undefined
     const when = (g: Grant) =>
-      g.expiresAt === common
-        ? ''
-        : g.expiresAt === null
-          ? html`<span title="no expiry">∞</span>`
-          : local(Date.parse(g.expiresAt), 'Expires ')
+      g.expiresAt === null ? html`<span title="no expiry">∞</span>` : local(Date.parse(g.expiresAt), 'Expires ')
     const state = (g: Grant) => {
       const [text, title] = enforcing[g.enforcement as keyof typeof enforcing] ?? []
       return text ? html`<mark data-state="${g.enforcement}" title="${title}">${text}</mark>` : ''
     }
     const extendable = (g: Grant) => g.expiresAt !== null && g.grantedMs !== undefined
     const span1 = (g: Grant) => span(g.grantedMs ?? 0)
-    const acts = (g: Grant): Act[] => {
+    const addrOf = (id: string) => (services[id] ? addr(services[id].baseUrl) : '')
+    const baseSet = expandBaseline(a.baseline, held)
+    const heldItems = new Set(mine.map((g) => g.item))
+    const hasBase = Boolean(baseSet && mine.some((g) => baseSet.has(g.item)))
+    const heldBase = hasBase ? mine.filter((g) => baseSet!.has(g.item)) : []
+    const drift = hasBase ? mine.filter((g) => !baseSet!.has(g.item)) : mine
+    const removed = hasBase ? [...baseSet!].filter((x) => !heldItems.has(x) && !held.includes(x)) : []
+    const toEntry = (g: Grant): GridEntry => ({
+      item: g.item,
+      kind: g.kind,
+      id: g.id,
+      title: [g.item, g.kind === 'service' ? addrOf(sid(g)) : g.detail.text, g.detail.warning]
+        .filter(Boolean)
+        .join(' · '),
+      badge: enforcing[g.enforcement as keyof typeof enforcing]?.[0],
+    })
+    const driftEntries: GridEntry[] = [
+      ...drift.map(toEntry),
+      ...open.map((s) => ({
+        item: `ssh:${s.what}`,
+        kind: 'ssh',
+        id: `ssh-${s.id}`,
+        title: `Open SSH session ${s.what}`,
+        badge: 'live',
+      })),
+      ...(!hasBase ? held.map((item) => ({ item, kind: 'ext', title: `${item} (launch template)` })) : []),
+    ]
+    const barFor = (g: Grant) => {
       const id = hidden('id', g.id)
       const gone = `Revoke ${g.item} for ${g.label}? Calls using it are blocked immediately.`
-      return [
-        ...(extendable(g)
-          ? [post('/admin/grants/extend', id, 'extend', `Extend ${g.item} by ${span1(g)}`, `Extend by ${span1(g)}`)]
-          : []),
-        post('/admin/grants/revoke', id, 'revoke', `Revoke ${g.item}`, 'Revoke', gone),
-      ]
+      const detail = g.kind === 'service' ? addrOf(sid(g)) : g.detail.text
+      return html`<div class="ibar" id="grant-${g.id}" data-bar="${g.id}" data-item="${g.item}" data-expires="${g.expiresAt ?? ''}" hidden><code>${g.item}</code>${detail ? html`<span class="dim">${detail}</span>` : ''}${state(g)}${g.detail.warning ? html`<mark title="${g.detail.hint ?? ''}">${g.detail.warning}</mark>` : ''}${g.uses ? html`<a href="/admin/log?grant=${encodeURIComponent(g.id)}">${plural(g.uses, 'use', 'uses')}</a>` : ''}<span class="grow"></span><span class="dim">${when(g)}</span>${extendable(g) ? button('/admin/grants/extend', id, `Extend ${span1(g)}`) : ''}${button('/admin/grants/revoke', id, 'Revoke', gone)}<button type="button" class="ib" data-bar-close aria-label="Close">×</button></div>`
     }
-    const tag = (g: Grant) => html`id="grant-${g.id}" data-item="${g.item}" data-expires="${g.expiresAt ?? ''}"`
-    // One grant, one line: kind icon, name, detail (an address for a service), level, uses, own expiry, actions. On a
-    // phone only the icon, name, level and expiry stay on the line; tapping it opens the rest.
-    const line = (g: Grant, name: Html | string, main: Html | string, cls = '') => {
-      const lv = level(g.item)
-      const note = html`${main}${state(g)}${g.detail.warning ? html` <mark title="${g.detail.hint ?? ''}">${g.detail.warning}</mark>` : ''}`
-      const n = g.uses
-        ? html`<a href="/admin/log?grant=${encodeURIComponent(g.id)}">${plural(g.uses, 'use', 'uses')}</a>`
-        : ''
-      return html`<details class="gr ${cls}" ${tag(g)}><summary class="rw">${ico(g.kind)}<span class="clip nm1">${name}</span><span class="clip dim mc">${note}</span><span class="lv ${lv === 'RW' ? 'w' : ''}" title="${lv === 'RW' ? 'read and change' : lv ? 'read only' : ''}">${lv}</span><span class="n">${n}</span><span class="dim">${when(g)}</span><span class="acts">${acts(g).map((a) => a[0])}</span></summary><div class="xb"><span class="dim">${note}</span>${g.uses ? html`<a href="/admin/log?grant=${encodeURIComponent(g.id)}">${plural(g.uses, 'use', 'uses')}</a>` : ''}<div class="bt">${acts(g).map((a) => a[1])}</div></div></details>`
-    }
-    const addrOf = (id: string) => (services[id] ? addr(services[id].baseUrl) : id)
-    // A service is its name; a scope `parent:name` sits under its parent, which is always shown (dimmed when this
-    // agent holds only scopes), as `:name` with the address beyond the parent's.
-    const service = (g: Grant, parent?: string) => {
-      const id = sid(g)
-      return line(
-        g,
-        parent ? html`<span class="dim">:</span>${id.slice(parent.length + 1)}` : id,
-        html`<code title="${services[id]?.baseUrl ?? ''}">${under(addrOf(id), parent && addrOf(parent))}</code>`,
-        parent ? 'sc' : '',
-      )
-    }
-    const svc = mine.filter((g) => g.kind === 'service')
-    const lead = (g: Grant) => sid(g).split(':')[0]
-    const tree = [...new Set(svc.map(lead))]
-      .sort((x, y) => addrOf(x).localeCompare(addrOf(y)))
-      .flatMap((h) => {
-        const own = svc.filter((g) => sid(g) === h).sort((x, y) => x.item.localeCompare(y.item))
-        return [
-          ...(own.length
-            ? own.map((g) => service(g))
-            : [
-                html`<div class="gr rw" title="Not held; its scopes below are">${ico('service')}<span class="clip dim nm1">${h}</span><span class="clip dim mc"><code>${addrOf(h)}</code></span></div>`,
-              ]),
-          ...svc
-            .filter((g) => lead(g) === h && sid(g) !== h)
-            .sort((x, y) => x.item.localeCompare(y.item))
-            .map((g) => service(g, h)),
-        ]
-      })
-    const others = mine.filter((g) => !['service', 'site', 'ext'].includes(g.kind))
-    const chip = (g: Grant) =>
-      html`<span class="c" ${tag(g)} title="${[g.item, g.kind === 'ext' ? g.detail.text : '', g.detail.warning].filter(Boolean).join(' · ')}">${g.item.replace(/^\w+:/, '')}${when(g)}${state(g)}${acts(
-        g,
-      )
-        .slice(when(g) ? 0 : -1)
-        .map((a) => a[0])}</span>`
-    const chips = (kind: string, list: Html[]) =>
-      list.length ? html`<div class="gr rw cs">${ico(kind)}<div>${list}</div></div>` : ''
+    const sessBar = (s: (typeof open)[number]) =>
+      html`<div class="ibar" data-bar="ssh-${s.id}" hidden><code>${s.what}</code><span class="dim">open since ${local(s.started, 'Open since ')}</span><span class="grow"></span>${button('/admin/ssh/sessions/end', hidden('id', s.id), 'End session', `End this SSH session now? ${s.what}`)}<button type="button" class="ib" data-bar-close aria-label="Close">×</button></div>`
     const ids = (list: Grant[]) => list.map((g) => hidden('id', g.id))
     const toExtend = mine.filter(extendable)
     const model = a.agent.split(' · ')[0].replace(` on ${a.sandboxHost}`, '')
-    const head = html`<header class="ah"><span class="nt"><strong>${a.label}</strong>${a.title ? html`<q>${a.title}</q>` : ''}</span><small class="md">${[a.sandboxHost, model].filter(Boolean).join(' · ')}</small>${mine.some((g) => g.enforcement !== 'enforced') ? html`<mark title="Some access is not yet confirmed in force">not confirmed</mark>` : ''}${odd ? html`<a class="warn" hx-boost="false" href="/admin/log?agent=${encodeURIComponent(a.id)}" title="${c.lastRefusal ?? ''}">${odd}</a>` : ''}${cards.filter((r) => r.subject === a.id).map((r) => html`<a href="#request-${r.id}"><mark>request waiting</mark></a>`)}<span class="grow"></span><small class="t">${a.lastUsedAt ? html`used ${local(a.lastUsedAt, 'Last used ')}` : 'unused'}${common === null ? ' · no expiry' : common ? html` · ${local(Date.parse(common), 'Expires ')} left` : ''}</small>${common !== undefined && toExtend.length && mine.length > 1 ? button('/admin/grants/extend', ids(toExtend), `Extend all grants by ${span1(toExtend[0])}`, '', `+${span1(toExtend[0])}`) : ''}<details class="pop" name="agent-menu"><summary class="ib" aria-label="Details and agent controls" title="Details and agent controls">${glyph('more')}</summary><div><p><small>${idLine('self', a)}<br>${idLine('known', { ...a, via: a.sandboxHost, key: a.tokenHash.slice(0, 8) })}<br>Id <code>${a.id}</code> · enrolled ${local(a.createdAt)}<br>${uses(a.uses, `agent=${encodeURIComponent(a.id)}`)}${a.lastUsedAt ? html`, last used ${local(a.lastUsedAt)}` : ''}<br>${plural(a.requests, 'request', 'requests')} · ${a.granted} granted · ${a.denied} denied · ${c.refused} refused · ${c.blocked} blocked</small></p><div class="actions">${mine.length > 1 ? button('/admin/grants/revoke', ids(mine), `Revoke all ${mine.length} grants`, `Revoke all ${mine.length} grants of ${a.label}? Calls using them are blocked immediately.`) : ''}${button(`/admin/agents/${a.id}/revoke`, '', 'Revoke agent', `Revoke agent ${a.label}? Its token and all its grants end immediately.`)}</div></div></details></header>`
-    const session = (x: (typeof open)[number]) =>
-      html`<details class="gr"><summary class="rw">${ico('ssh')}<span class="clip nm1">${x.what}</span><span class="clip dim mc">${local(x.started, 'Open since ')}</span><span class="lv"></span><span class="n"></span><span></span><span class="acts">${button('/admin/ssh/sessions/end', hidden('id', x.id), `End SSH session ${x.what}`, `End this SSH session now? ${x.what}`, 'revoke')}</span></summary><div class="xb"><div class="bt">${button('/admin/ssh/sessions/end', hidden('id', x.id), 'End session', `End this SSH session now? ${x.what}`)}</div></div></details>`
-    return html`<article id="agent-${a.id}" data-kind="${[...new Set([...mine.map((g) => g.kind), ...open.map(() => 'ssh'), ...held.map(() => 'ext')])].join(' ')}">${head}${tree}${others.sort((x, y) => x.item.localeCompare(y.item)).map((g) => line(g, g.item.replace(/^\w+:|:rw$/g, ''), g.detail.text))}${open.map(session)}${chips('site', mine.filter((g) => g.kind === 'site').map(chip))}${chips('ext', [...held.map((item) => html`<span class="c held" title="${item}: held for the task by the launch template; not revoked here">${item.replace(/^\w+:/, '')}</span>`), ...mine.filter((g) => g.kind === 'ext').map(chip)])}</article>`
+    const tplBtn = a.template
+      ? html`<button type="button" class="tbadge" data-tpl-btn="${a.id}" aria-expanded="false" title="Template ${a.template}">${a.template}</button>`
+      : ''
+    const tplEntries: GridEntry[] = hasBase
+      ? [...heldBase.map(toEntry), ...held.map((item) => ({ item, kind: 'ext', title: `${item} (launch template)` }))]
+      : [...(baseSet ?? [])].map((item) => ({ item, kind: kindOfItem(item) }))
+    const tplBox = a.template
+      ? html`<div class="tplbox" data-tpl-box="${a.id}" hidden><small>${a.template} template</small>${kindGrid(tplEntries)}</div>`
+      : ''
+    const head = html`<header class="ah"><span class="nt"><strong>${a.label}</strong>${tplBtn}${a.title ? html`<q>${a.title}</q>` : ''}</span><small class="md">${[a.sandboxHost, model].filter(Boolean).join(' · ')}</small>${mine.some((g) => g.enforcement !== 'enforced') ? html`<mark title="Some access is not yet confirmed in force">not confirmed</mark>` : ''}${odd ? html`<a class="warn" hx-boost="false" href="/admin/log?agent=${encodeURIComponent(a.id)}" title="${c.lastRefusal ?? ''}">${odd}</a>` : ''}${cards.filter((r) => r.subject === a.id).map((r) => html`<a href="#request-${r.id}"><mark>request waiting</mark></a>`)}<span class="grow"></span><small class="t">${a.lastUsedAt ? html`used ${local(a.lastUsedAt, 'Last used ')}` : 'unused'}${common === null ? ' · no expiry' : common ? html` · ${local(Date.parse(common), 'Expires ')} left` : ''}</small>${common !== undefined && toExtend.length && mine.length > 1 ? button('/admin/grants/extend', ids(toExtend), `Extend all grants by ${span1(toExtend[0])}`, '', `+${span1(toExtend[0])}`) : ''}<details class="pop" name="agent-menu"><summary class="ib" aria-label="Details and agent controls" title="Details and agent controls">${glyph('more')}</summary><div><p><small>${idLine('self', a)}<br>${idLine('known', { ...a, via: a.sandboxHost, key: a.tokenHash.slice(0, 8) })}<br>Id <code>${a.id}</code> · enrolled ${local(a.createdAt)}<br>${uses(a.uses, `agent=${encodeURIComponent(a.id)}`)}${a.lastUsedAt ? html`, last used ${local(a.lastUsedAt)}` : ''}<br>${plural(a.requests, 'request', 'requests')} · ${a.granted} granted · ${a.denied} denied · ${c.refused} refused · ${c.blocked} blocked</small></p><div class="actions">${mine.length > 1 ? button('/admin/grants/revoke', ids(mine), `Revoke all ${mine.length} grants`, `Revoke all ${mine.length} grants of ${a.label}? Calls using them are blocked immediately.`) : ''}${button(`/admin/agents/${a.id}/revoke`, '', 'Revoke agent', `Revoke agent ${a.label}? Its token and all its grants end immediately.`)}</div></div></details></header>`
+    return html`<article id="agent-${a.id}" data-kind="${[...new Set([...mine.map((g) => g.kind), ...open.map(() => 'ssh'), ...held.map(() => 'ext')])].join(' ')}">${head}${kindGrid(driftEntries, removed)}${tplBox}${mine.map(barFor)}${open.map(sessBar)}</article>`
   }
   const idle = (a: View['agents'][number]) =>
     !grants.some((g) => g.subject === a.id) &&
@@ -841,18 +982,16 @@ export function setup({
     html`<div class="keyline"><input readonly value="${line}" aria-label="Line for authorized_keys" spellcheck="false" data-1p-ignore><button type="button" class="secondary" data-copy="${line}">Copy</button><button type="button" class="secondary" data-copy="echo '${line}' >> ~/.ssh/authorized_keys">Copy as command</button></div>`
   const picked = sshTarget && ssh.targets[sshTarget]
   const targetForm = html`<form method="post" action="/admin/ssh/targets/add">${input('alias', 'Name (agents ask for ssh:NAME)')}${input('host', 'Host name or address')}${input('account', 'Account (a limited login, not root)')}<label data-root hidden><input type="checkbox" name="confirmRoot"> I understand: root has no limits</label><details class="sub-details"><summary>Advanced</summary>${input('port', 'SSH port', 'number', '22')}${input('from', 'Addresses speaker connects from (blank: detected)')}${input('sftp', 'sftp-server path (blank: probed)')}</details><button>Add target and pin its host key</button></form>`
-  const sshPanel = html`${ssh.note ? html`<p role="status"><mark>${ssh.note}</mark></p>` : ''}${ssh.publicKey ? keyLine(`from="${targets[0]?.[1].from ?? "<speaker's address>"}",restrict ${ssh.publicKey}`) : ''}${picked && sshTarget ? html`<article><h3>${sshTarget}</h3>${keyLine(picked.line)}<p><small>Host key <code>${picked.fingerprint}</code>${picked.sftp ? html` · sftp-server <code>${picked.sftp}</code>` : ''}</small></p><form method="post" action="/admin/ssh/targets/from" class="actions">${hidden('alias', sshTarget)}${input('from', 'Addresses speaker connects from (comma-separated)', 'text', picked.from)}<button class="secondary">Save addresses</button></form></article>` : ''}${sshRows.length ? html`<div>${sshRows}</div>` : ''}${
-    html`<details><summary>Add a target</summary>${targetForm}</details>${
-      targets.length
-        ? html`<details ${raw(sshShare ? 'open' : '')}><summary>Add a share</summary><form method="post" action="/admin/ssh/shares/save">${input('name', 'Name (agents ask for folder:NAME)')}${select(
+  const sshPanel = html`${ssh.note ? html`<p role="status"><mark>${ssh.note}</mark></p>` : ''}${ssh.publicKey ? keyLine(`from="${targets[0]?.[1].from ?? "<speaker's address>"}",restrict ${ssh.publicKey}`) : ''}${picked && sshTarget ? html`<article><h3>${sshTarget}</h3>${keyLine(picked.line)}<p><small>Host key <code>${picked.fingerprint}</code>${picked.sftp ? html` · sftp-server <code>${picked.sftp}</code>` : ''}</small></p><form method="post" action="/admin/ssh/targets/from" class="actions">${hidden('alias', sshTarget)}${input('from', 'Addresses speaker connects from (comma-separated)', 'text', picked.from)}<button class="secondary">Save addresses</button></form></article>` : ''}${sshRows.length ? html`<div>${sshRows}</div>` : ''}${html`<details><summary>Add a target</summary>${targetForm}</details>${
+    targets.length
+      ? html`<details ${raw(sshShare ? 'open' : '')}><summary>Add a share</summary><form method="post" action="/admin/ssh/shares/save">${input('name', 'Name (agents ask for folder:NAME)')}${select(
           'target',
           'Target',
           targets.map(([alias]) => alias),
           sshShare,
         )}${input('path', 'Absolute path on the target')}<button>Save share</button></form></details>`
-        : ''
-    }`
-  }`
+      : ''
+  }`}`
   const groupForm = (id: string, group: Group) =>
     html`<form method="post" action="/admin/groups/save">${input('id', 'Group id', 'text', id)}${input('description', 'Description (one line, optional)', 'text', group.description)}${area('items', 'Items, one per line', group.items.join('\n'), 5)}<button>Save group</button></form>`
   const groupRows = Object.entries(groups).flatMap(([id, group]) => [

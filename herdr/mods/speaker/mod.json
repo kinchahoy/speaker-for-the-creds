@@ -1,1 +1,8 @@
-{ "place": "bottom", "size": 26, "overlay": { "width": 520, "height": 640 } }
+{
+  "place": "none",
+  "palette": [
+    { "title": "Speaker: approvals", "command": "speaker.open", "words": "inbox requests" },
+    { "title": "Speaker: new agent", "command": "speaker.new", "words": "bottle launch" },
+    { "title": "Speaker: sign in", "command": "speaker.signin", "words": "password" }
+  ]
+}

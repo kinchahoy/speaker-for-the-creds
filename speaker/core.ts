@@ -190,6 +190,8 @@ export const hostAgentSchema = identitySchema.extend({
     .array(itemSchema.refine((item) => kindOf(item) === 'ext', 'Only extensions are given at launch'))
     .max(50)
     .default([]),
+  template: idSchema.optional(),
+  baseline: z.array(itemSchema).max(50).default([]),
 })
 export const requestSchema = z.object({
   want: z.array(itemSchema).min(1).max(50),
@@ -289,6 +291,9 @@ export type Agent = Usage & {
   host?: string
   // Extensions its template gave at launch, as that host reported (see hostAgentSchema).
   launched?: string[]
+  // Launch template id and its configured want list (items and group:* refs), as that host reported.
+  template?: string
+  baseline?: string[]
   sshKey?: string
   createdAt: number
   lastSeen: number
