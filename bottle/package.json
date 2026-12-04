@@ -12,6 +12,7 @@
     "@hono/node-server": "catalog:",
     "commander": "catalog:",
     "hono": "catalog:",
+    "hookable": "^6.1.2",
     "microsandbox": "latest",
     "proxy-chain": "latest",
     "undici": "latest",

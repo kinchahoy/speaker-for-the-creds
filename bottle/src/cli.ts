@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFile, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,9 +10,9 @@ import { z } from "zod";
 import { attach } from "./sandbox.ts";
 import { bottlePid, type ControlApi } from "./server.ts";
 import { registerHost } from "./speaker.ts";
-import { bottleHome, configPathFromEnv, controlOrigin, loadConfig, localModelUp, type Config } from "./config.ts";
+import { bottleHome, configPathFromEnv, controlOrigin, loadConfig, modules, availableModels, type Config } from "./config.ts";
 import { givenAtLaunch } from "./grants.ts";
-import { availableModels, loadCatalog } from "./pi.ts";
+import { loadCatalog } from "./pi.ts";
 import { closed, finishedAgents, type AgentState } from "./agents.ts";
 
 /** The owner's terminal client: `bottle run | ls | attach | stop | down | serve | build | register | templates`. */
@@ -74,20 +74,6 @@ const attachHere = (agent: Agent) =>
     const child = spawn(terminal.file, terminal.args, { stdio: "inherit" });
     child.on("error", (error) => fail(new Error(`cannot start the terminal: ${error.message}`)));
     child.on("exit", () => done());
-  });
-
-/** The agent as a Herdr tab in the "bottle" space, named pi-<id> (the Herdr mod looks for that name); it closes when the agent ends. */
-const openTab = (config: Config, id: string) =>
-  new Promise<void>((done) => {
-    if (config.herdr === false) return done();
-    const labels = ["--label", "herdr.space=bottle", "--label", `herdr.tab=${id}`];
-    const command = [process.execPath, `${import.meta.dirname}/cli.ts`, "attach", id];
-    execFile("hc", ["run", "--bg", "--no-parent", "--name", `pi-${id}`, "--cwd", config.outputRoot, ...labels, "--", ...command], (error) => {
-      // Without hc on PATH and no "herdr": true, Herdr is simply not in use here.
-      if (!error) console.log("It has a tab in Herdr's bottle space.");
-      else if (!((error as NodeJS.ErrnoException).code === "ENOENT" && config.herdr === undefined)) console.error(`no Herdr tab: ${error.message}`);
-      done();
-    });
   });
 
 const isUp = (control: string) =>
@@ -246,7 +232,7 @@ program
     if (request) console.log(`  Approve: ${config.speaker.url}/admin#request-${request}`);
     if (detach) console.log(`  Attach:  ${attachCommand(id)}`);
     console.log(`  Archive: ${outputDir}${prompt ? " (when Pi writes /output/DONE)" : ""}`);
-    if (detach) return void (await openTab(config, id));
+    if (detach) return void (await modules(config).hooks.callHook("client:detached", id, config.outputRoot));
     while (agent?.state === "awaiting-grant") {
       await sleep(2_000);
       agent = await byId(id);
@@ -257,7 +243,7 @@ program
     if (!after || closed(after)) return void console.log(`${id} is ${after ? label(after.state) : "gone"}. Archive: ${outputDir}`);
     if (!piRunning(after)) return void console.log(piQuit(id));
     console.log(`Detached; ${id} keeps running. Attach: ${attachCommand(id)}`);
-    await openTab(config, id);
+    await modules(config).hooks.callHook("client:detached", id, config.outputRoot);
   });
 
 program
@@ -348,10 +334,13 @@ program
       want: template.want,
     }));
     const models = await Promise.all(
-      availableModels(config).map(async ({ id, alias, label }) => {
-        const local = id.startsWith("local/");
-        return { id, ...(alias && { alias }), label, local, up: local ? await localModelUp(config.localModel.upstream!) : true };
-      }),
+      availableModels(config).map(async ({ id, alias, label, source }) => ({
+        id,
+        ...(alias && { alias }),
+        label,
+        local: Boolean(source.up),
+        up: (await source.up?.()) ?? true,
+      })),
     );
     if (json) return void console.log(JSON.stringify({ templates, models }));
     table([["TEMPLATE", "DEFAULT MODEL", "DESCRIPTION"], ...templates.map((entry) => [entry.id, entry.model ?? "-", entry.label])]);

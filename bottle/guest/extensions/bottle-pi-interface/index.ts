@@ -18,31 +18,16 @@ import {
   type GrantChange,
   type Known,
 } from "./reply.ts";
+import { leanPrompt, prepareLoadout } from "./lean.ts";
+import { isWake, wakeContext } from "./wakes.ts";
 
 const control = { url: process.env.BOTTLE_CONTROL!, token: process.env.BOTTLE_TOKEN! };
 // SPEAKER_TOKEN is a placeholder; the host's speaker door adds the agent's token (and the agent's SSH public key,
 // which the host provisions, to every request body).
 const speaker = { url: `${process.env.SPEAKER_URL}/_speaker`, token: process.env.SPEAKER_TOKEN! };
 const PROMPT = "/etc/bottle/prompt.md";
-/** The custom message pi-cc-loop starts a scheduled run with (a cron job's fire or a self-paced /loop tick). */
-const WAKE = "pi-cc-loop-tick";
 /** Rules, folders, tools and grants: sent once as the session's first message (Pi's system prompt holds one line). */
 const BRIEFING = "/etc/bottle/briefing.md";
-/** Every declared tool's description goes with every model call, so the long ones are declared as one line; TOOL_DOCS keeps each original. */
-const SHORT_DESCRIPTIONS: Record<string, string> = {
-  read: "Read a file or image; offset/limit for long files.",
-  bash: "Run a shell command.",
-  edit: "Replace exact, unique text in one file.",
-  write: "Create or overwrite a file.",
-  cron_create:
-    "Schedule a prompt on a 5-field cron in local time (M H DoM Mon DoW); recurring unless recurring: false. Returns the job id and its real next run.",
-  cron_list: "List scheduled jobs: ids, schedules, next run times, prompts.",
-  cron_delete: "Cancel a scheduled job or a self-paced /loop by id.",
-  schedule_wakeup: "In a self-paced /loop only: as the turn's last and only call, set the next run (delaySeconds, reason), or stop: true to end it.",
-  Monitor:
-    "Run a shell command in the background. Each line it prints reaches you as a message while you work, until it exits, timeout_ms passes or monitor_stop.",
-};
-const TOOL_DOCS = "/work/.tools";
 /** What the agent was last told about its access (reply.ts `Known`), kept so a Pi restart neither repeats nor loses a change. */
 const KNOWN = "/work/.speaker/known.json";
 const FILE_WAIT_S = 3;
@@ -217,29 +202,20 @@ export default async function (pi: ExtensionAPI) {
       (catalog) => `${text}\n\n${accessBlock(catalog)}`,
       () => text,
     );
-  // Skills are off in a bottle (--no-skills), but extension packages still list theirs, and proper-base adds a block on
-  // loading them: drop both, so the system prompt stays SYSTEM.md. Runs after the always-on extensions (loaded first).
   // The tools a grant brought at this restart. An extension with a loader (pi-web-access's web_enable) keeps them out of
   // a session that began without it, so the next run makes them active, after every extension's session_start.
   let granted: string[] = [];
   pi.on("before_agent_start", async (event) => {
     if (granted.length) pi.setActiveTools([...new Set([...pi.getActiveTools(), ...granted.splice(0)])]);
-    event.systemPromptOptions.skills = [];
-    delete event.systemPromptOptions.sections.proper_base_skills;
-    // A wake sees no access news from before it (see "context"), so it starts with the access block as it is now.
-    if (event.messageType === "custom" && event.message.customType === WAKE)
+    leanPrompt(event.systemPromptOptions);
+    // A wake sees no access news from before it (see wakes.ts), so it starts with the access block as it is now.
+    if (isWake(event))
       return fetchCatalog().then(
         (catalog) => ({ message: { customType: "speaker", content: accessBlock(catalog), display: false } }),
         () => undefined,
       );
   });
-  // Each scheduled wake starts from a fresh context: the model gets the session's opening (briefing, owner prompt) and
-  // the latest wake onward, not every earlier wake. The session file and the owner's view keep the whole history.
-  pi.on("context", (event) => {
-    const opening = event.messages.findIndex((message) => message.role === "assistant");
-    const wake = event.messages.findLastIndex((message) => message.role === "custom" && message.customType === WAKE);
-    if (opening >= 0 && wake > opening) return { messages: [...event.messages.slice(0, opening), ...event.messages.slice(wake)] };
-  });
+  wakeContext(pi);
   pi.on("session_start", async (_event, ctx) => {
     report(false);
     // A fresh session gets the briefing once: with the owner's one-shot prompt it starts the run; without one it waits
@@ -285,11 +261,7 @@ export default async function (pi: ExtensionAPI) {
       name: "request_capability",
       label: "Request capability",
       description: toolDescription,
-      prepareLoadout: ({ declared }) => {
-        mkdirSync(TOOL_DOCS, { recursive: true });
-        for (const tool of declared) if (tool.name in SHORT_DESCRIPTIONS) writeFileSync(`${TOOL_DOCS}/${tool.name}.md`, tool.description);
-        return { descriptions: SHORT_DESCRIPTIONS };
-      },
+      prepareLoadout,
       parameters: Type.Object({
         want: Type.Array(Type.String(), { description: "Items, written as in the list an empty want returns." }),
         reason: Type.Optional(Type.String({ description: "One sentence for the owner." })),

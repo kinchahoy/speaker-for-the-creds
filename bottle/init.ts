@@ -6,7 +6,8 @@ import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
 import * as p from "@clack/prompts";
 import { z } from "zod";
-import { bottleHome, configPathFromEnv, localModelProblem, microsandboxHome, validateConfig } from "./src/config.ts";
+import { localModelProblem } from "./src/modules/local-model.ts";
+import { bottleHome, configPathFromEnv, microsandboxHome, validateConfig } from "./src/config.ts";
 import { answered, ask, fail, ok } from "../speaker/init.ts";
 
 // The one place that resolves commander for the root init.ts, which has no dependencies of its own.
@@ -139,10 +140,10 @@ export async function initBottle(flags: BottleFlags) {
 
   const example = JSON.parse(readFileSync(join(here, "config.example.json"), "utf8"));
   const config = { ...example, bindHost: "127.0.0.1", speaker: { ...example.speaker, url: speakerUrl }, stateRoot, outputRoot, piRoot };
-  const known = example.localModel.models?.some((entry: { id: string }) => entry.id === model);
-  config.localModel = model
-    ? { ...example.localModel, upstream: endpoint, models: known ? example.localModel.models : [{ id: model, label: model }] }
-    : { guestHost: example.localModel.guestHost, models: [] };
+  const local = example.modules["local-model"];
+  const known = local.models.some((entry: { id: string }) => entry.id === model);
+  if (model) config.modules["local-model"] = { upstream: endpoint, models: known ? local.models : [{ id: model, label: model }] };
+  else delete config.modules["local-model"];
   try {
     validateConfig(config);
   } catch (error) {

@@ -12,7 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Config } from "../src/config.ts";
 import { egressDecision, listen as openDoor, modelDoor, secretRoute, type Live } from "../src/sandbox.ts";
 import { speakerClient, watchGrants, type Snapshot } from "../src/speaker.ts";
-import { changeLines, known, type CatalogView } from "../guest/extensions/reply.ts";
+import { changeLines, known, type CatalogView } from "../guest/extensions/bottle-pi-interface/reply.ts";
 import { control, startBottle, startSpeaker, listen, port, until } from "./fixture.ts";
 
 /** What bottle asks for the fixture's hosted model hosted/m: its provider service, scoped to that model's calls. */
@@ -149,8 +149,14 @@ test("a local model that cannot be reached is woken once and the call is sent ag
   const model = createServer((req, res) => void req.resume().on("end", () => res.end("woken")));
   t.after(() => (clearInterval(timer), model.closeAllConnections(), model.close()));
   const config = {
-    hostedProviders: [],
-    localModel: { guestHost: "model.internal", upstream: `127.0.0.1:${upstreamPort}`, wake: { command: `echo x >> ${woke}; sleep 0.3`, waitSeconds: 10 } },
+    modelHost: "model.internal",
+    modules: {
+      "local-model": {
+        upstream: `127.0.0.1:${upstreamPort}`,
+        models: [{ id: "m", label: "M" }],
+        wake: { command: `echo x >> ${woke}; sleep 0.3`, waitSeconds: 10 },
+      },
+    },
   } as unknown as Config;
   const live: Live = { hosts: [], secretHosts: [], shares: new Map(), events: [], modelRequests: 0, modelCapNoted: false };
   const door = await listen(createServer(modelDoor(config, live, { url: "http://127.0.0.1:1", agentToken: "t" }, join(dir, "calls.jsonl"))));
@@ -173,7 +179,7 @@ test("a local model that cannot be reached is woken once and the call is sent ag
   t.after(() => (other.close(), guarded.close()));
   const named = (path: string) =>
     new Promise<number>((done) => void request({ socketPath, path, method: "POST" }, (res) => done(res.resume().statusCode ?? 0)).end("{}"));
-  assert.deepEqual([await named(`http://127.0.0.1:${port(other)}/v1`), await named(`//127.0.0.1:${port(other)}/v1`), reached], [502, 502, 0]);
+  assert.deepEqual([await named(`http://127.0.0.1:${port(other)}/v1`), await named(`//127.0.0.1:${port(other)}/v1`), reached], [400, 400, 0]);
 
   const f = await startBottle(t);
   const { agent, approve } = await f.launch();

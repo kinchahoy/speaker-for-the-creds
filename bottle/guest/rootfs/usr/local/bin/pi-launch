@@ -8,7 +8,7 @@ cp -r /etc/bottle/agent-files/. "$HOME/.pi/agent/"
 cd /work
 set --
 # Always-on extensions from the read-only Pi tree (pinned in guest/pi-package.json); opt-in ones arrive as -e args.
-# They load first: Pi runs session_start handlers in load order, and the launch prompt that request-capability.ts sends
+# They load first: Pi runs session_start handlers in load order, and the launch prompt that bottle-pi-interface sends
 # there must not reach before_agent_start before proper-base has armed its session title.
 for extension in /opt/pi/extensions/*; do set -- "$@" -e "$extension"; done
 while IFS= read -r argument; do set -- "$@" "$argument"; done < /etc/bottle/args

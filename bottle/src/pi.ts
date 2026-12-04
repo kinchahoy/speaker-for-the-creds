@@ -1,9 +1,9 @@
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { FIXED_GUIDANCE, piToolNames, type GrantChange } from "../guest/extensions/reply.ts";
-import type { Config } from "./config.ts";
+import { FIXED_GUIDANCE, piToolNames, type GrantChange } from "../guest/extensions/bottle-pi-interface/reply.ts";
+import { availableModels, modules, type Config } from "./config.ts";
 import type { Guest } from "./sandbox.ts";
 
 /**
@@ -97,57 +97,11 @@ const SESSION = "/work/.pi-session/agent.jsonl";
 // Every declared tool costs its declaration on every model call. grep, find and ls stay off (bash with rg and fdfind does
 // the same); so do pi-subagents' bg_wait and subagent_supervisor. pi-subagents is always on in the image: `subagent` is
 // declared once the agent calls its small loader, subagents_enable (writeGuestConfig sets that mode).
-// request-capability.ts shortens long descriptions and keeps each original in /work/.tools.
+// bottle-pi-interface (lean.ts) shortens long descriptions and keeps each original in /work/.tools.
 const BUILT_IN_TOOLS = "read,bash,edit,write,request_capability,subagents_enable,subagent";
 
-/** Hosted providers listed in models.json work once the agent holds its model's scope of their speaker service (agents.ts `#modelService`). */
-export const availableModels = (config: Config) => [
-  ...config.localModel.models.map((model) => ({
-    id: `local/${model.id}`,
-    alias: model.alias,
-    label: `${model.label} (host-local)`,
-  })),
-  ...config.hostedProviders.flatMap((provider) =>
-    provider.models.map((model) => ({
-      id: `${provider.id}/${model.id}`,
-      alias: model.alias,
-      label: `${model.label} (${provider.id})`,
-    })),
-  ),
-];
-
-const modelIds = (models: Config["localModel"]["models"]) =>
-  models.map(({ id, contextWindow, openRouterRouting }) => ({
-    id,
-    ...(contextWindow && { contextWindow }),
-    ...(openRouterRouting && { compat: { openRouterRouting } }),
-  }));
-
 const modelsJson = (config: Config) => ({
-  providers: {
-    ...(config.localModel.upstream && {
-      local: {
-        baseUrl: `http://${config.localModel.guestHost}/v1`,
-        api: "openai-completions",
-        apiKey: "local",
-        compat: { supportsDeveloperRole: false, supportsReasoningEffort: false },
-        models: modelIds(config.localModel.models),
-      },
-    }),
-    ...Object.fromEntries(
-      config.hostedProviders.map((provider) => [
-        provider.id,
-        {
-          // The guest's model endpoint sends /hosted/<id>/... to the provider's speaker service, with the agent's own
-          // agent token in place of this key; speaker adds the real one.
-          baseUrl: `http://${config.localModel.guestHost}/hosted/${provider.id}`,
-          api: provider.api,
-          apiKey: "speaker-service",
-          models: modelIds(provider.models),
-        },
-      ]),
-    ),
-  },
+  providers: Object.assign({}, ...modules(config).sources.map((source) => source.providers(config.modelHost))),
 });
 
 /** Pi's whole system prompt (SYSTEM.md replaces Pi's default: its own docs, and a tool list the tool declarations repeat),
@@ -220,8 +174,7 @@ export const writeGuestConfig = (
   mkdirSync(`${directory}/agent-files/extensions/subagent`, { recursive: true });
   writeFileSync(`${directory}/agent-files/extensions/subagent/config.json`, JSON.stringify({ toolActivation: "dynamic" }));
   if (agent.prompt) writeFileSync(`${directory}/prompt.md`, agent.prompt);
-  copyFileSync(`${import.meta.dirname}/../guest/extensions/request-capability.ts`, `${directory}/extensions/request-capability.ts`);
-  copyFileSync(`${import.meta.dirname}/../guest/extensions/reply.ts`, `${directory}/extensions/reply.ts`);
+  cpSync(`${import.meta.dirname}/../guest/extensions/bottle-pi-interface`, `${directory}/extensions/bottle-pi-interface`, { recursive: true });
   const writeJson = (name: string, value: unknown) => writeFileSync(`${directory}/${name}`, JSON.stringify(value, null, 2));
   writeJson("models.json", modelsJson(config));
   // enabledModels: Pi's startup choice and Ctrl+P cycling offer only the models this bottle configures.
@@ -271,7 +224,7 @@ export const writeGuestConfig = (
     "--no-context-files",
     "--no-approve",
     "-e",
-    "/etc/bottle/extensions/request-capability.ts",
+    "/etc/bottle/extensions/bottle-pi-interface/index.ts",
     // `--no-extensions` also disables Pi's built-in MCP, so an MCP grant loads it explicitly.
     ...(mcpIds.length ? ["-e", "builtin:mcp"] : []),
     ...extensions.flatMap((entry) => ["-e", entry.guestPath]),
@@ -351,6 +304,4 @@ export const pi = {
   quit: (guest: Guest) => guest.exec("pkill -x pi"),
   running,
   kill: (guest: Guest) => guest.exec("pkill -9 -x pi || true"),
-  /** The transcript improves archive browsing, but an exporter failure never discards the session or artifacts. */
-  export: (guest: Guest) => guest.exec(`pi --export ${SESSION} /work/transcript.html || true`),
 };

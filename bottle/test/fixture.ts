@@ -176,9 +176,8 @@ export async function startBottle(t: TestContext) {
     idleStopMinutes: 10,
     guestImage: "test",
     speaker: { url: speaker.url, proxyPort: 1, sshPort: 2 },
-    localModel: { guestHost: "model.internal", models: [] },
-    hostedProviders: [{ id: "hosted", service: "llm", models: [{ id: "m", label: "M" }] }],
-    herdr: false,
+    modelHost: "model.internal",
+    modules: { "hosted-models": { providers: [{ id: "hosted", service: "llm", api: "openai-completions", models: [{ id: "m", label: "M" }] }] } },
   } as unknown as Config;
   const limits = { cpus: 1, memoryMiB: 512, rootfsGiB: 1, workGiB: 1, maxRuntimeHours: 1, maxModelRequests: 2 };
   const work = {

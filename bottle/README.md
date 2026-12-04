@@ -34,13 +34,22 @@ Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME` (at most
 | `speaker.proxyPort`, `speaker.sshPort` | Speaker's `PROXY_PORT` and `SSH_PORT`. `bottle register` learns and writes them. |
 | `stateRoot`, `outputRoot` | Existing writable absolute directories. |
 | `piRoot` | Existing absolute directory holding the Pi tree (`bottle build pi` writes it; see Guest image). bottle mounts it read-only at `/opt/pi` in every VM and reads `plugins.manifest` from it. |
-| `localModel.upstream` | Optional. A literal loopback, RFC1918 or Tailscale IPv4 `host:port` (or `localhost`); MagicDNS names are rejected. Checked at launch: no `/v1/models` answer in 2 seconds fails the launch. |
-| `localModel.models` | Served model ids (`-m local/<id>` or an alias). Local inference needs no grant. |
-| `localModel.wake` | Optional `{ "command", "waitSeconds": 180 }` for a server that sleeps: bottle runs the command once (for example a Home Assistant webhook) and waits. |
-| model `alias`, `contextWindow` | Alias: lowercase letters, digits, dashes, unique. Set `contextWindow` when the real window differs from Pi's 128k default. |
-| `hostedProviders` | `[{ id, service, models, api }]`; `api` is `openai-completions` (default) or `anthropic-messages`. An OpenRouter model may carry `openRouterRouting` (a preference Pi sends; not enforced). |
+| `modelHost` | The name the VM reaches every model at (`model.internal`); the model door behind it serves each model source. |
+| `modules` | The optional parts this bottle runs, one block each, in hook order; a module is on when its block is there. See Modules. |
 | `templates` | Launch templates; see below. |
-| `herdr` | `false` disables Herdr tabs; `true` makes a missing `hc` an error. |
+
+### Modules
+
+Each module is one file in `src/modules/`. It can add a model source (the models it offers, Pi's provider entry, where the model door sends its calls, the speaker grant a model needs) and hook lifecycle points: `service:start|stop`, `agent:launch:before|after`, `agent:archive:before|after` and, in the CLI, `client:detached`. A `before` hook that throws stops the action. Hooks run through [hookable](https://github.com/unjs/hookable).
+
+| Module | Options | What it does |
+| --- | --- | --- |
+| `hosted-models` | `providers: [{ id, service, models, api }]` | Hosted models through speaker services; `api` is `openai-completions` (default) or `anthropic-messages`. An OpenRouter model may carry `openRouterRouting` (a preference Pi sends; not enforced). |
+| `local-model` | `upstream`, `models`, optional `wake` | A model server on the owner's machines. `upstream` is a literal loopback, RFC1918 or Tailscale IPv4 `host:port` (or `localhost`). Before a launch on it, no `/v1/models` answer in 2 seconds fails the launch. `wake: { command, waitSeconds: 180 }` runs the command once for a server that sleeps (for example a Home Assistant webhook) and waits; it also runs when a call cannot reach the server. Needs no grant. |
+| `transcript-export` | `{}` | Pi's HTML transcript in the archive's `_control`. |
+| `herdr` | `{}` | A detached agent opens as a tab in the Herdr app (see Build and run). Needs `hc` on `PATH`. |
+
+A model entry has `id`, `label`, an optional `alias` (lowercase letters, digits, dashes, unique across modules) and an optional `contextWindow` when the real window differs from Pi's 128k default.
 
 ## Build and run
 
@@ -95,7 +104,7 @@ WantedBy=default.target
 
 Then `systemctl --user enable --now bottle` and `loginctl enable-linger $USER`; logs with `journalctl --user -u bottle -f`.
 
-**In the Herdr app.** With `hc` on `PATH`, a detached agent opens as a tab in a **bottle** space (`hc run --bg --no-parent --name pi-<id> … -- bottle attach <id>`) that closes with the agent. Herdr names a new space after its first terminal's folder, so rename it "bottle" once. If Herdr runs on another machine (such as WSL seen from Windows), name it (`hc machine ls`) in the speaker mod's Settings. For the + menu, add to `~/.config/herdr-app/programs.json`:
+**In the Herdr app.** With the `herdr` module on, a detached agent opens as a tab in a **bottle** space (`hc run --bg --no-parent --name pi-<id> … -- bottle attach <id>`) that closes with the agent. Herdr names a new space after its first terminal's folder, so rename it "bottle" once. If Herdr runs on another machine (such as WSL seen from Windows), name it (`hc machine ls`) in the speaker mod's Settings. For the + menu, add to `~/.config/herdr-app/programs.json`:
 
 ```json
 { "programs": { "bottle": { "name": "Pi (sandbox)", "run": ["bottle", "run"] } } }
@@ -162,7 +171,7 @@ _AI-drafted_
 
 _AI-drafted_
 
-The VM reaches models only at `http://model.internal`. Local models are forwarded to `localModel.upstream`. A hosted provider is a speaker service (starters `openrouter`, `anthropic`, `openai`): enter its key once in speaker's Setup, set `hostedProviders[].service` to its id and launch with `-m <id>/<model>`. The agent's first request then includes `<service>.full[POST /chat/completions body.model=<model>]` (`/v1/messages` for Anthropic): the model's calls only, not the provider's whole API. The grant is bottle's, so the agent's access list leaves it out. A prompted agent waits for that card before Pi starts. Pi's key in `models.json` is a dummy; the model door sends the call to `$SPEAKER_URL/<service>/…` with the agent's token, and speaker adds the real key and audits.
+The VM reaches models only at `http://model.internal`. Local models are forwarded to the `local-model` upstream. A hosted provider is a speaker service (starters `openrouter`, `anthropic`, `openai`): enter its key once in speaker's Setup, set the `hosted-models` provider's `service` to its id and launch with `-m <id>/<model>`. The agent's first request then includes `<service>.full[POST /chat/completions body.model=<model>]` (`/v1/messages` for Anthropic): the model's calls only, not the provider's whole API. The grant is bottle's, so the agent's access list leaves it out. A prompted agent waits for that card before Pi starts. Pi's key in `models.json` is a dummy; the model door sends the call to `$SPEAKER_URL/<service>/…` with the agent's token, and speaker adds the real key and audits.
 
 ## The VM and its doors
 

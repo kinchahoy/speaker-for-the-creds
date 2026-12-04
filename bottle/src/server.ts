@@ -7,7 +7,7 @@ import { HTTPException } from "hono/http-exception";
 import { validator } from "hono/validator";
 import { z } from "zod";
 import { reconcile } from "./sandbox.ts";
-import { bottleHome, configPathFromEnv, loadConfig, type Config } from "./config.ts";
+import { bottleHome, configPathFromEnv, loadConfig, modules, type Config } from "./config.ts";
 import { errorBody } from "../../speaker/items.ts";
 import { codes, StatusError } from "./grants.ts";
 import { loadCatalog } from "./pi.ts";
@@ -160,6 +160,7 @@ export const startService = (config: Config) => {
   startControl(config, agents);
   startGuestListener(config, agents);
   console.log(`templates ${config.templates.map(({ id }) => id).join(" ")}`);
+  console.log(`modules  ${Object.keys(config.modules).join(" ")}`);
   return { agents };
 };
 
@@ -197,6 +198,7 @@ if (import.meta.main) {
   const staleSessions = await reconcile();
   if (staleSessions) console.log(`removed ${staleSessions} microsandbox VMs a crashed service left behind`);
   const { agents } = startService(config);
+  await modules(config).hooks.callHook("service:start");
 
   process.on("SIGHUP", () => {
     try {
@@ -225,6 +227,7 @@ if (import.meta.main) {
       if (shuttingDown) return;
       shuttingDown = true;
       for (const agent of agents.list()) await agents.close(agent).catch((error: Error) => console.error(`archive of ${agent.id} failed: ${error.message}`));
+      await modules(config).hooks.callHook("service:stop");
       process.exit(process.exitCode ?? 0);
     });
 }

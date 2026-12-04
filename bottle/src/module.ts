@@ -1,0 +1,69 @@
+import { z } from "zod";
+import type { Agent } from "./agents.ts";
+
+/**
+ * What a bottle module is: optional model sources and hooks, built from its own block under `modules` in config.json.
+ * A module is on when config.json has its block. The registry is `moduleSchemas` in config.ts.
+ */
+export type Module = { models?: ModelSource; hooks?: Partial<Hooks> };
+
+/** Lifecycle points a module can hook. A `before` hook that throws stops the action; hooks run in config.json order. */
+export type Hooks = {
+  "service:start": () => void | Promise<void>;
+  "service:stop": () => void | Promise<void>;
+  "agent:launch:before": (launch: { model: string }) => void | Promise<void>;
+  "agent:launch:after": (agent: Agent) => void | Promise<void>;
+  /** After Pi stops and before the archive is written; `piRan` is false for an agent whose Pi never started. */
+  "agent:archive:before": (agent: Agent, piRan: boolean) => void | Promise<void>;
+  "agent:archive:after": (agent: Agent) => void | Promise<void>;
+  /** In the owner's CLI: an agent was left running detached. */
+  "client:detached": (id: string, outputRoot: string) => void | Promise<void>;
+};
+
+/** A model this bottle offers: Pi's id (`<provider>/<model>`), an alias for -m, and a label. */
+export type Model = { id: string; alias?: string; label: string };
+
+/** Where the model door sends a guest path, or why it refuses; `undefined` when the path is not this source's. */
+export type Route = { target: URL; headers?: Record<string, string>; revive?: () => Promise<boolean> } | { refuse: string };
+
+export type ModelSource = {
+  models: Model[];
+  /** Pi's models.json providers; `host` is the guest's model endpoint. */
+  providers: (host: string) => Record<string, object>;
+  route: (path: string, speaker: { url: string; agentToken: string }) => Route | undefined;
+  /** The speaker items an agent on `model` needs before Pi starts. */
+  grants?: (model: string) => string[];
+  /** Speaker services only the model door may reach. */
+  services?: string[];
+  /** Whether the models answer now; a source without it is always up. */
+  up?: () => Promise<boolean>;
+};
+
+export const ModelEntry = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  // Tokens the model accepts, for Pi's context meter and compaction; Pi assumes 128k for a model it does not know.
+  contextWindow: z.number().int().positive().optional(),
+  // A short name for -m and templates, unique across all models.
+  alias: z
+    .string()
+    .regex(/^[a-z0-9-]+$/, "a model alias uses lowercase letters, digits, and dashes")
+    .optional(),
+  // OpenRouter only: its `provider` routing preferences, sent with every call (for example { "only": ["deepinfra/fp8"] }
+  // pins the model to one upstream endpoint).
+  openRouterRouting: z.record(z.string(), z.unknown()).optional(),
+});
+export type ModelEntry = z.infer<typeof ModelEntry>;
+
+/** Pi's models.json entries for a source's models. */
+export const piModels = (models: ModelEntry[]) =>
+  models.map(({ id, contextWindow, openRouterRouting }) => ({
+    id,
+    ...(contextWindow && { contextWindow }),
+    ...(openRouterRouting && { compat: { openRouterRouting } }),
+  }));
+
+export const unique = (values: string[]) => new Set(values).size === values.length;
+
+/** A module: its config block's schema and how to build it from that block. */
+export const defineModule = <S extends z.ZodType>(module: { schema: S; create: (options: z.infer<S>) => Module }) => module;

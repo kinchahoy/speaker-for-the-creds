@@ -7,10 +7,10 @@ import { join } from "node:path";
 import { z } from "zod";
 import { kindOf, type ItemKind } from "../../speaker/items.ts";
 import { type Table, transition } from "../../speaker/lifecycle.ts";
-import { localModelReady, type Config } from "./config.ts";
+import { availableModels, modules, type Config } from "./config.ts";
 import { boot, note, type Boot, type Guest, type Live } from "./sandbox.ts";
 import { expandHome, givenAtLaunch, launchFolders, launchRequest, refOf, secretHosts, siteRef, StatusError, unexpired } from "./grants.ts";
-import { availableModels, grantChange, pi, writeGrantChange, writeGuestConfig, type Catalog } from "./pi.ts";
+import { grantChange, pi, writeGrantChange, writeGuestConfig, type Catalog } from "./pi.ts";
 import { speakerCa, speakerClient, watchGrants, type Grant, type SecretInfo, type Snapshot } from "./speaker.ts";
 
 /**
@@ -120,18 +120,15 @@ const walk = (root: string, prefix = ""): Entry[] =>
   });
 
 /**
- * Writes a closed agent's trusted records into `<outputDir>/_control`: the Pi session and transcript, agent.json,
+ * Writes a closed agent's trusted records into `<outputDir>/_control`: the Pi session, agent.json,
  * policy-events.jsonl and the artifacts manifest. (The model door has already appended model-calls.jsonl there.)
  */
 function writeArchive(agent: Agent, status: "archived" | "failed-archive", error?: string) {
   const control = `${agent.outputDir}/_control`;
   const closedAt = new Date().toISOString();
   const session = `${agent.workDir}/.pi-session/agent.jsonl`;
-  const transcript = `${agent.workDir}/transcript.html`;
   if (existsSync(session)) copyFileSync(session, `${control}/pi-session.jsonl`);
   else note(agent.live, "Pi session file was unavailable during archival");
-  if (existsSync(transcript)) copyFileSync(transcript, `${control}/transcript.html`);
-  else note(agent.live, "Pi transcript export was unavailable during archival");
   const lines = (records: object[]) => records.map((record) => JSON.stringify(record)).join("\n");
   const { id, name, slug, templateId, attended, speakerAgentId, model, startedAt, deadline } = agent;
   const record = { id, name, slug, state: status, templateId, attended, speakerAgentId, model, startedAt, deadline, closedAt, ...(error ? { error } : {}) };
@@ -247,8 +244,7 @@ export class Agents {
     const attended = input.attended ?? true;
     const name = input.name ?? template.id;
     const model = resolveModel(this.config, input.model ?? template.model);
-    if (model.startsWith("local/") && !(await localModelReady(this.config)))
-      throw new StatusError(400, `the local model server ${this.config.localModel.upstream} is not answering; start it or pick another model with -m`);
+    await modules(this.config).hooks.callHook("agent:launch:before", { model });
     const slug = slugify(name);
     // The agent space: this agent's own folder (by name, so a relaunch finds its state) read-write, every agent's read-only.
     const space = this.config.agentSpace && expandHome(this.config.agentSpace);
@@ -341,7 +337,7 @@ export class Agents {
           // for a 3-hourly one. pi-cc-loop's default (half the period, up to 30 minutes) ran a 07:30 daily job at 08:00.
           PI_LOOP_JITTER: "0.002",
           // The model's provider service, which the guest leaves out of what it shows the agent (the grant is bottle's).
-          BOTTLE_MODEL_SERVICE: this.config.hostedProviders.find((provider) => provider.id === model.split("/")[0])?.service ?? "",
+          BOTTLE_MODEL_SERVICE: this.#modelService(model)[0]?.split(".")[0] ?? "",
         },
         { url: this.config.speaker.url, agentToken: speakerAgent.agentToken, ca },
       );
@@ -427,20 +423,12 @@ export class Agents {
         this.close(agent).catch(() => undefined);
       }, hours * 3_600_000).unref(),
     );
+    await modules(this.config).hooks.callHook("agent:launch:after", agent);
     return agent;
   }
 
-  /**
-   * A hosted model's calls need its provider's speaker service, scoped to this model's calls (a chat completion is a POST):
-   * the grant is bottle's, for the model door, not a way to the provider's whole API. A local model needs none.
-   */
-  #modelService = (model: string) =>
-    this.config.hostedProviders
-      .filter((provider) => provider.id === model.split("/")[0])
-      .map(
-        (provider) =>
-          `${provider.service}.full[POST ${provider.api === "anthropic-messages" ? "/v1/messages" : "/chat/completions"} body.model=${model.slice(provider.id.length + 1)}]`,
-      );
+  /** The speaker items an agent on `model` needs before Pi starts (a hosted model's scope of its provider's service). */
+  #modelService = (model: string) => modules(this.config).sources.flatMap((source) => source.grants?.(model) ?? []);
 
   /** Whether bottle can enforce a grant: speaker's items are checked against the shared grammar, then against what this host offers. */
   #supported = (grant: Grant) => {
@@ -612,8 +600,8 @@ export class Agents {
           note(agent.live, "Pi did not exit after the grace period; killed");
           await pi.kill(agent.guest);
         }
-        await pi.export(agent.guest);
       }
+      await modules(this.config).hooks.callHook("agent:archive:before", agent, started);
       writeArchive(agent, "archived");
       await agent.guest.close();
       await this.speaker.deleteAgent(agent.speakerAgentId);
@@ -621,6 +609,7 @@ export class Agents {
       this.byId.delete(agent.id);
       this.byGuestToken.delete(agent.guestToken);
       this.#move(agent, "archive");
+      await modules(this.config).hooks.callHook("agent:archive:after", agent);
     } catch (error) {
       const message = (error as Error).message;
       note(agent.live, `archive failed: ${message}`);

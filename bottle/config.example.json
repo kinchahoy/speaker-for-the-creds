@@ -13,76 +13,81 @@
   "piRoot": "/srv/bottle/pi",
   "outputRoot": "/srv/bottle/output",
   "agentSpace": "~/agent-space",
-  "localModel": {
-    "guestHost": "model.internal",
-    "upstream": "127.0.0.1:8080",
-    "models": [
-      {
-        "id": "qwen3-coder-30b",
-        "label": "Qwen3 Coder 30B",
-        "alias": "qwen",
-        "contextWindow": 262144
-      }
-    ]
+  "modelHost": "model.internal",
+  "modules": {
+    "hosted-models": {
+      "providers": [
+        {
+          "id": "openrouter",
+          "service": "openrouter",
+          "models": [
+            {
+              "id": "moonshotai/kimi-k2",
+              "label": "Kimi K2",
+              "alias": "kimi"
+            },
+            {
+              "id": "google/gemini-2.5-pro",
+              "label": "Gemini 2.5 Pro"
+            },
+            {
+              "id": "deepseek/deepseek-v4.1-flash-1017",
+              "label": "DeepSeek V4.1 Flash",
+              "alias": "deepseek",
+              "openRouterRouting": {
+                "only": ["deepinfra/fp8"],
+                "allow_fallbacks": false
+              }
+            }
+          ]
+        },
+        {
+          "id": "anthropic",
+          "service": "anthropic",
+          "api": "anthropic-messages",
+          "models": [
+            {
+              "id": "claude-sonnet-5-5",
+              "label": "Claude Sonnet 5.5",
+              "alias": "sonnet"
+            },
+            {
+              "id": "claude-haiku-5-5",
+              "label": "Claude Haiku 5.5",
+              "alias": "haiku"
+            }
+          ]
+        },
+        {
+          "id": "openai",
+          "service": "openai",
+          "models": [
+            {
+              "id": "gpt-5",
+              "label": "GPT-5",
+              "alias": "gpt5"
+            },
+            {
+              "id": "gpt-5-mini",
+              "label": "GPT-5 mini"
+            }
+          ]
+        }
+      ]
+    },
+    "local-model": {
+      "upstream": "127.0.0.1:8080",
+      "models": [
+        {
+          "id": "qwen3-coder-30b",
+          "label": "Qwen3 Coder 30B",
+          "alias": "qwen",
+          "contextWindow": 262144
+        }
+      ]
+    },
+    "transcript-export": {}
   },
-  "hostedProviders": [
-    {
-      "id": "openrouter",
-      "service": "openrouter",
-      "models": [
-        {
-          "id": "moonshotai/kimi-k2",
-          "label": "Kimi K2",
-          "alias": "kimi"
-        },
-        {
-          "id": "google/gemini-2.5-pro",
-          "label": "Gemini 2.5 Pro"
-        },
-        {
-          "id": "deepseek/deepseek-v4.1-flash-1017",
-          "label": "DeepSeek V4.1 Flash",
-          "alias": "deepseek",
-          "openRouterRouting": {
-            "only": ["deepinfra/fp8"],
-            "allow_fallbacks": false
-          }
-        }
-      ]
-    },
-    {
-      "id": "anthropic",
-      "service": "anthropic",
-      "api": "anthropic-messages",
-      "models": [
-        {
-          "id": "claude-sonnet-5-5",
-          "label": "Claude Sonnet 5.5",
-          "alias": "sonnet"
-        },
-        {
-          "id": "claude-haiku-5-5",
-          "label": "Claude Haiku 5.5",
-          "alias": "haiku"
-        }
-      ]
-    },
-    {
-      "id": "openai",
-      "service": "openai",
-      "models": [
-        {
-          "id": "gpt-5",
-          "label": "GPT-5",
-          "alias": "gpt5"
-        },
-        {
-          "id": "gpt-5-mini",
-          "label": "GPT-5 mini"
-        }
-      ]
-    }
-  ],
   "templates": [
     {
       "id": "sealed",

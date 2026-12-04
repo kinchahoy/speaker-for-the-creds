@@ -16,7 +16,8 @@ import { RequestError, Server as ProxyServer } from "proxy-chain";
 import type { Sandbox as MicroVm } from "microsandbox";
 import { request, type Dispatcher } from "undici";
 import { z } from "zod";
-import { localModelReady, localModelUp, microsandboxHome, type Config } from "./config.ts";
+import { microsandboxHome, modules, type Config } from "./config.ts";
+import type { Route } from "./module.ts";
 import { speakerApi } from "./speaker.ts";
 import { coversAny, errorBody } from "../../speaker/items.ts";
 import { codes, speakerRequestAllowed, unexpired, type Timed } from "./grants.ts";
@@ -273,33 +274,16 @@ const forward = async (
   }
 };
 
-/**
- * The model endpoint: the local model, or `/hosted/<provider>/<path>` sent to speaker's `<service>/<path>` as the agent's
- * agent (speaker checks the service grant and adds the provider's key). Each request counts against the agent's cap; a
- * refused one gets a 429 that says so.
- */
+/** The model endpoint: each call goes to the model source whose path it is (see src/modules/), counted against the agent's cap. */
 export const modelDoor =
   (config: Config, live: Live, speaker: { url: string; agentToken: string }, modelCalls: string): RequestListener =>
   async (req, res) => {
     const path = req.url ?? "/";
-    const provider = config.hostedProviders.find((entry) => path.startsWith(`/hosted/${entry.id}/`));
-    if (!provider && !config.localModel.upstream) return void modelReply(res, 404, "this bottle has no local model; use a hosted one");
-    const target = provider
-      ? new URL(`/${provider.service}${path.slice(`/hosted/${provider.id}`.length)}`, speaker.url)
-      : behind(`http://${config.localModel.upstream}`, path);
-    // The agent token goes to speaker's origin only, and only under the provider's service (no `..` out of it).
-    if (provider && (target.origin !== new URL(speaker.url).origin || !target.pathname.startsWith(`/${provider.service}/`)))
-      return void modelReply(res, 400, `a hosted model path stays under /hosted/${provider.id}/`);
+    const route = modules(config).sources.reduce<Route | undefined>((found, source) => found ?? source.route(path, speaker), undefined);
+    if (!route) return void modelReply(res, 404, `no model source serves ${path}`);
+    if ("refuse" in route) return void modelReply(res, 400, route.refuse);
     if (!countModelRequest(live)) return void modelReply(res, 429, `model request limit ${live.maxModelRequests} reached; the owner can raise it`);
-    await forward(req, res, target, {
-      // A local model server that sleeps when idle is woken only after a call fails to reach it, so the agent sees one
-      // slow call and a running server is never probed.
-      ...(provider
-        ? { headers: { authorization: `Bearer ${speaker.agentToken}` } }
-        : config.localModel.wake && { revive: async () => !(await localModelUp(config.localModel.upstream!)) && localModelReady(config) }),
-      record: { live, file: modelCalls },
-      fail: modelReply,
-    });
+    await forward(req, res, route.target, { headers: route.headers, revive: route.revive, record: { live, file: modelCalls }, fail: modelReply });
   };
 
 /**
@@ -461,7 +445,7 @@ export async function boot(
       speakerDoor(
         speaker,
         key.public,
-        config.hostedProviders.map((provider) => provider.service),
+        modules(config).sources.flatMap((source) => source.services ?? []),
       ),
     ),
     await listen(`${socketDir}/control.sock`, async (req, res) => forward(req, res, behind(`http://127.0.0.1:${config.guestPort}`, req.url))),
@@ -494,7 +478,7 @@ export async function boot(
     const { ca } = speaker;
     const caPath = "/usr/local/share/ca-certificates/speaker-proxy.crt";
     const localProxy = `http://127.0.0.1:${DOORS.egress[1]}`;
-    const noProxy = `127.0.0.1,localhost,${config.localModel.guestHost}`;
+    const noProxy = `127.0.0.1,localhost,${config.modelHost}`;
     const guestEnv: Record<string, string> = {
       BOTTLE: "1",
       TZ: Intl.DateTimeFormat().resolvedOptions().timeZone, // the host's zone (tzdata is in the image), so local time matches the owner's
@@ -533,9 +517,7 @@ export async function boot(
       .join("\n");
     // The SSH key is root-only, and ssh reaches speaker through the vsock door, never a network.
     const ssh = `umask 077\nmkdir -p /run/speaker\ncat > ${GUEST_SSH.key} <<'KEY'\n${key.private}KEY\nprintf 'Host *\\n  ProxyCommand socat - VSOCK-CONNECT:2:${SSH_VSOCK}\\n  ServerAliveInterval 5\\n  ServerAliveCountMax 2\\n' > ${GUEST_SSH.config}\n`;
-    const started = await sandbox.shell(
-      `set -e\necho '127.0.0.1 ${config.localModel.guestHost}' >> /etc/hosts\nupdate-ca-certificates >/dev/null\n${ssh}${doors}`,
-    );
+    const started = await sandbox.shell(`set -e\necho '127.0.0.1 ${config.modelHost}' >> /etc/hosts\nupdate-ca-certificates >/dev/null\n${ssh}${doors}`);
     if (started.code !== 0) throw new Error(`guest setup failed: ${started.stderr()}`);
     const sync = folderSync(live, guestFolders(sandbox, config, speaker.agentToken));
     let busy = false;
