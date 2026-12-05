@@ -4,6 +4,7 @@ import { upgradeWebSocket } from '@hono/node-server'
 import type { Context, Hono, MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { etag } from 'hono/etag'
+import { html } from 'hono/html'
 import { HTTPException } from 'hono/http-exception'
 import { proxy } from 'hono/proxy'
 import { rateLimiter } from 'hono-rate-limiter'
@@ -309,10 +310,11 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       .use('/_speaker/help', etag())
       .get('/_speaker/help', (c) => c.text(withAddress(c, core.skill), 200, markdown))
       .get('/_speaker/enroll.sh', (c) => c.text(withAddress(c, core.enroll), 200, { 'content-type': 'text/plain' }))
+      // The help itself on the front page too: agents whose fetch asks for HTML (browser-like tools) need no second call.
       .get('/', (c) =>
         c.req.header('accept')?.includes('text/html')
           ? c.html(
-              '<!doctype html><meta charset="utf-8"><title>Speaker</title><p>Speaker gives AI agents owner-approved access to homelab APIs; agents never see the keys.</p><p>Owner: approve requests at <a href="/admin">/admin</a>.</p><p>Agents: <a href="/_speaker/help">/_speaker/help</a>.</p>',
+              html`<!doctype html><meta charset="utf-8"><title>Speaker</title><p>Owner: approve requests at <a href="/admin">/admin</a>.</p><pre style="white-space:pre-wrap">${withAddress(c, core.skill)}</pre>`,
             )
           : c.text(withAddress(c, core.skill), 200, markdown),
       )
