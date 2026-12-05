@@ -199,7 +199,7 @@ export default class Speaker extends View {
       this.machineInput = field("a name from hc machine ls, e.g. home-server (not a web address; empty: this computer)", settings()?.machine);
       for (const input of [this.urlInput, this.bottleInput, this.machineInput]) input.on("submit", (_e, cx) => this.save(cx));
       this.prompt = TextareaState.new({ placeholder: "optional task for the agent", rows: 3 });
-      this.folders = field("optional, comma-separated: ~/code/proj:rw, ~/docs");
+      this.folders = field("optional speaker shares, comma-separated: docs, proj:rw");
       this.loadTemplates(cx);
     } else {
       setShared("speaker.inbox", false); // clears a flag left by a closed Herdr

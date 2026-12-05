@@ -142,7 +142,7 @@ _AI-drafted_
 | `mise run install` / `install:locked` / `lock` | Install newest releases / install lockfile / update lockfile |
 | `mise run check` / `test` / `format` | Typecheck, lint, format-check; run tests; format |
 | `mise run speaker` / `speaker:up` | Run speaker locally / in its hardened container |
-| `mise run bottle run ["<prompt>"] [-d] [-t template] [-m model] [-f path[:rw]]` | Launch a sandboxed agent |
+| `mise run bottle run ["<prompt>"] [-d] [-t template] [-m model] [-f share[:rw]]` | Launch a sandboxed agent |
 | `mise run bottle ls` / `attach [<id>]` / `stop [<id>]` | List, join, or stop and archive agents |
 | `mise run bottle templates [--json]` | List templates and models |
 | `mise run bottle serve` / `down` / `register` / `build [pi|guest]` | Run, stop, register, or build the guest image and Pi tree |
@@ -157,4 +157,5 @@ _AI-drafted_
 - **Standing profiles and remembered hosts.** Keep `store.json` locked on reboot until the owner signs in once, then restore approved hosts and narrow recurring profiles from the decrypted vault.
 - **Token usage and telemetry from bottled agents.** Emit standard OpenTelemetry (`gen_ai.*`) token and cost reporting from `bottle`'s model door (compatible with Langfuse, Phoenix, or Grafana), with hard spend caps as a later step.
 - **Agent questions on the same push/approval surface.** Surface mid-run questions from unattended agents (`ask_user_question` or checkpoints) through the same `/admin` inbox and iOS Web Push notifications as permission cards.
+- **Local shares without `sshd`.** A "local" SSH target where speaker serves a share on its own machine by running `sftp-server` itself behind the same per-operation filter, so a share on the speaker machine needs no `sshd`, key or target account. The target list would show each target's reach (its account, or "local: speaker's own access" and its mounts).
 - **Single-call approvals for high-risk writes.** If a real use case justifies the extra friction, approve one concrete write or diff rather than a time-bounded window.

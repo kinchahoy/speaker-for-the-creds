@@ -9,7 +9,7 @@ import { kindOf, type ItemKind } from "../../speaker/items.ts";
 import { type Table, transition } from "../../speaker/lifecycle.ts";
 import { availableModels, modules, type Config } from "./config.ts";
 import { boot, note, type Boot, type Guest, type Live } from "./sandbox.ts";
-import { expandHome, givenAtLaunch, launchFolders, launchRequest, refOf, secretHosts, siteRef, StatusError, unexpired } from "./grants.ts";
+import { expandHome, givenAtLaunch, launchRequest, refOf, secretHosts, siteRef, StatusError, unexpired } from "./grants.ts";
 import { grantChange, pi, writeGrantChange, writeGuestConfig, type Catalog } from "./pi.ts";
 import { speakerCa, speakerClient, watchGrants, type Grant, type SecretInfo, type Snapshot } from "./speaker.ts";
 
@@ -234,7 +234,7 @@ export class Agents {
     prompt?: string;
     attended?: boolean;
     hours?: number;
-    folders?: string[];
+    shares?: string[];
   }): Promise<Agent> {
     // Closed and failed-archive agents stay listed for the owner but no longer hold a slot.
     if (this.list().filter((agent) => !closed(agent)).length >= this.config.maxAgents)
@@ -249,15 +249,14 @@ export class Agents {
     // The agent space: this agent's own folder (by name, so a relaunch finds its state) read-write, every agent's read-only.
     const space = this.config.agentSpace && expandHome(this.config.agentSpace);
     if (space) mkdirSync(`${space}/${slug}`, { recursive: true });
-    const folders = [
-      ...(space
-        ? [
-            { path: `${space}/${slug}`, writable: true, mount: "/space/current" },
-            { path: space, writable: false, mount: "/input/archived-ignore" },
-          ]
-        : []),
-      ...launchFolders([...template.folders, ...(input.folders ?? [])]),
-    ];
+    // Every other folder is a speaker share (`folder:<share>`), asked for on the launch card and mounted by its grant.
+    const folders = space
+      ? [
+          { path: `${space}/${slug}`, writable: true, mount: "/space/current" },
+          { path: space, writable: false, mount: "/input/archived-ignore" },
+        ]
+      : [];
+    const shareItems = (input.shares ?? []).map((share) => `folder:${share}`);
     const launchExt = givenAtLaunch(template, this.catalog.extensions);
     const hours = input.hours ?? template.limits.maxRuntimeHours;
     if (hours > template.limits.maxRuntimeHours)
@@ -382,7 +381,7 @@ export class Agents {
     const awaitGrant = Boolean(input.prompt) && this.#modelService(model).length > 0;
     try {
       // The template's want list is the agent's first request. A hosted model's speaker service is asked for here too.
-      const first = launchRequest(template, agent.speakerAgentId, this.#modelService(model), launchExt);
+      const first = launchRequest(template, agent.speakerAgentId, [...this.#modelService(model), ...shareItems], launchExt);
       if (first) await upstream(this.speaker.request({ ...first, ...(guest.sshKey ? { sshKey: guest.sshKey } : {}) }));
       if (!awaitGrant) await pi.start(guest);
     } catch (error) {

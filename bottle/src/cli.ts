@@ -201,8 +201,8 @@ program
   .option("-t, --template <name>", "template (see `templates`): sealed, builder, or trusted", "builder")
   .option("-m, --model <id|alias>", "model id or alias; default: the template's model")
   .option(
-    "-f, --folder <path[:rw]>",
-    "mount a host folder (repeatable): read-only at /input/<name>, with :rw at /space/<name>",
+    "-f, --folder <share[:rw]>",
+    "ask for a speaker share on the launch card (repeatable): read-only at /input/<share>, with :rw at /space/<share>",
     (spec: string, all: string[] = []) => [...all, spec],
   )
   .option("--name <name>", "agent name")
@@ -221,9 +221,7 @@ program
     const attended = values.attended ? true : values.unattended || detach ? false : undefined;
     console.log(`Connecting to bottle at ${control} (speaker ${config.speaker.url})`);
     if (!(await isUp(control))) await startBottle(control);
-    // Relative folder paths are this shell's; the service needs absolute ones.
-    const folders = values.folder?.map((spec: string) => (spec.startsWith("~") || spec.startsWith("/") ? spec : resolve(spec)));
-    const { id, outputDir } = await api(controlApi.agents.$post({ json: { name, template, model, prompt, attended, hours, folders } }));
+    const { id, outputDir } = await api(controlApi.agents.$post({ json: { name, template, model, prompt, attended, hours, shares: values.folder } }));
     let agent = await byId(id);
     const request = agent?.pendingRequests[0]?.id;
     console.log(

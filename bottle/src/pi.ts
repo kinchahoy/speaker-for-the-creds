@@ -114,7 +114,6 @@ export const SYSTEM_PROMPT =
  * session's first message and kept at /etc/bottle/briefing.md. It states facts and leaves the conduct of the task to the agent.
  */
 export const briefing = (agent: { name: string; attended: boolean; prompt?: string; folders?: string[] }, catalog: Catalog, extIds: string[]) => {
-  const launched = (agent.folders ?? []).filter((mount) => !["/space/current", "/input/archived-ignore"].includes(mount));
   const notes = extIds.flatMap((id) => {
     const note = catalog.extensions[id]?.note;
     return note ? ["", `## Extension ${id}`, "", note] : [];
@@ -131,7 +130,6 @@ export const briefing = (agent: { name: string; attended: boolean; prompt?: stri
     ...(agent.folders?.includes("/space/current")
       ? ["- `/space/current` is yours and outlives this agent. `/input/archived-ignore` is the read-only history of every agent."]
       : []),
-    ...(launched.length ? [`- Given at launch: ${launched.map((mount) => `\`${mount}\``).join(", ")}.`] : []),
     "- `/opt/locally-available-tools.md`: what is installed (Python through uv, Node, a browser). Anything else comes from a package registry (`uv add`, `pnpm add`).",
     "- `/work/.tools/<name>.md`: the full description of a tool whose declaration is one line.",
     "- `subagents_enable` loads `subagent`: at most 2 children per call, in this VM, with your access, model and model-request budget.",
