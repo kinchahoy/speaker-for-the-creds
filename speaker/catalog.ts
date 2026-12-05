@@ -166,7 +166,8 @@ export function offerText(view: ReturnType<typeof catalogView>, base: string) {
   const services = Object.entries(view.services).filter(([, s]) => s.read.state !== 'never' || s.full.state !== 'never')
   const line = ([id, s]: (typeof services)[number]) => `- ${id}${s.about ? `: ${s.about}` : ''}${mark(s.read, s.full)}`
   const secrets = Object.entries(view.secrets) as [string, State & { release?: boolean; hosts?: string[] }][]
-  const section = (title: string, lines: string[]) => (lines.length ? [title, ...lines, ''] : [])
+  // Every kind shows, offered or not, so an agent learns what speaker can do even where this owner offers none.
+  const section = (title: string, lines: string[]) => [title, ...(lines.length ? lines : ['- none offered here']), '']
   return [
     ...section(
       `APIs: ask for <name>.read (or .full to change things) by calling ${base}/<name>/<path> with Speaker-Wait: 60.`,
@@ -192,6 +193,7 @@ export function offerText(view: ReturnType<typeof catalogView>, base: string) {
       'Groups, several items on one approval: ask for group:<name>.',
       Object.entries(view.groups).map(([name, g]) => `- ${name}${g.description ? `: ${g.description}` : ''}`),
     ),
-    'Not listed: SSH targets and folders. More may exist: if your task names something, ask for it.',
+    'Commands on a machine (ssh:<target>) and folders (folder:<share>) are not listed: use the name your task gives.',
+    'More may exist: if your task names something, ask for it.',
   ].join('\n')
 }

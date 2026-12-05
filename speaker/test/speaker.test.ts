@@ -52,6 +52,7 @@ test('an approved agent reaches the upstream with the real key, never sees it, a
   assert.match(offer, /^APIs: ask for <name>\.read/)
   assert.match(offer, /^- notes.*\(you hold it\)$/m)
   assert.match(offer, /More may exist/)
+  assert.match(offer, /^Websites the owner is signed in to.*\n- none offered here$/m)
 })
 
 test('an unknown service names only what the agent holds, and an upstream 404 says which path was tried, without the key', async (t) => {
