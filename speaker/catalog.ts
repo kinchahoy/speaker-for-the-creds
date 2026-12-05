@@ -122,6 +122,7 @@ export function catalogView(
           ...(service.notes
             ? {
                 about: service.notes
+                  .replace(/^#.*$/gm, '')
                   .trim()
                   .split(/(?<=\.)\s|\n/)[0]!
                   .slice(0, 160),
@@ -153,4 +154,44 @@ export function catalogView(
     ),
     requests: requests.map((request) => ({ ...outcome(request), want: request.want, reason: request.reason })),
   }
+}
+
+/**
+ * The catalog as a few plain lines, grouped by kind of access: what `enroll.sh` prints, so even a small model sees at
+ * once what it may ask for here and how. `GET /_speaker/catalog?format=text`.
+ */
+export function offerText(view: ReturnType<typeof catalogView>, base: string) {
+  type State = { state: string }
+  const mark = (...states: State[]) => (states.some((s) => s.state === 'granted') ? ' (you hold it)' : '')
+  const services = Object.entries(view.services).filter(([, s]) => s.read.state !== 'never' || s.full.state !== 'never')
+  const line = ([id, s]: (typeof services)[number]) => `- ${id}${s.about ? `: ${s.about}` : ''}${mark(s.read, s.full)}`
+  const secrets = Object.entries(view.secrets) as [string, State & { release?: boolean; hosts?: string[] }][]
+  const section = (title: string, lines: string[]) => (lines.length ? [title, ...lines, ''] : [])
+  return [
+    ...section(
+      `APIs: ask for <name>.read (or .full to change things) by calling ${base}/<name>/<path> with Speaker-Wait: 60.`,
+      services.filter(([, s]) => !s.mcp).map(line),
+    ),
+    ...section(
+      `MCP servers: ask for <name>.read, then point your MCP client at ${base}/<name> with your header file.`,
+      services.filter(([, s]) => s.mcp).map(line),
+    ),
+    ...section(
+      'Tokens for CLIs such as gh and git: ask for secret:<NAME>; speaker swaps the real token in (see Secrets in the help).',
+      secrets.filter(([, s]) => !s.release).map(([name, s]) => `- ${name}, for ${s.hosts?.join(', ')}${mark(s)}`),
+    ),
+    ...section(
+      'Values you read once granted: ask for secret:<NAME>.',
+      secrets.filter(([, s]) => s.release).map(([name, s]) => `- ${name}${mark(s)}`),
+    ),
+    ...section(
+      'Websites the owner is signed in to: ask for browser:<site> (see Browser sites in the help).',
+      Object.entries(view.browsers).map(([site, s]) => `- ${site}${s.open ? '' : ' (not open now)'}${mark(s)}`),
+    ),
+    ...section(
+      'Groups, several items on one approval: ask for group:<name>.',
+      Object.entries(view.groups).map(([name, g]) => `- ${name}${g.description ? `: ${g.description}` : ''}`),
+    ),
+    'Not listed: SSH targets and folders. More may exist: if your task names something, ask for it.',
+  ].join('\n')
 }

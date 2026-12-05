@@ -27,7 +27,7 @@ import {
   same,
 } from './core.ts'
 import { browserCommandSchema, browserUsage, parseJson } from './browser.ts'
-import { catalogView, visibleServices } from './catalog.ts'
+import { catalogView, offerText, visibleServices } from './catalog.ts'
 import { frontPage } from './ui.ts'
 import type { Approval, Request } from './engine.ts'
 import { type ErrorFields, failing, itemForms, kindOf, parseItem, type Scope } from './items.ts'
@@ -442,9 +442,10 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         core.endAgent(id)
         return c.json({ ok: true })
       })
-      .get('/_speaker/catalog', (c) =>
-        c.json(catalogView(core, c, agentCaller(c), offered(agentCaller(c)), (request) => outcome(c, request))),
-      )
+      .get('/_speaker/catalog', (c) => {
+        const view = catalogView(core, c, agentCaller(c), offered(agentCaller(c)), (request) => outcome(c, request))
+        return c.req.query('format') === 'text' ? c.text(offerText(view, core.baseOf(c))) : c.json(view)
+      })
       .post('/_speaker/requests', json<z.input<typeof requestBody>>(), async (c) => {
         const caller = c.get('caller')
         const input = requestBody.parse(await c.req.json())
