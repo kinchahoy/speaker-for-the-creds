@@ -397,8 +397,8 @@ export const invalid = (message: string, accepted?: string[], status: 400 | 404 
 
 export async function createCore(config: ReturnType<typeof readConfig>) {
   const dataDir = resolve(config.DATA_DIR)
-  const skill = await readFile(new URL('./skill/SKILL.md', import.meta.url), 'utf8')
-  const enroll = await readFile(new URL('./skill/enroll.sh', import.meta.url), 'utf8')
+  const skill = await readFile(new URL('./access-and-creds/SKILL.md', import.meta.url), 'utf8')
+  const enroll = await readFile(new URL('./access-and-creds/enroll.sh', import.meta.url), 'utf8')
   await mkdir(dataDir, { recursive: true, mode: 0o700 })
   const file = (name: string) => join(dataDir, name)
   // config.json: everything the owner set up except the values (services, groups, what each secret may reach), so it

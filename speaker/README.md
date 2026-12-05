@@ -113,7 +113,9 @@ A browser site is a website the owner signs in to by hand, for agents to use wit
 
 _AI-drafted_
 
-Agents start at `$SPEAKER_URL/` (or `/_speaker/help`), served without a token: `skill/SKILL.md`, covering setup for sh and PowerShell, asking, folders and SSH, secrets, browser sites, MCP servers and errors. It names no service, group, target or share, and its commands use the address the caller used.
+Agents start at `$SPEAKER_URL/` (or `/_speaker/help`), served without a token: `access-and-creds/SKILL.md`, covering setup for sh and PowerShell, asking, folders and SSH, secrets, browser sites, MCP servers and errors. It names no service, group, target or share, and its commands use the address the caller used.
+
+To install it as a skill in a harness (Claude Code shown; other harnesses take the same folder), download the served copy, which has this speaker's address filled in: `mkdir -p ~/.claude/skills/access-and-creds && curl -s $SPEAKER_URL/_speaker/help > ~/.claude/skills/access-and-creds/SKILL.md`. Agents then use it whenever a task needs access they lack.
 
 | Item | Grants | Who may ask |
 | --- | --- | --- |

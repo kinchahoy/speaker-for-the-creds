@@ -7,4 +7,4 @@
 !speaker/package.json
 !speaker/*.ts
 !speaker/config.example.json
-!speaker/skill
+!speaker/access-and-creds
