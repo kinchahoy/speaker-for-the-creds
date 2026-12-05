@@ -4,7 +4,6 @@ import { upgradeWebSocket } from '@hono/node-server'
 import type { Context, Hono, MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { etag } from 'hono/etag'
-import { html } from 'hono/html'
 import { HTTPException } from 'hono/http-exception'
 import { proxy } from 'hono/proxy'
 import { rateLimiter } from 'hono-rate-limiter'
@@ -29,6 +28,7 @@ import {
 } from './core.ts'
 import { browserCommandSchema, browserUsage, parseJson } from './browser.ts'
 import { catalogView, visibleServices } from './catalog.ts'
+import { frontPage } from './ui.ts'
 import type { Approval, Request } from './engine.ts'
 import { type ErrorFields, failing, itemForms, kindOf, parseItem, type Scope } from './items.ts'
 
@@ -313,9 +313,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       // The help itself on the front page too: agents whose fetch asks for HTML (browser-like tools) need no second call.
       .get('/', (c) =>
         c.req.header('accept')?.includes('text/html')
-          ? c.html(
-              html`<!doctype html><meta charset="utf-8"><title>Speaker</title><p>Owner: approve requests at <a href="/admin">/admin</a>.</p><pre style="white-space:pre-wrap">${withAddress(c, core.skill)}</pre>`,
-            )
+          ? c.html(frontPage(withAddress(c, core.skill)))
           : c.text(withAddress(c, core.skill), 200, markdown),
       )
       .post('/_speaker/agents', locked, enrollmentLimit, async (c) => {

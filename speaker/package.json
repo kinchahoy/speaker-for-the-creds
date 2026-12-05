@@ -14,6 +14,7 @@
     "htmx.org": "latest",
     "idiomorph": "latest",
     "lucide-static": "latest",
+    "marked": "^18.4.0",
     "reflect-metadata": "latest",
     "ssh2": "latest",
     "web-push": "latest",

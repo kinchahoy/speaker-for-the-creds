@@ -2,6 +2,7 @@
 // Agents panel, confirmations and form posts. The panel updates via SSE (with a 30s fallback) and is morphed
 // (idiomorph), so open disclosures and focus stay.
 import { html, raw } from 'hono/html'
+import { marked } from 'marked'
 import { type Group, identityFields, type LogEntry, plural, type Service, type View } from './core.ts'
 import { parseItem } from './items.ts'
 import { type BrowserSite, brokerMissing, lifetimes } from './browser.ts'
@@ -426,6 +427,10 @@ const authPage = (
   html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><link rel="stylesheet" href="/admin/assets/pico.css"><style>${raw(css)}</style></head><body><main class="auth-wrap"><div class="auth"><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><section class="panel"><h2>${heading}</h2><p>${intro}</p>${exposed ? html`<p class="warn" role="note">This page uses plain HTTP, so your password crosses the network unencrypted.</p>` : ''}${moved ? html`<p class="warn" role="note">Open speaker at ${moved}, or set PUBLIC_URL to this address and restart; signing in from here will be refused.</p>` : ''}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<form method="post" action="${action}">${fields}<button>${button}</button></form></section></div></main></body></html>`
 const password = (name: string, label: string, autocomplete: string) =>
   html`<label>${label}<input name="${name}" type="password" autocomplete="${autocomplete}" required></label>`
+/** The front page: the agent help (speaker's own skill, trusted Markdown) set as a document, with the owner's way in on top. */
+export const frontPage = (help: string) =>
+  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><link rel="stylesheet" href="/admin/assets/pico.css"><style>${raw(css)}.front{max-width:46rem;margin:0 auto;padding:clamp(20px,5vw,56px) 20px 64px}.front>header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:20px;margin-bottom:28px;border-bottom:1px solid var(--line)}.front .auth-brand{margin:0;justify-content:flex-start}.front>header{flex-wrap:wrap}.front>header a[role=button]{margin:0;padding:.45em .9em;font-size:.9rem;white-space:nowrap}.front .auth-brand{white-space:nowrap;font-size:clamp(1.05rem,4vw,1.3rem)}.doc h1{position:static;clip-path:none;width:auto;height:auto;overflow:visible;font-size:1.6rem;white-space:normal;margin:0 0 .6em}.doc{line-height:1.6}.doc h2{font-size:1.15rem;margin-top:2em}.doc h3{font-size:1rem}.doc pre{padding:12px 14px;border:1px solid var(--line);border-radius:.45rem;background:var(--surface-2);font-size:.82rem}.doc :not(pre)>code{padding:.05em .3em;font-size:.86em;overflow-wrap:anywhere}.doc hr{margin:2.4em 0}</style></head><body><main class="front"><header><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><a href="/admin" role="button" class="secondary">Owner sign-in</a></header><article class="doc">${raw(marked.parse(help.replace(/^---\n[\s\S]*?\n---\n/, ''), { async: false }))}</article></main></body></html>`
+
 export const signInPage = (exposed: boolean, moved?: string, error?: string) =>
   authPage(
     'Sign in',
