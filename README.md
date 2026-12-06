@@ -84,24 +84,61 @@ Ready for supervised use on a private network, not yet for long unattended runs.
 
 ## Getting started
 
-_AI-drafted_
+_AI-drafted; tested end to end on a 16 GB M2 MacBook Air with a fresh home folder, 2026-12-06_
 
-Needs Linux or macOS with `mise`, Docker (to build the guest image) and `/dev/kvm` on Linux. Optional: `sshd` on SSH targets, `sshfs` for direct agents mounting folders.
+The path below puts everything on one machine: speaker in its container, bottle and its VMs beside it, and a local model. About 30 minutes, most of it downloads. For speaker on a server and bottle elsewhere, see [speaker's README](speaker/README.md) and [bottle's](bottle/README.md#host-setup).
+
+**Needs:** macOS on Apple silicon, or Linux with `/dev/kvm` (add the account to the `kvm` group); Docker (on macOS, [OrbStack](https://orbstack.dev) or Docker Desktop); [mise](https://mise.jdx.dev); about 20 GiB free; and a model: an OpenAI-compatible server such as llama.cpp's `llama-server`, or a hosted model's API key.
+
+**1. Tools.** In the cloned repository:
 
 ```sh
 mise trust && mise install
-mise run init speaker      # owner password, and the address others reach this machine at
-mise run speaker           # keeps running: use a second terminal
-mise run init bottle       # host checks, speaker's URL, the model server (or none)
 ```
 
-`init` runs once: it writes the settings file and prints the next steps, and stops if the file exists (later changes are edits to it). `--help` lists flags for scripts.
+**2. Speaker.** Copy the settings as they are (speaker on `localhost:3000`, reachable only from this machine) and start the container:
 
-1. Open `PUBLIC_URL/admin` and sign in; speaker stays locked after each restart until the owner does. On iOS over HTTPS, **Share → Add to Home Screen**, then enable push under **Setup → Owner security**.
-2. In **Setup**, add services, secrets, SSH targets, shares and browser sites ([speaker's README](speaker/README.md)).
-3. **Direct agent:** give it `SPEAKER_URL` and tell it to read `$SPEAKER_URL/`.
-4. **Sandboxed agent:** `mise run bottle build` and `mise run bottle register`, approve the host card, then `mise run bottle run "<prompt>"` ([bottle's README](bottle/README.md#build-and-run)). A hosted model first needs its key on its speaker service (such as `openrouter`).
-5. **Herdr (optional):** install the mod as in [speaker's README](speaker/README.md#owner-api-and-the-herdr-mod).
+```sh
+cp speaker/.env.example speaker/.env
+mise run speaker:up            # builds the image the first time (a few minutes)
+```
+
+Open http://localhost:3000/admin and choose the owner password. Speaker keeps every key encrypted and stays locked after each restart until the owner signs in here. Without Docker, `mise run init speaker` then `mise run speaker` runs it directly.
+
+**3. A model.** Any OpenAI-compatible server. With llama.cpp, a model that fits a 16 GB Mac beside the container and one VM:
+
+```sh
+llama-server -hf unsloth/Qwen4-35B-A3B-GGUF:IQ2_XXS -c 24576 -fa on -ctk q4_0 -ctv q4_0 --port 8080
+```
+
+Lower `-c` (the context length) if the Mac runs short of memory. Hosted models instead: answer `none` below, then add the key to the `openrouter` service in `/admin` Setup and launch with `-m kimi`.
+
+**4. Bottle.** It checks the machine, writes `~/.bottle/config.json`, builds the VM image and introduces itself to speaker:
+
+```sh
+mise run init bottle --speaker-url http://127.0.0.1:3000 --model-endpoint 127.0.0.1:8080
+mise run bottle build          # the VM image and the Pi agent: about 10 GB of disk, a few minutes
+mise run bottle register       # prints a link: approve this machine in /admin
+```
+
+**5. A first agent.**
+
+```sh
+mise run bottle run -t sealed "Write a haiku about bottles to /output/haiku.txt, then write /output/DONE"
+```
+
+Pi, the agent, opens in the terminal and works in a throwaway Linux VM with no network of its own. `Ctrl-\` detaches and leaves it running; `mise run bottle attach` comes back. The `sealed` template needs no approval. The default, `builder`, also asks for package registries, GitHub and web search: one card appears in `/admin`, and the agent waits until the owner approves it.
+
+**Where the work goes.** The VM's `/output` is the agent's out-tray. A run started with a prompt ends when the agent writes `/output/DONE` (its "finished" signal); bottle then stops the VM and copies everything to `~/.bottle/output/<date>--<template>--<id>/`: the agent's files in `artifacts/`, and in `_control/` the transcript (`transcript.html`), every model call and every grant. A run without a prompt waits for the owner and is archived by `mise run bottle stop`. `mise run bottle ls` lists live and finished agents with their folders. Anything an agent should keep between runs goes in `/space/current`, which is `~/agent-space/<agent name>` on this machine.
+
+**Next.**
+
+1. **Phone:** `/admin` installs as a Home Screen app with push alerts once speaker has an HTTPS address (`PUBLIC_URL` in `speaker/.env`); see [speaker's README](speaker/README.md).
+2. In **Setup**, add services, secrets, SSH targets, shares and browser sites.
+3. **Direct agent** (Claude Code, Codex, any agent with `curl`): give it `SPEAKER_URL` and tell it to read `$SPEAKER_URL/`, as in [Try it in two minutes](#try-it-in-two-minutes).
+4. **Herdr (optional):** install the mod as in [speaker's README](speaker/README.md#owner-api-and-the-herdr-mod).
+
+**Remove everything:** `docker compose -f speaker/compose.yaml down -v` (speaker and its stored keys), `rm -rf ~/.bottle ~/agent-space`, and `docker rmi bottle-guest`.
 
 ## Where configuration lives
 
@@ -112,6 +149,7 @@ _AI-drafted_
 | How speaker runs | `speaker/.env` (from `speaker/.env.example`) | Ports, `PUBLIC_URL`, `DATA_DIR`, `TRUSTED_PROXY`, browser broker |
 | What speaker offers | `/admin` Setup | Services, groups, secrets, SSH targets, shares, browser sites (`DATA_DIR/store.json` encrypted; `DATA_DIR/config.json` plain, hot-reloaded) |
 | bottle | `~/.bottle/config.json` (from `bottle/config.example.json`) | Host, ports, speaker's URL, `modules`, templates |
+| bottle's runs | `~/.bottle/output/`, `~/agent-space/`, `~/.bottle/microsandbox/` | One folder per finished agent; agents' persistent folders; the VM image and disks |
 | Extensions and in-VM MCPs | `bottle/catalog.json` | Must match the Pi tree built from `bottle/guest/` |
 | Guest tools | `bottle/guest/locally-available-tools.md` | One line per tool in the guest image |
 | Herdr mod (optional) | Its Connections settings in Herdr | Speaker's URL, bottle's control URL, bottle's machine |
