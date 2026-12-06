@@ -7,7 +7,7 @@ import { HTTPException } from "hono/http-exception";
 import { validator } from "hono/validator";
 import { z } from "zod";
 import { reconcile } from "./sandbox.ts";
-import { bottleHome, configPathFromEnv, loadConfig, modules, type Config } from "./config.ts";
+import { bottleHome, configPathFromEnv, loadConfig, modelSwitcher, modules, type Config } from "./config.ts";
 import { errorBody } from "../../speaker/items.ts";
 import { codes, StatusError } from "./grants.ts";
 import { loadCatalog } from "./pi.ts";
@@ -75,6 +75,22 @@ export const startControl = (config: Config, agents: Agents) => {
       title: agent.title,
     }));
 
+  const localModelState = async () => {
+    const switcher = modelSwitcher(config);
+    if (!switcher) throw new StatusError(404, "no switchable local model module is enabled");
+    const state = await switcher.status();
+    const holders = agents
+      .list()
+      .filter((agent) => !closed(agent) && agent.model.startsWith(switcher.prefix))
+      .map((agent) => ({ id: agent.id, name: agent.name, model: agent.model.slice(switcher.prefix.length) }));
+    const lockReason = holders.length
+      ? `open agent${holders.length > 1 ? "s" : ""}: ${holders.map((h) => `${h.name} (${h.model})`).join(", ")}`
+      : state.busy
+        ? (state.busyReason ?? `serving a request on ${state.active}`)
+        : undefined;
+    return { ...state, holders, ...(lockReason && { lockReason }) };
+  };
+
   const routes = app
     .get("/api/state", (context) =>
       context.json({
@@ -84,7 +100,33 @@ export const startControl = (config: Config, agents: Agents) => {
         // Where archives are on the bottle machine itself: outputRoot, or BOTTLE_HOST_OUTPUT when bottle runs in a container.
         // It stays in this process: the guest's environment and /etc/bottle are built from explicit values only.
         archives: process.env.BOTTLE_HOST_OUTPUT || config.outputRoot,
+        hasModelSwitcher: Boolean(modelSwitcher(config)),
       }),
+    )
+    .get("/api/local-model", async (context) => context.json(await localModelState()))
+    .post(
+      "/api/local-model",
+      validator("json", (body) =>
+        z
+          .object({ model: z.string().min(1), force: z.boolean().optional() })
+          .strict()
+          .parse(body),
+      ),
+      async (context) => {
+        const switcher = modelSwitcher(config);
+        if (!switcher) throw new StatusError(404, "no switchable local model module is enabled");
+        const { model, force } = context.req.valid("json");
+        const holders = agents
+          .list()
+          .filter((agent) => !closed(agent) && agent.model.startsWith(switcher.prefix) && agent.model !== `${switcher.prefix}${model}`);
+        if (holders.length && !force)
+          throw new StatusError(
+            409,
+            `local model is locked by ${holders.map((a) => `${a.name} (${a.model.slice(switcher.prefix.length)})`).join(", ")}; stop them or pass --force`,
+          );
+        await switcher.switchTo(model, { force });
+        return context.json(await localModelState());
+      },
     )
     .post(
       "/api/agents",

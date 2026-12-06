@@ -240,31 +240,45 @@ self.addEventListener('notificationclick', (e) => {
         grantedMs: g.grantedMs,
         ...core.engine.describe(g),
       })),
-      groups: Object.fromEntries(Object.entries(core.groups).map(([k, v]) => [k, v.items])),
     }),
   )
   const pendingOf = (id: string) => {
     const request = core.engine.requests.get(id)
     return request ? core.engine.outcomeOf(request).pending : []
   }
+  const decide = (
+    id: string,
+    items: string[],
+    shown: string[],
+    duration: z.infer<typeof decisionSchema.shape.duration> = '2h',
+  ) => core.engine.decide(id, items, shown, duration)
   admin.post('/api/requests/:id/approve', async (c) => {
     const { duration } = decisionSchema.pick({ duration: true }).parse(await c.req.json())
     const items = pendingOf(c.req.param('id'))
-    await core.engine.decide(c.req.param('id'), items, items, duration)
+    await decide(c.req.param('id'), items, items, duration)
     return c.body(null, 204)
   })
   admin.post('/api/requests/:id/deny', async (c) => {
-    await core.engine.decide(c.req.param('id'), [], pendingOf(c.req.param('id')), '2h')
+    await decide(c.req.param('id'), [], pendingOf(c.req.param('id')))
     return c.body(null, 204)
   })
-  admin.post('/api/grants/:id/revoke', (c) => {
-    core.engine.revoke(c.req.param('id'))
-    return c.body(null, 204)
-  })
-  admin.post('/api/grants/:id/extend', (c) => {
-    core.engine.extend(c.req.param('id'))
-    return c.body(null, 204)
-  })
+  const fields = async (c: Context) => await c.req.parseBody({ all: true })
+  const redirect = (c: Context) => {
+    if (!c.req.header('hx-request')) return c.redirect('/admin', 303)
+    c.header('HX-Push-Url', 'false')
+    return c.html(panel(core.view()))
+  }
+  for (const op of ['extend', 'revoke'] as const) {
+    admin.post(`/api/grants/:id/${op}`, (c) => {
+      core.engine[op](c.req.param('id'))
+      return c.body(null, 204)
+    })
+    admin.post(`/grants/${op}`, async (c) => {
+      for (const id of [z.object({ id: z.union([idSchema, z.array(idSchema)]) }).parse(await fields(c)).id].flat())
+        core.engine[op](id)
+      return redirect(c)
+    })
+  }
   admin.all('/api/*', (c) => apiError(c, 404, 'No such owner API route'))
   admin.use('*', async (c, next) => {
     if (signedIn(c)) return await next()
@@ -293,40 +307,28 @@ self.addEventListener('notificationclick', (e) => {
       layout(
         c.get('secureHeadersNonce'),
         'log',
-        log(
-          matches.slice(0, 500),
-          matches.length,
-          query,
-          {
-            agent: now.agents.map((a) => [a.id, a.title ? `${a.label} · ${a.title}` : a.label]),
-            grant: now.grants.map((g) => [g.id, `${g.label} · ${g.item}`]),
-            service: ids(core.services),
-            target: ids(ssh.targets),
-            share: ids(ssh.shares),
-          },
-          Object.fromEntries(now.agents.map((a) => [a.id, a.sandboxHost])),
-        ),
+        log(matches.slice(0, 500), matches.length, query, {
+          agent: now.agents.map((a) => [a.id, a.title ? `${a.label} · ${a.title}` : a.label]),
+          grant: now.grants.map((g) => [g.id, `${g.label} · ${g.item}`]),
+          service: ids(core.services),
+          target: ids(ssh.targets),
+          share: ids(ssh.shares),
+        }),
         core.engine.cards().length,
       ),
     )
   })
   const panel = (view: View) => agents(view, core.groups, new Set(core.connections.keys()), core.services)
   admin.get('/', (c) => {
-    const section = c.req.query('section') ?? (c.req.query('service') ? 'services' : 'agents')
+    const section = c.req.query('section') ?? 'agents'
     const nonce = c.get('secureHeadersNonce')
     if (section === 'services' || section === 'groups') {
-      const owned = core.ownerConfig.secrets
-      const ssh = core.jump.setup(c.req.query('sshNote'))
       const data = {
         services: core.services,
         keyed: new Set(Object.keys(core.services).filter((id) => core.credentialOf(id) !== undefined)),
-        owned,
+        owned: core.ownerConfig.secrets,
         groups: core.groups,
-        ssh,
-        selected: c.req.query('service'),
-        scope: c.req.query('scope'),
-        sshTarget: c.req.query('sshTarget'),
-        sshShare: c.req.query('sshShare'),
+        ssh: core.jump.setup(c.req.query('sshNote')),
         browsers: core.ownerConfig.browsers,
         live: Object.fromEntries(
           Object.keys(core.ownerConfig.browsers).flatMap((site) => {
@@ -363,162 +365,174 @@ self.addEventListener('notificationclick', (e) => {
     return c.body(null, 204)
   })
   admin.get('/panel/agents', (c) => c.html(panel(core.view())))
-  const fields = async (c: Context) => await c.req.parseBody({ all: true })
-  // An htmx request (the Agents tab's forms) gets the refreshed panel at once; a plain form post gets the redirect.
-  const redirect = (c: Context) => {
-    if (!c.req.header('hx-request')) return c.redirect('/admin', 303)
-    c.header('HX-Push-Url', 'false')
-    return c.html(panel(core.view()))
+  const save = (back: string, fn: (c: Context) => Promise<Response | void>) => async (c: Context) => {
+    const [section, hash] = back.split('#')
+    try {
+      return (await fn(c)) ?? c.redirect(`/admin?section=${section}${hash ? `#${hash}` : ''}`, 303)
+    } catch (err) {
+      const msg =
+        err instanceof z.ZodError
+          ? (err.issues[0]?.message ?? err.message)
+          : err instanceof HTTPException && [400, 409, 502].includes(err.status)
+            ? err.message
+            : undefined
+      if (!msg) throw err
+      return c.redirect(`/admin?section=${section}&error=${encodeURIComponent(msg)}${hash ? `#${hash}` : ''}`, 303)
+    }
   }
-  admin.post('/services/save', async (c) => {
-    const input = z
-      .object({
-        id: serviceIdSchema,
-        // A pasted URL after a typed scheme ("https:/https://…") is a valid URL with host "https"; refuse it here only, so a
-        // stored one does not stop speaker from starting.
-        baseUrl: urlSchema.pipe(
-          z.url({ hostname: /^(?!https?$)/, error: 'Write the URL once, starting with https:// or http://' }),
-        ),
-        authType: z.enum(['none', 'bearer', 'header', 'basic', 'path']),
-        headerName: z.string().optional(),
-        secret: z.string().optional(),
-        notes: z.string().optional(),
-        read: serviceSchema.shape.read,
-        write: serviceSchema.shape.write,
-        readPaths: z.string().optional().transform(textLines),
-        mcp: z.literal('on').optional(),
-      })
-      .superRefine(({ secret, authType }, ctx) => {
-        if (secret && /[\r\n]/.test(secret))
-          ctx.addIssue({ code: 'custom', message: 'Credential must be a single line' })
-        if (secret && authType === 'path' && !/^[A-Za-z0-9._~-]+$/.test(secret))
-          ctx.addIssue({ code: 'custom', message: 'A path credential must be one URL path segment' })
-      })
-      .parse(await fields(c))
-    // A scope `parent:name` uses the key (and authentication) of its parent, which must hold its own key and be wider.
-    const parent = input.id.includes(':') ? input.id.split(':')[0] : undefined
-    const wider = parent ? core.services[parent] : undefined
-    if (
-      parent &&
-      !(
-        wider &&
-        wider.auth.type !== 'none' &&
-        wider.auth.secret === parent &&
-        !kindPrefixes.includes(parent) &&
-        within(input.baseUrl, wider.baseUrl)
+  admin.post(
+    '/services/save',
+    save('services#setup-services', async (c) => {
+      const input = z
+        .object({
+          id: serviceIdSchema,
+          // A pasted URL after a typed scheme ("https:/https://…") is a valid URL with host "https"; refuse it here only, so a
+          // stored one does not stop speaker from starting.
+          baseUrl: z
+            .url('Use an HTTP(S) URL without credentials, query, or fragment')
+            .pipe(urlSchema)
+            .pipe(z.url({ hostname: /^(?!https?$)/, error: 'Write the URL once, starting with https:// or http://' })),
+          authType: z.enum(['none', 'bearer', 'header', 'basic', 'path']),
+          headerName: z.string().optional(),
+          secret: z.string().optional(),
+          notes: z.string().optional(),
+          read: serviceSchema.shape.read,
+          write: serviceSchema.shape.write,
+          readPaths: z.string().optional().transform(textLines),
+          mcp: z.literal('on').optional(),
+        })
+        .superRefine(({ secret, authType }, ctx) => {
+          if (secret && /[\r\n]/.test(secret))
+            ctx.addIssue({ code: 'custom', message: 'Credential must be a single line' })
+          if (secret && authType === 'path' && !/^[A-Za-z0-9._~-]+$/.test(secret))
+            ctx.addIssue({ code: 'custom', message: 'A path credential must be one URL path segment' })
+        })
+        .parse(await fields(c))
+      // A scope `parent:name` uses the key (and authentication) of its parent, which must hold its own key and be wider.
+      const parent = input.id.includes(':') ? input.id.split(':')[0] : undefined
+      const wider = parent ? core.services[parent] : undefined
+      if (
+        parent &&
+        !(
+          wider &&
+          wider.auth.type !== 'none' &&
+          wider.auth.secret === parent &&
+          !kindPrefixes.includes(parent) &&
+          within(input.baseUrl, wider.baseUrl)
+        )
       )
-    )
-      throw new HTTPException(400, {
-        message: `A scope ${input.id} needs ${parent} to hold its own key, and an address on the same site and under ${parent}'s address`,
+        throw new HTTPException(400, {
+          message: `A scope ${input.id} needs ${parent} to hold its own key, and an address on the same site and under ${parent}'s address`,
+        })
+      const service = serviceSchema.parse({
+        baseUrl: input.baseUrl,
+        notes: input.notes?.trim() || undefined,
+        auth:
+          wider && parent
+            ? { ...wider.auth, secret: parent }
+            : { type: input.authType, secret: input.id, headerName: input.headerName },
+        read: input.read,
+        write: input.write,
+        readPaths: input.readPaths.length ? input.readPaths : undefined,
+        mcp: input.mcp ? true : undefined,
       })
-    const service = serviceSchema.parse({
-      baseUrl: input.baseUrl,
-      notes: input.notes?.trim() || undefined,
-      auth:
-        wider && parent
-          ? { ...wider.auth, secret: parent }
-          : { type: input.authType, secret: input.id, headerName: input.headerName },
-      read: input.read,
-      write: input.write,
-      readPaths: input.readPaths.length ? input.readPaths : undefined,
-      mcp: input.mcp ? true : undefined,
-    })
-    if (input.secret && !parent) {
-      core.unlocked().vault.services[input.id] = input.secret
+      if (input.secret && !parent) {
+        core.unlocked().vault.services[input.id] = input.secret
+        await core.unlocked().save()
+      }
+      if ((input.authType === 'none' || parent) && Object.hasOwn(core.unlocked().vault.services, input.id)) {
+        delete core.unlocked().vault.services[input.id]
+        await core.unlocked().save()
+      }
+      core.services[input.id] = service
+      core.mcpTools.delete(input.id)
+      await core.saveConfig()
+      core.audit('service_saved', { service: input.id })
+      core.engine.reconcile()
+    }),
+  )
+  admin.post(
+    '/secrets/save',
+    save('services#setup-secrets', async (c) => {
+      const input = ownerSecretSchema.parse(await fields(c))
+      const { vault } = core.unlocked()
+      const value = input.value || vault.secrets[input.name]
+      if (!value) throw new HTTPException(400, { message: 'A new secret needs a value' })
+      const setup = secretSetupSchema.parse(input.release ? { release: true } : { hosts: input.hosts, env: input.env })
+      // Inserted to released needs the value typed again, so one click never hands over a token speaker only inserts.
+      const before = core.ownerConfig.secrets[input.name]
+      if ('release' in setup && !input.value && before && !('release' in before))
+        throw new HTTPException(400, { message: 'Type the value again to release a secret that is inserted today' })
+      vault.secrets[input.name] = value
+      core.ownerConfig.secrets[input.name] = setup
       await core.unlocked().save()
-    }
-    if ((input.authType === 'none' || parent) && Object.hasOwn(core.unlocked().vault.services, input.id)) {
-      delete core.unlocked().vault.services[input.id]
-      await core.unlocked().save()
-    }
-    core.services[input.id] = service
-    core.mcpTools.delete(input.id)
-    await core.saveConfig()
-    core.audit('service_saved', { service: input.id })
-    core.engine.reconcile()
-    return c.redirect('/admin?section=services', 303)
-  })
-  admin.post('/secrets/save', async (c) => {
-    const back = (error: string) => c.redirect(`/admin?section=services&error=${error}`, 303)
-    const form = ownerSecretSchema.safeParse(await fields(c))
-    if (!form.success) return back(form.error.issues[0].path[0] === 'name' ? 'secretName' : 'secretValue')
-    const input = form.data
-    const { vault } = core.unlocked()
-    const value = input.value || vault.secrets[input.name]
-    if (!value) throw new HTTPException(400, { message: 'A new secret needs a value' })
-    const setup = secretSetupSchema.safeParse(
-      input.release ? { release: true } : { hosts: input.hosts, env: input.env },
-    )
-    if (!setup.success) return back('secretHosts')
-    // Inserted to released needs the value typed again, so one click never hands over a token speaker only inserts.
-    const before = core.ownerConfig.secrets[input.name]
-    if ('release' in setup.data && !input.value && before && !('release' in before)) return back('secretFlip')
-    vault.secrets[input.name] = value
-    core.ownerConfig.secrets[input.name] = setup.data
-    await core.unlocked().save()
-    await core.saveConfig()
-    core.audit('secret_saved', { secret: input.name })
-    // Grants read the hosts live, so a newly allowed host would quietly widen every grant already given: reconcile
-    // ends them (their reach grew).
-    core.engine.reconcile()
-    return c.redirect('/admin?section=services', 303)
-  })
-  admin.post('/browsers/save', async (c) => {
-    const form = await fields(c)
-    const name = idSchema.safeParse(form.name)
-    const site = browserSiteSchema.safeParse({
-      startUrl: form.startUrl,
-      domains: String(form.domains ?? '')
-        .split(/[\s,]+/)
-        .filter(Boolean),
-    })
-    if (!name.success || !site.success) return c.redirect('/admin?section=services&error=browser#setup-browsers', 303)
-    core.ownerConfig.browsers[name.data] = site.data
-    await core.saveConfig()
-    core.audit('browser_saved', { site: name.data })
-    // A wider domain list ends the grants already given; a live session with the old setup closes at the next sweep.
-    core.engine.reconcile()
-    return c.redirect('/admin?section=services#setup-browsers', 303)
-  })
+      await core.saveConfig()
+      core.audit('secret_saved', { secret: input.name })
+      // Grants read the hosts live, so a newly allowed host would quietly widen every grant already given: reconcile
+      // ends them (their reach grew).
+      core.engine.reconcile()
+    }),
+  )
+  admin.post(
+    '/browsers/save',
+    save('services#setup-browsers', async (c) => {
+      const form = await fields(c)
+      const name = idSchema.parse(form.name)
+      const site = browserSiteSchema.parse({
+        startUrl: z.url('Use an HTTP(S) URL without credentials, query, or fragment').parse(form.startUrl),
+        domains: String(form.domains ?? '')
+          .split(/[\s,]+/)
+          .filter(Boolean),
+      })
+      core.ownerConfig.browsers[name] = site
+      await core.saveConfig()
+      core.audit('browser_saved', { site: name })
+      // A wider domain list ends the grants already given; a live session with the old setup closes at the next sweep.
+      core.engine.reconcile()
+    }),
+  )
   admin.get('/browser/:site', (c) => {
     const site = c.req.param('site'),
       until = core.browser.until(site)
     if (!until) return c.redirect('/admin?section=services#setup-browsers', 303)
     return c.html(browserPage(c.get('secureHeadersNonce'), site, until))
   })
-  admin.post('/password', async (c) => {
-    const { current, ...next } = z
-      .object({ current: z.string() })
-      .and(newPasswordSchema)
-      .parse(await fields(c))
-    try {
-      await core.checkPassword(current)
-    } catch (error) {
-      if (error instanceof WrongPassword) throw new HTTPException(400, { message: 'The current password is wrong' })
-      throw error
-    }
-    await core.unlocked().setPassword(next.password)
-    core.audit('owner_password_changed')
-    // Every browser and owner-API session ends, this one included: sign in again with the new password.
-    core.sessions.clear()
-    apiTokens.clear()
-    return c.redirect('/admin', 303)
-  })
-  admin.post('/groups/save', async (c) => {
-    const back = (error: string) => c.redirect(`/admin?section=groups&error=${error}`, 303)
-    const form = await fields(c)
-    const input = z.object({ id: idSchema, items: z.string().transform(textLines) }).safeParse(form)
-    if (!input.success) return back('id')
-    const description = groupDescriptionSchema.safeParse(form.description ?? '')
-    if (!description.success) return back('description')
-    if (!input.data.items.length) return back('empty')
-    const parsed = groupItemsSchema.safeParse(input.data.items)
-    if (!parsed.success) return back('line')
-    core.groups[input.data.id] = { ...(description.data ? { description: description.data } : {}), items: parsed.data }
-    await core.saveConfig()
-    core.audit('group_saved', { group: input.data.id })
-    return c.redirect('/admin?section=groups', 303)
-  })
+  admin.post(
+    '/password',
+    save('services#setup-password', async (c) => {
+      const { current, ...next } = z
+        .object({ current: z.string() })
+        .and(newPasswordSchema)
+        .parse(await fields(c))
+      try {
+        await core.checkPassword(current)
+      } catch (error) {
+        if (error instanceof WrongPassword) throw new HTTPException(400, { message: 'The current password is wrong' })
+        throw error
+      }
+      await core.unlocked().setPassword(next.password)
+      core.audit('owner_password_changed')
+      // Every browser and owner-API session ends, this one included: sign in again with the new password.
+      core.sessions.clear()
+      apiTokens.clear()
+      return c.redirect('/admin', 303)
+    }),
+  )
+  admin.post(
+    '/groups/save',
+    save('groups#groups', async (c) => {
+      const { id, description, items } = z
+        .object({
+          id: idSchema,
+          description: groupDescriptionSchema.default(''),
+          items: z.string().transform(textLines).pipe(groupItemsSchema.min(1, 'List at least one item, one per line.')),
+        })
+        .parse(await fields(c))
+      core.groups[id] = { ...(description ? { description } : {}), items }
+      await core.saveConfig()
+      core.audit('group_saved', { group: id })
+    }),
+  )
   // Delete forms: [config record, form field, its schema, audit field, vault record holding its value, Setup anchor]
   const deletes = [
     ['services', 'id', serviceIdSchema, 'service', 'services', 'services'],
@@ -564,36 +578,14 @@ self.addEventListener('notificationclick', (e) => {
     core.endAgent(c.req.param('id'))
     return redirect(c)
   })
-  // One grant id, or several (an agent's extend-all and revoke-all): each goes through the same per-grant operation.
-  const grantIds = async (c: Context) =>
-    [z.object({ id: z.union([idSchema, z.array(idSchema)]) }).parse(await fields(c)).id].flat()
-  admin.post('/grants/extend', async (c) => {
-    for (const id of await grantIds(c)) core.engine.extend(id)
-    return redirect(c)
-  })
   admin.post('/requests/:id/approve', async (c) => {
-    const form = await fields(c)
-    const { duration, items, shown } = decisionSchema.parse(form)
-    // "Approve this and the next N launches": the whole card, as asked.
-    const request = core.engine.requests.get(c.req.param('id'))
-    const later = form.standing === undefined ? 0 : z.coerce.number().int().min(1).max(10).parse(form.standing)
-    if (later && (!request || pendingOf(request.id).some((item) => !items.includes(item))))
-      throw new HTTPException(409, { message: 'Later launches are approved only with every item ticked' })
-    await core.engine.decide(c.req.param('id'), items, shown, duration)
-    if (later && request) core.addStanding(request, duration, later)
-    return redirect(c)
-  })
-  admin.post('/standing/:id/revoke', (c) => {
-    core.revokeStanding(c.req.param('id'))
+    const { duration, items, shown } = decisionSchema.parse(await fields(c))
+    await decide(c.req.param('id'), items, shown, duration)
     return redirect(c)
   })
   admin.post('/requests/:id/deny', async (c) => {
     const { shown } = decisionSchema.pick({ shown: true }).parse(await fields(c))
-    await core.engine.decide(c.req.param('id'), [], shown, '2h')
-    return redirect(c)
-  })
-  admin.post('/grants/revoke', async (c) => {
-    for (const id of await grantIds(c)) core.engine.revoke(id)
+    await decide(c.req.param('id'), [], shown)
     return redirect(c)
   })
   core.jump.routes(admin, fields, core.engine.reconcile)

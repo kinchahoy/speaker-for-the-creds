@@ -190,7 +190,7 @@ export function createProxy(hooks: ProxyHooks): Server {
       if (!hooks.secrets(agent).some(({ hosts }) => coversAny(hosts, host)))
         throw new Refusal(
           403,
-          `speaker: no secret grant of yours covers ${host}; speaker is not a general proxy. Ask the owner for the secret with POST /_speaker/requests (see GET /_speaker/catalog).`,
+          `speaker: no secret grant covers ${host}. Ask for secret:<NAME> via POST /_speaker/requests (see GET /_speaker/catalog).`,
         )
       const { key, cert } = await leaf(host)
       const tunnel = createHttpsServer({ key, cert }, tunnelHandler(agent, host, port))

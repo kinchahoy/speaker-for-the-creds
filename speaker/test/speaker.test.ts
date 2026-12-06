@@ -44,27 +44,38 @@ test('an approved agent reaches the upstream with the real key, never sees it, a
   assert.equal(f.seen[0].headers['speaker-agent'], undefined)
   assert.ok(![...read.headers.values(), await read.text(), JSON.stringify(await a.catalog())].join().includes(KEY))
   const write = () => a.as('/notes/x', { method: 'PUT', body: '{}' })
-  assert.equal(await error(await write()), 'approval_required')
-  await grant(f, a, 'notes.full')
-  assert.equal((await write()).status, 200)
-  // What enrolling prints: the offer by kind, the service with what it is for and that the agent now holds it.
+  const writeDenied = await body(await write())
+  assert.equal(writeDenied.error, 'approval_required')
+  assert.match(writeDenied.tell_user, /^Approve at http:\/\/127\.0\.0\.1:\d+\/admin#request-/)
+  // Speaker-Wait accepts a trailing "s" (e.g. "5s") and holds until approved.
+  const waiting = a.as('/notes/x', { method: 'PUT', body: '{}' }, { 'speaker-wait': '5s' })
+  await sleep(50)
+  await f.decide((await f.cards()).find((c) => c.items.some((i) => i.item === 'notes.full'))!.id, 'approve')
+  assert.equal((await waiting).status, 200)
+  // What enrolling prints: only non-empty sections, the service with what it is for, and the unlisted footer.
   const offer = await (await a.as('/_speaker/catalog?format=text')).text()
   assert.match(offer, /^APIs: ask for <name>\.read/)
   assert.match(offer, /^- notes.*\(you hold it\)$/m)
-  assert.match(offer, /More may exist/)
-  assert.match(offer, /^Websites the owner is signed in to.*\n- none offered here$/m)
+  assert.match(offer, /^Unlisted: ssh:<target> and folder:<share>\[:rw\]/m)
+  assert.doesNotMatch(offer, /none offered here|Signed-in websites/)
 })
 
 test('an unknown service names only what the agent holds, and an upstream 404 says which path was tried, without the key', async (t) => {
   const f = await notes(t)
+  assert.equal((await f.saveService('notes', { secret: KEY, notes: 'Use /v1' })).status, 303)
   assert.equal((await f.saveService('vault', { secret: KEY })).status, 303)
   const a = await f.enrol()
   await grant(f, a, 'notes.read')
   const unknown = await body(await a.as('/zzz/x'))
   assert.equal(unknown.next, 'You hold: notes. GET /_speaker/catalog')
-  assert.match((await body(await a.as('/notess/x'))).next, /Did you mean "notes"/)
+  assert.match((await body(await a.as('/notess/x'))).message, /did you mean "notes"/)
+  const ok = await a.as('/notes/ok')
+  assert.deepEqual([ok.status, ok.headers.get('speaker-note')], [200, null])
   const missing = await a.as('/notes/missing')
-  assert.deepEqual([missing.status, missing.headers.get('speaker-upstream-path')], [404, '/base/missing'])
+  assert.deepEqual(
+    [missing.status, missing.headers.get('speaker-upstream-path'), missing.headers.get('speaker-note')],
+    [404, '/base/missing', 'Use /v1'],
+  )
   assert.ok(![...missing.headers.values()].join().includes(KEY))
 })
 
@@ -960,35 +971,34 @@ test('scoped grants: two scoped items, calls inside and outside, the refusal nam
   const outside = await post('z')
   assert.equal(outside.status, 403)
   const message = await body(outside)
-  assert.equal(message.message, 'outside notes.full[…]: body.kind must be one of a, b')
+  assert.equal(message.message, 'outside notes.full[POST /things body.kind=a,b max=2]: body.kind must be one of a, b')
   assert.match(message.next, /POST \/_speaker\/requests/)
   // A Content-Encoding header does not get an unchecked body past its conditions.
   const encoded = await a.as('/notes/things', f.json({ kind: 'z' }), { 'content-encoding': 'identity' })
   assert.equal(encoded.status, 403)
   assert.equal((await post('b')).status, 200)
-  assert.equal((await body(await post('a'))).message, 'outside notes.full[…]: max=2 calls reached')
+  assert.equal(
+    (await body(await post('a'))).message,
+    'outside notes.full[POST /things body.kind=a,b max=2]: max=2 calls reached',
+  )
   assert.equal((await a.as('/notes/other')).status, 403)
   await f.revoke('notes.read[GET /things/**]')
   assert.equal((await a.as('/notes/things/7')).status, 403)
   assert.equal(f.seen.length, 3)
 })
 
-test('grant legibility: 2-column kind grid, pencil-off read-only, template drift/removals, and owner API extend', async (t) => {
+test('grant legibility: 2-column kind grid, pencil-off read-only, native site overflow & popovers, and owner API extend', async (t) => {
   const f = await start(t)
   await f.saveService('obsidian', { secret: 'k' })
   await f.saveService('obsidian:tasks', { baseUrl: `${f.upstreamUrl}/base/tasks` })
   await f.saveService('openrouter', { secret: 'k' })
-  assert.equal(
-    (await f.form('/groups/save', { id: 'life', items: 'obsidian:tasks.full\nsite:huggingface.co' })).status,
-    303,
-  )
   await sandbox(t, f, ['site'])
   const created = await f.call('/_speaker/hosts/agents', {
-    ...f.json({ label: 'Life assistant', agent: 'Pi on box', template: 'life', baseline: ['group:life'] }),
+    ...f.json({ label: 'Life assistant', agent: 'Pi on box', template: 'life' }),
     headers: { authorization: 'Bearer host-token', 'content-type': 'application/json' },
   })
   assert.equal(created.status, 201)
-  const { id: agentId, token: agentToken } = (await created.json()) as { id: string; token: string }
+  const { token: agentToken } = (await created.json()) as { id: string; token: string }
   const ask = await f.call('/_speaker/requests', {
     ...f.json({
       want: [
@@ -1012,11 +1022,10 @@ test('grant legibility: 2-column kind grid, pencil-off read-only, template drift
   assert.match(page1, /class="kgrid"/)
   assert.match(page1, /obsidian<span class="sc">\/tasks<\/span>/)
   assert.match(page1, /openrouter<svg class="ic-ro"/)
-  assert.match(page1, /data-more="1">\+1</)
+  assert.match(page1, /<summary>\+1<\/summary>/)
   await f.decide(card.id, 'approve')
   const page2 = await adminHtml()
-  assert.match(page2, new RegExp(`data-tpl-btn="${agentId}"`))
-  assert.match(page2, /−huggingface/)
+  assert.match(page2, /<span class="tbadge"[^>]*>life<\/span>/)
   assert.match(page2, /class="ibar"/)
   const svg = await (await f.call('/admin/assets/icons.svg', { headers: { cookie: f.cookie() } })).text()
   assert.ok(svg.includes('id="i-ro"'))
@@ -1025,8 +1034,7 @@ test('grant legibility: 2-column kind grid, pencil-off read-only, template drift
   }
   const active = (await (
     await f.call('/admin/api/active', { headers: { authorization: `Bearer ${token}` } })
-  ).json()) as { grants: { id: string; kind: string; item: string }[]; groups: Record<string, string[]> }
-  assert.deepEqual(active.groups.life, ['obsidian:tasks.full', 'site:huggingface.co'])
+  ).json()) as { grants: { id: string; kind: string; item: string }[] }
   const g0 = active.grants.find((g) => g.item === 'openrouter.read')!
   assert.equal(g0.kind, 'service')
   const ext = await f.call(`/admin/api/grants/${g0.id}/extend`, {

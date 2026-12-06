@@ -32,17 +32,17 @@ export const idleLimit = 15 * 60_000
 export const browserUsage = [
   'open <url>',
   'snapshot [-i] [-c]',
-  'click <ref>',
-  'fill <ref> <text>',
-  'type <ref> <text>',
+  'click <@ref>',
+  'fill <@ref> <text>',
+  'type <@ref> <text>',
   'press <key>',
   'scroll <up|down|left|right> [px]',
-  'wait <ref|ms>',
+  'wait <@ref|ms>',
   'back',
   'forward',
   'reload',
   'screenshot',
-  'get url|title|text [ref]',
+  'get url|title|text [@ref]',
 ]
 export const browserCommandSchema = z.object({ args: z.array(z.string().max(10_000)).min(1).max(10) })
 const brokerReply = z.object({

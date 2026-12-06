@@ -2,11 +2,13 @@
 # speaker [--all] [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]: calls a speaker service. The door adds the credential.
 # The path is written as it is (spaces, brackets, any characters); this encodes it. A body is sent as JSON unless a -H sets Content-Type.
 # Output is cut at $SPEAKER_MAX bytes (default 6000; 0 or --all: no cut). A failure is one line saying what happened.
-usage() { echo "usage: speaker [--all] [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]" >&2; exit 2; }
+msg="usage: speaker [--all] [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]"
+usage() { echo "$msg" >&2; exit 2; }
 max=${SPEAKER_MAX:-6000}
 headers=0
 while :; do
   case ${1-} in
+    -h | --help) echo "$msg"; exit 0 ;;
     --all) max=0; shift ;;
     -H) [ $# -ge 2 ] || usage; header=$2; shift 2; set -- "$@" -H "$header"; headers=$((headers + 2)) ;;
     *) break ;;
@@ -40,7 +42,7 @@ else
   # speaker's `next` is written for agents that hold their own token and wait with Speaker-Wait; here the decision arrives as a [speaker] message.
   if [ "$(jq -r .error "$tmp/b" 2>/dev/null)" = approval_required ]; then
     echo "not granted: $(jq -r '"\(.item) (request \(.request // "not filed") is with the owner)"' "$tmp/b")"
-  else echo "speaker refused ($code): $(jq -r '"\(.message // "")\(if .next then " " + .next else "" end)"' "$tmp/b" 2>/dev/null || head -c 300 "$tmp/b")"; fi
+  else echo "speaker refused ($code): $(jq -er '.message // empty' "$tmp/b" 2>/dev/null || head -c 300 "$tmp/b")"; fi
 fi
 [ -z "$note" ] || echo "Note: $note"
 exit 1

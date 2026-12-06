@@ -14,7 +14,8 @@ FROM debian:trixie-slim AS lists
 COPY locally-available-tools.md /tools.md
 RUN mkdir /lists && grep '^- ' /tools.md | sed 's/: .*//' > /lists/prefixes \
  && for s in apt base browser mise uv; do grep -o "($s [^)]*)" /lists/prefixes | sed "s/^($s //; s/)\$//" > /lists/$s.txt; done \
- && grep -o '`[^`]*`' /lists/prefixes | tr -d '`' > /lists/commands.txt
+ && grep -o '`[^`]*`' /lists/prefixes | tr -d '`' > /lists/commands.txt \
+ && sed -E '/^<sub>/d; /^This file is also the image/d; /^## Plumbing/,$d; /^- \(/d; s/ \((apt|base|browser|mise|uv|image) [^)]+\)//g' /tools.md | cat -s > /lists/tools.md
 
 FROM debian:trixie-slim AS base
 ENV DEBIAN_FRONTEND=noninteractive
@@ -116,7 +117,7 @@ FROM base AS guest
 RUN ln -s /opt/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js /usr/local/bin/pi
 COPY rootfs/ /
 # The agent's list of what is installed (its system note points here), and a check that every command it names exists.
-COPY locally-available-tools.md /opt/locally-available-tools.md
+COPY --from=lists /lists/tools.md /opt/locally-available-tools.md
 COPY --from=lists /lists/commands.txt /tmp/commands.txt
 RUN for c in $(cat /tmp/commands.txt); do \
       command -v "$c" >/dev/null || { echo "locally-available-tools.md names $c, which is not installed" >&2; exit 1; }; \

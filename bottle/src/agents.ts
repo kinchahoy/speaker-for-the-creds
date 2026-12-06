@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { kindOf, type ItemKind } from "../../speaker/items.ts";
 import { type Table, transition } from "../../speaker/lifecycle.ts";
-import { availableModels, modules, type Config } from "./config.ts";
+import { availableModels, modelSwitcher, modules, type Config } from "./config.ts";
 import { boot, note, type Boot, type Guest, type Live } from "./sandbox.ts";
 import { expandHome, givenAtLaunch, launchRequest, refOf, secretHosts, siteRef, StatusError, unexpired } from "./grants.ts";
 import { grantChange, pi, writeGrantChange, writeGuestConfig, type Catalog } from "./pi.ts";
@@ -244,6 +244,12 @@ export class Agents {
     const attended = input.attended ?? true;
     const name = input.name ?? template.id;
     const model = resolveModel(this.config, input.model ?? template.model);
+    const switcher = modelSwitcher(this.config);
+    if (switcher && model.startsWith(switcher.prefix)) {
+      const conflict = this.list().find((agent) => !closed(agent) && agent.model.startsWith(switcher.prefix) && agent.model !== model);
+      if (conflict)
+        throw new StatusError(409, `local model is locked to ${conflict.model.slice(switcher.prefix.length)} by open agent ${conflict.name} (${conflict.id})`);
+    }
     await modules(this.config).hooks.callHook("agent:launch:before", { model });
     const slug = slugify(name);
     // The agent space: this agent's own folder (by name, so a relaunch finds its state) read-write, every agent's read-only.
@@ -274,25 +280,18 @@ export class Agents {
     const guestConfigDir = `${this.config.stateRoot}/agents/${id}/guest-config`;
     const outputDir = `${this.config.outputRoot}/${stamp(new Date())}--${slug}--${id}`;
     for (const dir of [`${workDir}/.pi-session`, `${outputDir}/artifacts`, `${outputDir}/_control`]) mkdirSync(dir, { recursive: true });
-    const events = [
-      { at: new Date().toISOString(), text: `agent launched ${attended ? "attended" : "unattended"} from template ${template.id}` },
-      ...folders.map((folder) => ({
-        at: new Date().toISOString(),
-        text: `mounted ${folder.path} at ${folder.mount} ${folder.writable ? "read-write" : "read-only"}`,
-      })),
-      ...(launchExt.length
-        ? [{ at: new Date().toISOString(), text: `given at launch by template ${template.id}: ${launchExt.map((id) => `ext:${id}`).join(", ")}` }]
-        : []),
-    ];
     const live: Live = {
       hosts: [],
       secretHosts: [],
       shares: new Map(),
-      events,
+      events: [],
       modelRequests: 0,
       maxModelRequests: template.limits.maxModelRequests,
       modelCapNoted: false,
     };
+    note(live, `agent launched ${attended ? "attended" : "unattended"} from template ${template.id}`);
+    for (const folder of folders) note(live, `mounted ${folder.path} at ${folder.mount} ${folder.writable ? "read-write" : "read-only"}`);
+    if (launchExt.length) note(live, `given at launch by template ${template.id}: ${launchExt.map((id) => `ext:${id}`).join(", ")}`);
     const guestToken = randomBytes(24).toString("hex");
     // The agent's label is the agent as the owner would say it: the launch name, else the template's label.
     const speakerAgent = await upstream(
@@ -301,7 +300,6 @@ export class Agents {
         `${model} · Pi on ${hostname()}`,
         launchExt.map((id) => `ext:${id}`),
         template.id,
-        template.want,
       ),
     );
     let guest: Guest;
@@ -432,22 +430,17 @@ export class Agents {
   /** Whether bottle can enforce a grant: speaker's items are checked against the shared grammar, then against what this host offers. */
   #supported = (grant: Grant) => {
     const ref = refOf(grant.item);
-    switch (kindOf(grant.item)) {
-      case "service":
-      case "folder":
-        return true;
-      case "secret":
-        // A released secret (no hosts) needs nothing from bottle: the agent reads it from speaker.
-        return grant.hosts?.length === 0 || secretHosts.safeParse(grant.hosts).success;
-      case "site":
-        return siteRef.safeParse(ref).success;
-      case "mcp":
-        return Object.hasOwn(this.catalog.mcps, ref);
-      case "ext":
-        return Object.hasOwn(this.catalog.extensions, ref);
-      default:
-        return false;
-    }
+    const checks: Partial<Record<ItemKind, () => boolean>> = {
+      service: () => true,
+      folder: () => true,
+      // A released secret (no hosts) needs nothing from bottle: the agent reads it from speaker.
+      secret: () => grant.hosts?.length === 0 || secretHosts.safeParse(grant.hosts).success,
+      site: () => siteRef.safeParse(ref).success,
+      mcp: () => Object.hasOwn(this.catalog.mcps, ref),
+      ext: () => Object.hasOwn(this.catalog.extensions, ref),
+    };
+    const kind = kindOf(grant.item);
+    return (kind && checks[kind]?.()) ?? false;
   };
 
   /** Replaces every agent's grants with a speaker snapshot, then reports what is in effect. */
@@ -592,14 +585,7 @@ export class Agents {
     for (const timer of agent.timers) clearTimeout(timer);
     note(agent.live, "owner began archival");
     try {
-      if (started) {
-        await pi.quit(agent.guest);
-        for (let tries = 0; tries < 20 && (await pi.running(agent.guest)); tries += 1) await delay(250);
-        if (await pi.running(agent.guest)) {
-          note(agent.live, "Pi did not exit after the grace period; killed");
-          await pi.kill(agent.guest);
-        }
-      }
+      if (started) await pi.quit(agent.guest);
       await modules(this.config).hooks.callHook("agent:archive:before", agent, started);
       writeArchive(agent, "archived");
       await agent.guest.close();

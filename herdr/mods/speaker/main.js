@@ -5,11 +5,15 @@
 // refuses other addresses. The token lives in memory, and on macOS in the Keychain / on Windows in a DPAPI blob under appHome().
 // Bind a key: "alt-s": "speaker.open".
 import { View, div, svg } from "gpui-kit";
+
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Button } from "gpui-base";
 import { writeFile } from "fs/promises";
-import { appHome, checking, closeOverlay, exec, nextCommand, notify, openOverlay, props, run, setBadge, setShared, shared, terminals, theme, window } from "herdr";
+import * as herdr from "herdr";
 
-const settings = () => shared("speaker.settings"); // { url, bottle, machine } once saved in the inbox
+const { appHome, closeOverlay, exec, nextCommand, notify, openOverlay, props, run, setShared, shared, terminals, theme, window } = herdr;
+const { checking, setBadge } = herdr;
+
+const settings = () => shared("speaker.settings");
 let token; // the owner API bearer token; gone when the speaker URL changes or speaker answers 401 (kept in the OS vault, see below)
 let publicUrl; // speaker's PUBLIC_URL, from the same sign-in
 
@@ -41,9 +45,9 @@ const vaults = {
 };
 const vault = async (op, url, secret) => {
   const store = vaults[window()?.platform];
-  if (!store || checking() || !url) return;
+  if (!store || checking?.() || !url) return;
   try {
-    const r = await store[op](url, secret);
+    const r = await store[op](url, secret ?? "");
     return r.code === 0 ? r.stdout.trim() : undefined;
   } catch {
     log(`token ${op} failed`); // the error text may quote argv, so it is not logged
@@ -56,7 +60,7 @@ async function loadToken() {
   if (at === url && saved) [publicUrl, token] = [pub, saved];
 }
 const forget = () => {
-  vault("clear", settings()?.url);
+  void vault("clear", settings()?.url);
   token = publicUrl = undefined;
 };
 
@@ -66,7 +70,7 @@ async function api(path, body) {
   const response = await fetch(url, {
     method: body ? "POST" : "GET",
     headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-    body: body && JSON.stringify(body),
+    body: body ? JSON.stringify(body) : undefined,
   }).catch((error) => {
     log(`${what} ${error.message}`);
     throw error;
@@ -81,7 +85,7 @@ async function api(path, body) {
     const text = (await response.text()).trim();
     let message = text;
     try {
-      message = JSON.parse(text).message;
+      message = JSON.parse(text).message ?? text;
     } catch {}
     log(`  ${message}`);
     throw new Error(message || `speaker answered ${response.status}`);
@@ -105,11 +109,23 @@ const must = async (command, args, on) => {
 // A window with a key: opening it again replaces the open one in place.
 const openInbox = (extra) => openOverlay({ mod: "speaker", kind: "window", key: "speaker", width: 520, height: 640, props: extra });
 const closed = ["closing", "archived", "failed-archive"]; // bottle agents that are over
-const span = (ms) => (ms < 60_000 ? "<1m" : ms < 3_600_000 ? `${Math.floor(ms / 60_000)}m` : ms < 48 * 3_600_000 ? `${Math.floor(ms / 3_600_000)}h` : `${Math.floor(ms / 86_400_000)}d`);
+const span = (ms) =>
+  ms < 60_000
+    ? "<1m"
+    : ms < 3_600_000
+      ? `${Math.floor(ms / 60_000)}m`
+      : ms < 48 * 3_600_000
+        ? `${Math.floor(ms / 3_600_000)}h`
+        : `${Math.floor(ms / 86_400_000)}d`;
 const since = (when) => span(Date.now() - (typeof when === "string" ? Date.parse(when) : when)); // epoch ms or ISO
 const ago = (when) => `${since(when)} ago`;
 const left = (iso) => (iso ? `${span(Math.max(0, Date.parse(iso) - Date.now()))} left` : "until revoked");
-const plain = (text) => text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[#*`]/g, "").replace(/\s+/g, " ").trim(); // one line of Markdown, as text
+const plain = (text) =>
+  text
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[#*`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim(); // one line of Markdown, as text
 // bottle run -d can outlast exec's 30 s limit, so it runs in a bottle-space terminal (removed on success; on failure it waits for Enter).
 const startScript = 'bottle "$@" || { echo; echo "bottle run failed; press Enter to close"; read -r _; }';
 
@@ -124,14 +140,7 @@ const isRo = (item, kind) => {
   const base = baseOf(item);
   return kind === "service" ? base.endsWith(".read") : kind === "folder" ? !base.endsWith(":rw") : false;
 };
-const shortHost = (host) => {
-  const h = host.replace(/^(\*\.|www\.)/, "");
-  const parts = h.split(".");
-  if (parts.length === 2) return parts[0];
-  if (parts.length === 3 && parts[0] === "api") return parts[1];
-  return parts.length > 2 ? parts.slice(0, -1).join(".") : h;
-};
-const shortParts = (item, kind, dupSites) => {
+const shortParts = (item, kind) => {
   const base = baseOf(item);
   const cond = item.length > base.length;
   if (kind === "service") {
@@ -139,41 +148,65 @@ const shortParts = (item, kind, dupSites) => {
     const i = id.indexOf(":");
     return { lbl: i < 0 ? id : id.slice(0, i), sc: i < 0 ? "" : `/${id.slice(i + 1)}`, cond };
   }
-  if (kind === "site") {
-    const h = base.slice(5);
-    const s = shortHost(h);
-    return { lbl: dupSites?.has(s) ? h.replace(/^\*\./, "") : s, sc: "", cond: false };
-  }
+  if (kind === "site") return { lbl: base.slice(5).replace(/^\*\./, ""), sc: "", cond: false };
   if (kind === "folder") return { lbl: base.slice(7).replace(/:rw$/, ""), sc: "", cond: false };
   return { lbl: base.slice(base.indexOf(":") + 1), sc: "", cond: false };
 };
-const expandWant = (want, groups) => {
-  const out = new Set();
-  for (const w of want ?? []) {
-    if (w.startsWith("group:") && groups[w.slice(6)]) for (const x of groups[w.slice(6)]) out.add(x);
-    else out.add(w);
-  }
-  return out;
+const sharedLeft = (grants) => (grants.length && grants.every((g) => g.expiresAt === grants[0].expiresAt) ? left(grants[0].expiresAt) : undefined);
+const toggle = (set, key, cx) => {
+  set[set.has(key) ? "delete" : "add"](key);
+  cx.notify();
 };
-const dupSiteNames = (items) => {
-  const seen = new Set(), dup = new Set();
-  for (const x of items) {
-    const s = shortHost(baseOf(x).slice(5));
-    if (seen.has(s)) dup.add(s); else seen.add(s);
-  }
-  return dup;
-};
-const sharedLeft = (grants) =>
-  grants.length && grants.every((g) => g.expiresAt === grants[0].expiresAt) ? left(grants[0].expiresAt) : undefined;
-
 
 export default class Speaker extends View {
+  inbox;
+  pending;
+  grants;
+  agents;
+  finished;
+  archives;
+  templates;
+  models;
+  localModel;
+  switchingModel;
+  highlight;
+  chosen;
+  seen;
+  shown;
+  openWeb;
+  wasActive;
+  view;
+  h;
+  password;
+  urlInput;
+  bottleInput;
+  machineInput;
+  prompt;
+  folders;
+  sse;
+  error;
+  note;
+  startNote;
+  speakerAt;
+  speakerErr;
+  bottleAt;
+  bottleErr;
+  bottleIdle;
+  signingIn;
+  revealed;
+  launching;
+  top;
+  tpl;
+  model;
+  menu;
+  confirm;
+  badge;
+
   init(_props, cx) {
     this.inbox = Boolean(props()?.overlay); // any overlay copy (the window, mod.open) is the inbox; the docked copy is the sidebar section
     log(`${this.inbox ? "inbox" : "side"} start: speaker ${settings()?.url}, bottle ${settings()?.bottle}, machine ${machine()}`);
     this.pending = [];
     this.grants = [];
-    this.groups = {};
     this.agents = []; // bottle's open agents
     this.finished = []; // its last few closed ones
     this.templates = [];
@@ -182,9 +215,7 @@ export default class Speaker extends View {
     this.chosen = {}; // request id -> duration
     this.seen = new Set();
     this.shown = new Set(settings()?.url ? [] : ["conn"]); // open disclosures
-    this.openTpl = new Set(); // expanded template baseline boxes
     this.openWeb = new Set(); // expanded +N web lists
-    this.selected = undefined; // grant id shown in inline action bar
     this.wasActive = true;
     if (this.inbox) {
       this.view = props().view;
@@ -203,7 +234,9 @@ export default class Speaker extends View {
       this.loadTemplates(cx);
     } else {
       setShared("speaker.inbox", false); // clears a flag left by a closed Herdr
-      cx.spawn(async (cx) => { for (;;) openInbox((await nextCommand()) === "new" ? { view: "new" } : {}); });
+      cx.spawn(async () => {
+        for (;;) openInbox((await nextCommand()) === "new" ? { view: "new" } : {});
+      });
     }
     cx.spawn(async (cx) => {
       await loadToken();
@@ -228,14 +261,23 @@ export default class Speaker extends View {
     this.sse?.abort();
     if (!token || !settings()?.url) return;
     // Herdr's runtime has no AbortController: a stop flag that the read loop checks.
-    const ac = { aborted: false, abort() { this.aborted = true; } };
+    const ac = {
+      aborted: false,
+      abort() {
+        this.aborted = true;
+      },
+    };
     this.sse = ac;
     cx.spawn(async (cx) => {
       try {
         const response = await fetch(`${settings().url}/admin/api/events`, {
           headers: { authorization: `Bearer ${token}` },
         });
-        if (response.status === 401) { forget(); cx.notify(); return; }
+        if (response.status === 401) {
+          forget();
+          cx.notify();
+          return;
+        }
         if (!response.ok || !response.body) throw new Error(`events answered ${response.status}`);
         const reader = response.body.getReader();
         const dec = new TextDecoder();
@@ -248,7 +290,10 @@ export default class Speaker extends View {
           const frames = buf.split("\n\n");
           buf = frames.pop() ?? "";
           if (frames.some((f) => f.includes("event: change"))) {
-            if (first) { first = false; continue; }
+            if (first) {
+              first = false;
+              continue;
+            }
             this.refresh(cx);
           }
         }
@@ -273,7 +318,12 @@ export default class Speaker extends View {
       if (!this.inbox)
         for (const r of this.pending.filter((r) => !this.seen.has(r.id))) {
           this.seen.add(r.id);
-          notify({ title: `${r.who.label} asks for access`, body: r.items.map((i) => i.item).join(", "), level: "warning", action: { name: "speaker.open" } });
+          notify({
+            title: `${r.who.label} asks for access`,
+            body: r.items.map((i) => i.item).join(", "),
+            level: "warning",
+            action: { name: "speaker.open" },
+          });
         }
       cx.notify();
     });
@@ -283,12 +333,8 @@ export default class Speaker extends View {
     if (!token || !settings()?.url) return;
     try {
       this.pending = (await api("/pending")).pending;
-      if (this.inbox) {
-        const active = await api("/active");
-        this.grants = active.grants;
-        this.groups = active.groups ?? {};
-      }
-      [this.speakerAt, this.speakerErr] = [Date.now()];
+      if (this.inbox) this.grants = (await api("/active")).grants;
+      [this.speakerAt, this.speakerErr] = [Date.now(), undefined];
     } catch (error) {
       this.speakerErr = error.message;
     }
@@ -310,14 +356,29 @@ export default class Speaker extends View {
       this.agents = state.agents.filter((a) => !closed.includes(a.state));
       this.finished = state.finished;
       this.archives = state.archives;
-      [this.bottleAt, this.bottleErr, this.bottleIdle] = [Date.now()];
+      if (this.inbox && state.hasModelSwitcher) {
+        try {
+          if (bottle.startsWith("http")) {
+            const res = await fetch(`${bottle}/api/local-model`);
+            this.localModel = res.ok ? await res.json() : undefined;
+          } else this.localModel = JSON.parse((await must("bottle", ["model", "--json"], machine())).stdout);
+        } catch {
+          this.localModel = undefined;
+        }
+      } else if (!state.hasModelSwitcher) this.localModel = undefined;
+      [this.bottleAt, this.bottleErr, this.bottleIdle] = [Date.now(), undefined, false];
     } catch (error) {
-      log(`bottle ${bottle} -> ${error.message}`);
+      const message = error.message;
+      log(`bottle ${bottle} -> ${message}`);
       // Idle is normal (bottle stops itself): the default local URL refusing the connection, or bottle's own CLI saying "it is not running".
-      this.bottleIdle = bottle.startsWith("http") ? !answered && !settings()?.bottle : error.message.includes("it is not running");
-      if (this.bottleIdle) return void ([this.agents, this.bottleErr] = [[]]);
+      this.bottleIdle = bottle.startsWith("http") ? !answered && !settings()?.bottle : message.includes("it is not running");
+      if (this.bottleIdle) {
+        this.agents = [];
+        this.bottleErr = undefined;
+        return;
+      }
       // A set URL wins over the machine, so say how to get back to the machine's own command.
-      this.bottleErr = bottle.startsWith("http") && machine() ? `${error.message} (clear Bottle URL to ask through ${machine()})` : error.message;
+      this.bottleErr = bottle.startsWith("http") && machine() ? `${message} (clear Bottle URL to ask through ${machine()})` : message;
     }
   }
 
@@ -339,8 +400,10 @@ export default class Speaker extends View {
     cx.notify();
     this.act(cx, async (cx) => {
       try {
-        ({ token, publicUrl } = await api("/signin", { password: this.password.value() }));
-        vault("save", settings().url, `${settings().url} ${publicUrl} ${token}`);
+        ({ token, publicUrl } = await api("/signin", {
+          password: this.password.value(),
+        }));
+        void vault("save", settings().url, `${settings().url} ${publicUrl} ${token}`);
         this.password.set_value("");
         this.reveal(false); // act re-renders afterwards
         this.h.focus();
@@ -371,10 +434,39 @@ export default class Speaker extends View {
       if (next.bottle !== settings()?.bottle || next.machine !== settings()?.machine) {
         this.agents = [];
         this.finished = [];
+        this.localModel = undefined;
         this.bottleAt = this.bottleErr = undefined;
       }
       setShared("speaker.settings", next);
       this.loadTemplates(cx);
+    });
+  }
+
+  switchLocalModel(cx, model) {
+    if (this.switchingModel) return;
+    this.switchingModel = model;
+    cx.notify();
+    this.act(cx, async (cx) => {
+      try {
+        const bottle = settings()?.bottle || (machine() ? "bottle" : "http://127.0.0.1:7001");
+        if (bottle.startsWith("http")) {
+          const res = await fetch(`${bottle}/api/local-model`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ model }),
+          });
+          if (!res.ok) {
+            const body = await res.json().catch(() => ({}));
+            throw new Error(body.message || `bottle answered ${res.status}`);
+          }
+          this.localModel = await res.json();
+        } else {
+          this.localModel = JSON.parse((await must("bottle", ["model", model, "--json"], machine())).stdout);
+        }
+        this.loadTemplates(cx);
+      } finally {
+        this.switchingModel = undefined;
+      }
     });
   }
 
@@ -383,7 +475,22 @@ export default class Speaker extends View {
     this.act(cx, async () => {
       const find = () => terminals().find((t) => t.name === `pi-${id}`);
       if (!find()) {
-        await must("hc", ["run", ...onMachine(), "--bg", "--no-parent", "--name", `pi-${id}`, "--label", "herdr.space=bottle", "--label", `herdr.tab=${id}`, "--", "bottle", "attach", id]);
+        await must("hc", [
+          "run",
+          ...onMachine(),
+          "--bg",
+          "--no-parent",
+          "--name",
+          `pi-${id}`,
+          "--label",
+          "herdr.space=bottle",
+          "--label",
+          `herdr.tab=${id}`,
+          "--",
+          "bottle",
+          "attach",
+          id,
+        ]);
         for (let i = 0; i < 10 && !find(); i++) await exec("sleep", ["0.3"], { on: machine() }); // Windows has no sleep; the bottle machine does
       }
       if (!find()) throw new Error(`terminal pi-${id} did not appear`);
@@ -408,9 +515,38 @@ export default class Speaker extends View {
       try {
         const name = `start-${template}`;
         const prompt = this.prompt.value().trim();
-        const folders = this.folders.value().split(",").map((f) => f.trim()).filter(Boolean).flatMap((f) => ["-f", f]);
-        await must("hc", ["run", ...onMachine(), "--bg", "--rm", "--no-parent", "--name", name, "--label", "herdr.space=bottle", "--label", `herdr.tab=${name}`,
-          "--", "sh", "-c", startScript, "sh", "run", "-d", "-t", template, "-m", model, ...folders, ...(prompt ? ["--", prompt] : [])]);
+        const folders = this.folders
+          .value()
+          .split(",")
+          .map((f) => f.trim())
+          .filter(Boolean)
+          .flatMap((f) => ["-f", f]);
+        await must("hc", [
+          "run",
+          ...onMachine(),
+          "--bg",
+          "--rm",
+          "--no-parent",
+          "--name",
+          name,
+          "--label",
+          "herdr.space=bottle",
+          "--label",
+          `herdr.tab=${name}`,
+          "--",
+          "sh",
+          "-c",
+          startScript,
+          "sh",
+          "run",
+          "-d",
+          "-t",
+          template,
+          "-m",
+          model,
+          ...folders,
+          ...(prompt ? ["--", prompt] : []),
+        ]);
         this.prompt.set_value("");
         this.folders.set_value("");
         this.view = undefined;
@@ -427,10 +563,18 @@ export default class Speaker extends View {
 
   // a approves and d denies the top card, n opens New agent, Esc steps back or closes. Letters only count while no text field has the keyboard.
   key(e, cx) {
-    if (e.key === "escape") return this.view ? ((this.view = undefined), cx.notify()) : closeOverlay(props().overlay);
+    if (e.key === "escape") {
+      if (this.view) {
+        this.view = undefined;
+        cx.notify();
+      } else closeOverlay(props().overlay);
+      return;
+    }
     if (this.view || !this.h.is_focused() || e.keystroke !== e.key) return;
-    if (e.key === "n") (this.view = "new"), cx.notify();
-    else if (this.top && e.key === "a") this.decide(cx, this.top, "approve");
+    if (e.key === "n") {
+      this.view = "new";
+      cx.notify();
+    } else if (this.top && e.key === "a") this.decide(cx, this.top, "approve");
     else if (this.top && e.key === "d") this.decide(cx, this.top, "deny");
   }
 
@@ -442,120 +586,169 @@ export default class Speaker extends View {
   // "wants <first item> · 4m" while a request waits, else the state and the agent's age (bottle reports no last-activity time).
   status(a) {
     const req = this.pending.find((r) => a.pendingRequests.some((p) => p.id === r.id));
-    return a.pendingRequests.length ? `wants ${req?.items[0]?.item ?? "approval"}${req ? ` · ${since(req.createdAt)}` : ""}` : `${a.state} · ${since(a.startedAt)}`;
+    return a.pendingRequests.length
+      ? `wants ${req?.items[0]?.item ?? "approval"}${req ? ` · ${since(req.createdAt)}` : ""}`
+      : `${a.state} · ${since(a.startedAt)}`;
   }
 
   render(cx) {
     const t = theme();
     const ready = Boolean(settings()?.url);
     if (!this.inbox) return this.side(t, cx, ready);
-    const button = (id, label, primary, onClick, hint) => Button.new(id).flex().items_center().gap(6).h(28).px(12).rounded(7).border_1()
-      .border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
-      .text_size(12).child(label).when(Boolean(hint), (el) => el.child(div().opacity(0.55).child(hint))).disabled(!onClick)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .when(Boolean(onClick), (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click(onClick))
-      .when(!onClick, (el) => el.opacity(0.45));
-    const web = (anchor) => publicUrl && ((_e, cx) => cx.open_url(`${publicUrl.replace(/\/$/, "")}/admin${anchor}`)); // dimmed until sign-in
+    const button = (id, label, primary, onClick, hint) =>
+      Button.new(id)
+        .flex()
+        .items_center()
+        .gap(6)
+        .h(28)
+        .px(12)
+        .rounded(7)
+        .border_1()
+        .border_color(primary ? t.solid : t.input)
+        .bg(primary ? t.solid : t.raised)
+        .text_color(primary ? t.solid_foreground : t.foreground)
+        .text_size(12)
+        .child(label)
+        .when(Boolean(hint), (el) => el.child(div().opacity(0.55).child(hint)))
+        .disabled(!onClick)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .when(Boolean(onClick), (el) =>
+          el
+            .cursor_pointer()
+            .hover((s) => s.opacity(0.88))
+            .on_click(onClick),
+        )
+        .when(!onClick, (el) => el.opacity(0.45));
+    const web = (anchor) => (publicUrl ? (_e, cx) => cx.open_url(`${publicUrl.replace(/\/$/, "")}/admin${anchor}`) : undefined);
     const heading = (text) => div().pt(10).text_size(11.5).text_color(t.dim).child(text);
     const note = (text, color = t.dim) => div().text_size(11.5).text_color(color).child(text);
     const field = (state) => Input.new(state).h(34).px(10).rounded(8).border_1().border_color(t.input).bg(t.background);
     const labeled = (label, input) => v_flex().gap(4).child(note(label, t.muted)).child(input);
-    const withButton = (state, ...btns) => h_flex().gap(8).items_center().child(div().flex_1().child(field(state))).children(btns);
+    const withButton = (state, ...btns) =>
+      h_flex()
+        .gap(8)
+        .items_center()
+        .child(div().flex_1().child(field(state)))
+        .children(btns);
     // A row of choices, [value, label, usable?]; the chosen one is lit.
-    const chips = (id, items, current, pick) => h_flex().gap(4).flex_wrap().children(items.map(([value, label, usable = true]) => {
-      const on = current === value;
-      return div().id(`${id}-${value}`).px(7).py(2).rounded(5).text_size(11.5).bg(on ? t.selected : t.surface).text_color(on ? t.foreground : t.muted)
-        .when(usable, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => pick(value, cx))).opacity(usable ? 1 : 0.5).child(label);
-    }));
+    const chips = (id, items, current, pick) =>
+      h_flex()
+        .gap(4)
+        .flex_wrap()
+        .children(
+          items.map(([value, label, usable = true]) => {
+            const on = current === value;
+            return div()
+              .id(`${id}-${value}`)
+              .px(7)
+              .py(2)
+              .rounded(5)
+              .text_size(11.5)
+              .bg(on ? t.selected : t.surface)
+              .text_color(on ? t.foreground : t.muted)
+              .when(usable, (el) =>
+                el
+                  .cursor_pointer()
+                  .hover((s) => s.bg(t.hover))
+                  .on_click((_e, cx) => pick(value, cx)),
+              )
+              .opacity(usable ? 1 : 0.5)
+              .child(label);
+          }),
+        );
     const disclosure = (key, title, body) => {
       const on = this.shown.has(key);
-      return v_flex().gap(6).child(heading(h_flex().gap(4).items_center().child(svg(`mods/workspace-chrome/chevron-${on ? "down" : "right"}.svg`).size(11)).child(title))
-        .id(`disc-${key}`).cursor_pointer().on_click((_e, cx) => { this.shown[on ? "delete" : "add"](key); cx.notify(); })).when(on, (el) => el.child(body()));
+      return v_flex()
+        .gap(6)
+        .child(
+          heading(
+            h_flex()
+              .gap(4)
+              .items_center()
+              .child(svg(`mods/workspace-chrome/chevron-${on ? "down" : "right"}.svg`).size(11))
+              .child(title),
+          )
+            .id(`disc-${key}`)
+            .cursor_pointer()
+            .on_click((_e, cx) => toggle(this.shown, key, cx)),
+        )
+        .when(on, (el) => el.child(body()));
     };
-    // Only trouble is worth a line; a healthy connection says nothing.
     const trouble = (name, err, at) => err && note(`${name} unreachable${at ? `, stale (${ago(at)})` : ""}: ${err}`, t.blocked);
     const nameOf = (a) => this.nameOf(a);
-    const tplFor = (id) => this.templates.find((x) => x.id === id);
-    const baselineOf = (tplId, launchGrants = []) => {
-      const tpl = tplId && tplFor(tplId);
-      if (!tpl?.want?.length && !launchGrants.length) return undefined;
-      const set = expandWant(tpl?.want, this.groups);
-      for (const x of launchGrants) set.add(x);
-      return set;
-    };
-    const tplBadge = (key, tplId, tip) => {
-      const on = this.openTpl.has(key);
-      return div().id(`tb-${key}`).px(6).h(18).flex().items_center().rounded(5).border_1()
-        .border_color(on ? t.muted : t.border).bg(t.background).text_size(11).font_medium()
-        .text_color(on ? t.foreground : t.muted).cursor_pointer().tooltip(tip)
-        .hover((s) => s.border_color(t.muted).text_color(t.foreground))
-        .on_click((_e, cx) => { this.openTpl[on ? "delete" : "add"](key); cx.notify(); })
+    const tplBadge = (tplId) =>
+      div()
+        .px(6)
+        .h(18)
+        .flex()
+        .items_center()
+        .rounded(5)
+        .border_1()
+        .border_color(t.border)
+        .bg(t.background)
+        .text_size(11)
+        .font_medium()
+        .text_color(t.muted)
         .child(tplId);
-    };
-    const tokEl = (key, entry, kind, dupSites, clickable) => {
+    const tokEl = (entry, kind) => {
       const ro = isRo(entry.item, kind);
-      const { lbl, sc, cond } = shortParts(entry.item, kind, dupSites);
-      const on = clickable && this.selected === entry.id;
+      const { lbl, sc, cond } = shortParts(entry.item, kind);
       const tip = [entry.item, entry.expiresAt !== undefined && left(entry.expiresAt), entry.text, entry.warning].filter(Boolean).join(" · ");
-      return h_flex().id(`tok-${key}`).items_center().px(2).rounded(4)
-        .when(on, (el) => el.bg(t.hover))
+      return h_flex()
+        .items_center()
+        .px(2)
         .tooltip(tip)
-        .when(clickable, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => { this.selected = on ? undefined : entry.id; cx.notify(); }))
-        .child(div().text_color(ro ? t.muted : t.foreground).child(lbl))
+        .child(
+          div()
+            .text_color(ro ? t.muted : t.foreground)
+            .child(lbl),
+        )
         .when(Boolean(sc), (el) => el.child(div().text_color(t.muted).child(sc)))
         .when(cond, (el) => el.child(div().text_size(11).text_color(t.dim).child(" [scoped]")))
         .when(ro, (el) => el.child(svg("mods/speaker/pencil-off.svg").size(12).ml(3).text_color(t.dim)));
     };
-    const kindGrid = (key, entries, removed = [], ask = false, clickable = false) => {
+    const kindGrid = (key, entries, ask = false) => {
       const byKind = new Map();
-      const rmByKind = new Map();
       for (const e of entries) {
         const k = e.kind ?? kindOfItem(e.item);
-        if (!byKind.has(k)) byKind.set(k, []);
-        byKind.get(k).push(e);
+        byKind.set(k, [...(byKind.get(k) ?? []), e]);
       }
-      for (const item of removed) {
-        const k = kindOfItem(item);
-        if (!rmByKind.has(k)) rmByKind.set(k, []);
-        rmByKind.get(k).push(item);
-      }
-      const dupSites = dupSiteNames([...(byKind.get("site") ?? []).map((e) => e.item), ...(rmByKind.get("site") ?? [])]);
       const cells = [];
       for (const k of kindOrder) {
         const list = byKind.get(k) ?? [];
-        const rms = rmByKind.get(k) ?? [];
-        if (!list.length && !rms.length) continue;
-        const span = k === "site" || (k === "service" && list.length + rms.length > 1);
-        let vals;
-        if (k === "site") {
-          const expanded = this.openWeb.has(key);
-          const shown = expanded ? list : list.slice(0, 4);
-          const extra = list.length - shown.length;
-          vals = h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(2)
-            .children(shown.flatMap((e, idx) => [
-              ...(idx ? [div().text_color(t.dim).mr(3).child(",")] : []),
-              tokEl(`${key}-${k}-${idx}`, e, k, dupSites, clickable),
-            ]))
-            .when(extra > 0 || (expanded && list.length > 4), (el) =>
-              el.child(div().id(`more-${key}`).ml(4).px(4).rounded(4).text_size(11.5).text_color(t.muted).cursor_pointer()
+        if (!list.length) continue;
+        const span = k === "site" || (k === "service" && list.length > 1);
+        const collapsible = k === "site" && list.length > 4;
+        const expanded = collapsible && this.openWeb.has(key);
+        const shown = collapsible && !expanded ? list.slice(0, 4) : list;
+        const extra = list.length - shown.length;
+        const vals = h_flex()
+          .flex_1()
+          .min_w(0)
+          .flex_wrap()
+          .items_center()
+          .gap(2)
+          .children(shown.flatMap((e, idx) => [...(idx ? [div().text_color(t.dim).mr(3).child(",")] : []), tokEl(e, k)]))
+          .when(collapsible, (el) =>
+            el.child(
+              div()
+                .id(`more-${key}`)
+                .ml(4)
+                .px(4)
+                .rounded(4)
+                .text_size(11.5)
+                .text_color(t.muted)
+                .cursor_pointer()
                 .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                .on_click((_e, cx) => { this.openWeb[expanded ? "delete" : "add"](key); cx.notify(); })
-                .child(expanded ? "less" : `+${extra}`)))
-            .children(rms.map((item, idx) =>
-              div().id(`rm-${key}-${k}-${idx}`).ml(5).text_size(12).text_color(t.dim).line_through().tooltip(`${item} (removed)`)
-                .child(`−${shortParts(item, k, dupSites).lbl}`)));
-        } else {
-          vals = h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(2)
-            .children(list.flatMap((e, idx) => [
-              ...(idx ? [div().text_color(t.dim).mr(3).child(",")] : []),
-              tokEl(`${key}-${k}-${idx}`, e, k, dupSites, clickable),
-            ]))
-            .children(rms.map((item, idx) =>
-              div().id(`rm-${key}-${k}-${idx}`).ml(5).text_size(12).text_color(t.dim).line_through().tooltip(`${item} (removed)`)
-                .child(`−${shortParts(item, k, dupSites).lbl}`)));
-        }
-        const cell = h_flex().flex_1().min_w(0).items_baseline().gap(6)
+                .on_click((_e, cx) => toggle(this.openWeb, key, cx))
+                .child(expanded ? "less" : `+${extra}`),
+            ),
+          );
+        const cell = h_flex()
+          .flex_1()
+          .min_w(0)
+          .items_baseline()
+          .gap(6)
           .child(div().w(48).flex_none().text_size(11.5).font_medium().text_color(t.muted).child(kindLabel(k)))
           .child(vals);
         cells.push({ span, el: cell });
@@ -565,182 +758,396 @@ export default class Speaker extends View {
       let pair = [];
       for (const c of cells) {
         if (c.span) {
-          if (pair.length) { rows.push(h_flex().gap(14).items_baseline().children(pair)); pair = []; }
+          if (pair.length) {
+            rows.push(h_flex().gap(14).items_baseline().children(pair));
+            pair = [];
+          }
           rows.push(c.el);
         } else {
           pair.push(c.el);
-          if (pair.length === 2) { rows.push(h_flex().gap(14).items_baseline().children(pair)); pair = []; }
+          if (pair.length === 2) {
+            rows.push(h_flex().gap(14).items_baseline().children(pair));
+            pair = [];
+          }
         }
       }
-      if (pair.length) rows.push(h_flex().gap(14).items_baseline().children([...pair, div().flex_1()]));
+      if (pair.length)
+        rows.push(
+          h_flex()
+            .gap(14)
+            .items_baseline()
+            .children([...pair, div().flex_1()]),
+        );
       const grid = v_flex().flex_1().min_w(0).gap(2).children(rows);
-      return ask
-        ? h_flex().gap(6).items_start().child(div().text_size(12).font_semibold().text_color(t.done).child("+")).child(grid)
-        : grid;
-    };
-    const actionBar = (grants) => {
-      const g = grants.find((x) => x.id === this.selected);
-      if (!g) return undefined;
-      const extendable = g.expiresAt !== null && g.grantedMs !== undefined;
-      return h_flex().gap(6).items_center().px(8).py(5).mt(3).rounded(6).border_1().border_color(t.border).bg(t.background)
-        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.foreground).tooltip(g.text || g.item).child(g.item))
-        .child(div().flex_none().text_size(11.5).text_color(t.muted).child(left(g.expiresAt)))
-        .when(extendable, (el) => el.child(button(`x-${g.id}`, "Extend", false, (_e, cx) => this.act(cx, () => api(`/grants/${g.id}/extend`, {})))))
-        .child(button(`r-${g.id}`, "Revoke", false, (_e, cx) => {
-          this.selected = undefined;
-          this.act(cx, () => api(`/grants/${g.id}/revoke`, {}));
-        }))
-        .child(button(`c-${g.id}`, "×", false, (_e, cx) => { this.selected = undefined; cx.notify(); }));
-    };
-    const tplBox = (key, tplId, heldBase, baseSet) => {
-      if (!this.openTpl.has(key)) return undefined;
-      const entries = heldBase.length
-        ? heldBase
-        : [...(baseSet ?? [])].map((item) => ({ item, kind: kindOfItem(item) }));
-      const inner = kindGrid(`tpl-${key}`, entries, [], false, heldBase.length > 0);
-      return v_flex().gap(4).px(8).py(6).mt(3).rounded(6).border_1().border_dashed().border_color(t.border).bg(t.background)
-        .child(note(`${tplId} template`, t.muted))
-        .when(Boolean(inner), (el) => el.child(inner));
+      return ask ? h_flex().gap(6).items_start().child(div().text_size(12).font_semibold().text_color(t.done).child("+")).child(grid) : grid;
     };
     const card = (r, first) => {
       const ag = this.agents.find((a) => a.speakerAgentId === r.subject);
       const tplId = r.template || ag?.template;
-      const baseSet = baselineOf(tplId);
-      const grid = kindGrid(`req-${r.id}`, r.items, [], true, false);
+      const grid = kindGrid(`req-${r.id}`, r.items, true);
       const alerts = r.items.filter((i) => i.warning || i.risk);
-      return v_flex().gap(6).p(11).rounded(9).border_1().border_color(this.highlight.has(r.id) ? t.accent : t.border).bg(t.surface)
-        .child(h_flex().justify_between().items_center()
-          .child(h_flex().gap(6).items_center().min_w(0)
-            .child(div().truncate().font_semibold().child(r.who.label))
-            .when(Boolean(tplId), (el) => el.child(tplBadge(`req-${r.id}`, tplId, baseSet ? [...baseSet].join(", ") : tplId))))
-          .child(div().text_color(t.dim).text_size(11.5).flex_none().child(ago(r.createdAt))))
+      return v_flex()
+        .gap(6)
+        .p(11)
+        .rounded(9)
+        .border_1()
+        .border_color(this.highlight.has(r.id) ? t.accent : t.border)
+        .bg(t.surface)
+        .child(
+          h_flex()
+            .justify_between()
+            .items_center()
+            .child(
+              h_flex()
+                .gap(6)
+                .items_center()
+                .min_w(0)
+                .child(div().truncate().font_semibold().child(r.who.label))
+                .when(Boolean(tplId), (el) => el.child(tplBadge(tplId))),
+            )
+            .child(div().text_color(t.dim).text_size(11.5).flex_none().child(ago(r.createdAt))),
+        )
         .child(note([r.who.agent, r.who.via && `via ${r.who.via}`, `from ${r.who.source || "unknown address"}`].filter(Boolean).join(" · ")))
         .when(Boolean(grid), (el) => el.child(grid))
-        .when(Boolean(tplId), (el) => { const box = tplBox(`req-${r.id}`, tplId, [], baseSet); return box ? el.child(box) : el; })
         .children(alerts.map((i) => note(`${i.item}: ${[i.risk, i.warning].filter(Boolean).join(" · ")}`, t.blocked)))
-        .when(r.type === "agent", (el) => el.child(div().text_color(r.reason ? t.muted : t.dim).child(r.reason ? `“${r.reason}”` : "No reason given")))
-        .when(r.durations.length > 1, (el) => el.child(chips(`d-${r.id}`, r.durations.map((d) => [d, d]), this.chosen[r.id] ?? r.duration, (d, cx) => { this.chosen[r.id] = d; cx.notify(); })))
-        .child(h_flex().gap(8).pt(2)
-          .child(button(`a-${r.id}`, `Approve · ${this.chosen[r.id] ?? r.duration}`, true, (_e, cx) => this.decide(cx, r, "approve"), first && "a"))
-          .child(button(`n-${r.id}`, "Deny", false, (_e, cx) => this.decide(cx, r, "deny"), first && "d"))
-          .child(button(`b-${r.id}`, "Items…", false, web(`#request-${r.id}`))));
+        .when(r.type === "agent", (el) =>
+          el.child(
+            div()
+              .text_color(r.reason ? t.muted : t.dim)
+              .child(r.reason ? `“${r.reason}”` : "No reason given"),
+          ),
+        )
+        .when(r.durations.length > 1, (el) =>
+          el.child(
+            chips(
+              `d-${r.id}`,
+              r.durations.map((d) => [d, d]),
+              this.chosen[r.id] ?? r.duration,
+              (d, cx) => {
+                this.chosen[r.id] = d;
+                cx.notify();
+              },
+            ),
+          ),
+        )
+        .child(
+          h_flex()
+            .gap(8)
+            .pt(2)
+            .child(button(`a-${r.id}`, `Approve · ${this.chosen[r.id] ?? r.duration}`, true, (_e, cx) => this.decide(cx, r, "approve"), first && "a"))
+            .child(button(`n-${r.id}`, "Deny", false, (_e, cx) => this.decide(cx, r, "deny"), first && "d"))
+            .child(button(`b-${r.id}`, "Items…", false, web(`#request-${r.id}`))),
+        );
     };
-    const grantsOf = (subject) => this.grants.filter((g) => g.subject === subject);
+    const grantsOf = (subject) => (subject ? this.grants.filter((g) => g.subject === subject) : []);
     const agent = (a) => {
       const waits = a.pendingRequests.length > 0;
       const mine = grantsOf(a.speakerAgentId);
       const line = plain(a.title ?? a.summary ?? "");
-      const tplId = a.template;
-      const baseSet = baselineOf(tplId, a.launchGrants);
-      const heldSet = new Set(mine.map((g) => g.item));
-      const hasBase = Boolean(baseSet && mine.some((g) => baseSet.has(g.item)));
-      const heldBase = hasBase ? mine.filter((g) => baseSet.has(g.item)) : [];
-      const drift = hasBase ? mine.filter((g) => !baseSet.has(g.item)) : mine;
-      const removed = hasBase ? [...baseSet].filter((x) => !heldSet.has(x) && !(a.launchGrants ?? []).includes(x)) : [];
       const common = sharedLeft(mine);
       const metaStatus = [this.status(a), !waits && common].filter(Boolean).join(" · ");
-      const grid = kindGrid(`ag-${a.id}`, drift, removed, false, true);
-      const bar = actionBar(mine);
-      const box = tplId && tplBox(`ag-${a.id}`, tplId, heldBase, baseSet);
-      return v_flex().gap(4).py(7).border_b(1).border_color(t.border)
-        .child(h_flex().gap(8).items_center()
-          .child(h_flex().flex_1().min_w(0).gap(6).items_center()
-            .child(div().truncate().font_semibold().child(nameOf(a)))
-            .when(Boolean(tplId), (el) => el.child(tplBadge(`ag-${a.id}`, tplId, baseSet ? [...baseSet].join(", ") : tplId))))
-          .child(div().id(`state-${a.id}`).flex_none().text_size(12).text_color(waits ? t.blocked : t.muted).cursor_pointer()
-            .on_click((_e, cx) => { this.highlight = new Set(a.pendingRequests.map((p) => p.id)); cx.notify(); }).child(metaStatus))
-          .child(button(`join-${a.id}`, "Join", false, (_e, cx) => this.openAgent(cx, a.id)))
-          .child(button(`more-${a.id}`, "...", false, (_e, cx) => (this.menu = this.menu === a.id ? undefined : a.id, this.confirm = undefined, cx.notify()))))
+      const grid = kindGrid(`ag-${a.id}`, mine);
+      return v_flex()
+        .gap(4)
+        .py(7)
+        .border_b(1)
+        .border_color(t.border)
+        .child(
+          h_flex()
+            .gap(8)
+            .items_center()
+            .child(
+              h_flex()
+                .flex_1()
+                .min_w(0)
+                .gap(6)
+                .items_center()
+                .child(div().truncate().font_semibold().child(nameOf(a)))
+                .when(Boolean(a.template), (el) => el.child(tplBadge(a.template))),
+            )
+            .child(
+              div()
+                .id(`state-${a.id}`)
+                .flex_none()
+                .text_size(12)
+                .text_color(waits ? t.blocked : t.muted)
+                .cursor_pointer()
+                .on_click((_e, cx) => {
+                  this.highlight = new Set(a.pendingRequests.map((p) => p.id));
+                  cx.notify();
+                })
+                .child(metaStatus),
+            )
+            .child(button(`join-${a.id}`, "Join", false, (_e, cx) => this.openAgent(cx, a.id)))
+            .child(
+              button(`more-${a.id}`, "...", false, (_e, cx) => {
+                this.menu = this.menu === a.id ? undefined : a.id;
+                this.confirm = undefined;
+                cx.notify();
+              }),
+            ),
+        )
         .when(Boolean(line), (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(line.slice(0, 120))))
         .when(Boolean(grid), (el) => el.child(grid))
-        .when(Boolean(box), (el) => el.child(box))
-        .when(Boolean(bar), (el) => el.child(bar))
-        .when(this.menu === a.id, (el) => el.child(v_flex().gap(4).p(8).rounded(7).bg(t.surface)
-          .child(h_flex().gap(6).flex_wrap()
-            .child(this.confirm === a.id
-              ? h_flex().gap(4).child(button(`stop-${a.id}`, "Close and archive", false, (_e, cx) => (this.confirm = this.menu = undefined, this.act(cx, () => must("bottle", ["stop", a.id], machine())))))
-                .child(button(`keep-${a.id}`, "Keep", false, (_e, cx) => (this.confirm = undefined, cx.notify())))
-              : button(`ask-${a.id}`, "Stop and archive", false, (_e, cx) => (this.confirm = a.id, cx.notify())))
-            .when(Boolean(a.speakerAgentId), (el) => el.child(button(`web-${a.id}`, "Open in web", false, web(`#agent-${a.speakerAgentId}`)))
-              .when(mine.length > 0, (el) => el.child(button(`ra-${a.id}`, "Revoke all (web)", false, web(`#agent-${a.speakerAgentId}`))))))
-          .child(note(`${a.model.split("/").pop()} · started ${ago(a.startedAt)}`))
-          .when(Boolean(a.launchGrants?.length), (el) => el.child(note(`given at launch: ${a.launchGrants.join(", ")}`)))));
+        .when(this.menu === a.id, (el) =>
+          el.child(
+            v_flex()
+              .gap(4)
+              .p(8)
+              .rounded(7)
+              .bg(t.surface)
+              .child(
+                h_flex()
+                  .gap(6)
+                  .flex_wrap()
+                  .child(
+                    this.confirm === a.id
+                      ? h_flex()
+                          .gap(4)
+                          .child(
+                            button(`stop-${a.id}`, "Close and archive", false, (_e, cx) => {
+                              this.confirm = this.menu = undefined;
+                              this.act(cx, () => must("bottle", ["stop", a.id], machine()));
+                            }),
+                          )
+                          .child(
+                            button(`keep-${a.id}`, "Keep", false, (_e, cx) => {
+                              this.confirm = undefined;
+                              cx.notify();
+                            }),
+                          )
+                      : button(`ask-${a.id}`, "Stop and archive", false, (_e, cx) => {
+                          this.confirm = a.id;
+                          cx.notify();
+                        }),
+                  )
+                  .when(Boolean(a.speakerAgentId), (el) =>
+                    el
+                      .child(button(`web-${a.id}`, "Open in web", false, web(`#agent-${a.speakerAgentId}`)))
+                      .when(mine.length > 0, (el) => el.child(button(`ra-${a.id}`, "Revoke all (web)", false, web(`#agent-${a.speakerAgentId}`)))),
+                  ),
+              )
+              .child(note(`${a.model.split("/").pop()} · started ${ago(a.startedAt)}`))
+              .when(Boolean(a.launchGrants?.length), (el) => el.child(note(`given at launch: ${a.launchGrants.join(", ")}`))),
+          ),
+        );
     };
-    const known = new Set(this.agents.map((a) => a.speakerAgentId));
-    const direct = [...new Set(this.grants.map((g) => g.subject))].filter((s) => !known.has(s)); // no bottle row
     const failures = this.finished.filter((a) => a.state === "failed-archive");
-    const finishedRow = (a) => h_flex().gap(8).items_center().py(2)
-      .child(div().flex_1().truncate().child(nameOf(a))).child(note(a.model ?? ""))
-      .child(note(a.state === "archived" ? "Archived" : "Archive failed", a.state === "archived" ? t.muted : t.blocked)).child(note(a.closedAt ? ago(a.closedAt) : ""))
-      .child(button(`oa-${a.id}`, "Open archive", false, () => this.openArchive(a)));
-    const editConnections = () => v_flex().gap(6)
-      .child(labeled("Speaker URL", field(this.urlInput)))
-      .child(labeled("Bottle machine: the Herdr machine bottle runs on; its bottle command is run there", field(this.machineInput)))
-      .child(labeled("Bottle URL: optional, a direct address for bottle's control API in place of that command", field(this.bottleInput)))
-      .child(h_flex().gap(8).pt(4).child(button("save", "Save", true, (_e, cx) => this.save(cx))).child(note("A new speaker URL signs out.")));
+    const finishedRow = (a) =>
+      h_flex()
+        .gap(8)
+        .items_center()
+        .py(2)
+        .child(div().flex_1().truncate().child(nameOf(a)))
+        .child(note(a.model ?? ""))
+        .child(note(a.state === "archived" ? "Archived" : "Archive failed", a.state === "archived" ? t.muted : t.blocked))
+        .child(note(a.closedAt ? ago(a.closedAt) : ""))
+        .child(button(`oa-${a.id}`, "Open archive", false, () => this.openArchive(a)));
+    const editConnections = () =>
+      v_flex()
+        .gap(6)
+        .child(labeled("Speaker URL", field(this.urlInput)))
+        .child(labeled("Bottle machine: the Herdr machine bottle runs on; its bottle command is run there", field(this.machineInput)))
+        .child(labeled("Bottle URL: optional, a direct address for bottle's control API in place of that command", field(this.bottleInput)))
+        .child(
+          h_flex()
+            .gap(8)
+            .pt(4)
+            .child(button("save", "Save", true, (_e, cx) => this.save(cx)))
+            .child(note("A new speaker URL signs out.")),
+        );
     // The header is the drag area of the window: its buttons and the body stop the press.
     const stop = (_e, cx) => cx.stop_propagation();
-    const frame = (title, btns, body) => v_flex().id("inbox").size_full().bg(t.popover).text_color(t.foreground).text_size(12.5)
-      .track_focus(this.h).on_key_down((e, cx) => this.key(e, cx))
-      .child(h_flex().h(44).flex_none().px(16).justify_between().items_center().border_b(1).border_color(t.border)
-        .child(div().text_size(15).font_semibold().child(title))
-        .child(h_flex().gap(6).items_center().children(btns)
-          .child(div().id("close").size(26).flex_none().flex().items_center().justify_center().rounded(7).text_color(t.dim).cursor_pointer().tooltip("Close (Esc)")
-            .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop).on_click(() => closeOverlay(props().overlay)).child(svg("mods/workspace-chrome/x.svg").size(15)))))
-      .child(body.flex_1().min_h(0).on_mouse_down("left", stop));
-    const shell = () => v_flex().id("inbox-body").p(16).gap(8).overflow_y_scrollbar()
-      .when(Boolean(this.error), (el) => el.child(note(this.error, t.blocked)));
+    const frame = (title, btns, body) =>
+      v_flex()
+        .id("inbox")
+        .size_full()
+        .bg(t.popover)
+        .text_color(t.foreground)
+        .text_size(12.5)
+        .track_focus(this.h)
+        .on_key_down((e, cx) => this.key(e, cx))
+        .child(
+          h_flex()
+            .h(44)
+            .flex_none()
+            .px(16)
+            .justify_between()
+            .items_center()
+            .border_b(1)
+            .border_color(t.border)
+            .child(div().text_size(15).font_semibold().child(title))
+            .child(
+              h_flex()
+                .gap(6)
+                .items_center()
+                .children(btns)
+                .child(
+                  div()
+                    .id("close")
+                    .size(26)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(7)
+                    .text_color(t.dim)
+                    .cursor_pointer()
+                    .tooltip("Close (Esc)")
+                    .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                    .on_mouse_down("left", stop)
+                    .on_click(() => closeOverlay(props().overlay))
+                    .child(svg("mods/workspace-chrome/x.svg").size(15)),
+                ),
+            ),
+        )
+        .child(body.flex_1().min_h(0).on_mouse_down("left", stop));
+    const shell = () =>
+      v_flex()
+        .id("inbox-body")
+        .p(16)
+        .gap(8)
+        .overflow_y_scrollbar()
+        .when(Boolean(this.error), (el) => el.child(note(this.error, t.blocked)));
 
     if (this.view === "new") {
       const tpl = this.templates.find((x) => x.id === this.tpl) ?? this.templates[0];
       const alias = (m) => m.alias ?? m.id;
+      const lockedLocal = this.localModel?.lockReason && this.localModel.active ? `local/${this.localModel.active}` : undefined;
+      const allowed = (m) => m.up && (!lockedLocal || !m.id.startsWith("local/") || m.id === lockedLocal);
       const model = this.models.find((m) => alias(m) === (this.model ?? tpl?.model)) ?? this.models[0];
-      const go = tpl && model?.up ? (_e, cx) => this.start(cx, tpl.id, alias(model)) : undefined;
-      const back = (_e, cx) => (this.view = undefined, cx.notify());
-      return frame("New agent", [button("back", "Back", false, back)], shell()
-        .when(Boolean(this.startNote), (el) => el.child(note(this.startNote, t.blocked)).child(h_flex().child(button("retry", "Retry", false, (_e, cx) => (this.loadTemplates(cx), cx.notify())))))
-        .child(note(`Machine: ${machine() ?? "this computer"}. Execution: detached (bottle run -d); approvals wait in Speaker.`))
-        .child(labeled("Template", chips("tpl", this.templates.map((x) => [x.id, x.id]), tpl?.id, (id, cx) => (this.tpl = id, cx.notify()))))
-        .when(Boolean(tpl), (el) => el.child(note(tpl.label, t.muted))
-          .when(Boolean(tpl.extensions?.length), (el) => el.child(note(`Held from launch: ${tpl.extensions.join(", ")}`))))
-        .child(labeled("Model", chips("mdl", this.models.map((m) => [alias(m), m.up ? alias(m) : `${alias(m)} · down`, m.up]), model && alias(model), (m, cx) => (this.model = m, cx.notify()))))
-        .when(Boolean(model), (el) => el.child(note(`${model.label} (${model.id})${model.up ? "" : ": not running, so it cannot start"}`, model.up ? t.dim : t.blocked)))
-        .child(labeled("Task", Textarea.new(this.prompt).h(70).px(10).rounded(8).border_1().border_color(t.input).bg(t.background)))
-        .child(labeled("Extra folders", field(this.folders)))
-        .child(note("e.g. ~/code/proj:rw, ~/docs (read-only unless :rw). Each agent also gets its own folder at /space/current."))
-        .child(h_flex().pt(6).child(button("start", this.launching ? "Starting…" : "Start agent", true, this.launching ? undefined : go))));
+      const go = tpl && model && allowed(model) ? (_e, cx) => this.start(cx, tpl.id, alias(model)) : undefined;
+      const back = (_e, cx) => {
+        this.view = undefined;
+        cx.notify();
+      };
+      return frame(
+        "New agent",
+        [button("back", "Back", false, back)],
+        shell()
+          .when(Boolean(this.startNote), (el) =>
+            el.child(note(this.startNote, t.blocked)).child(
+              h_flex().child(
+                button("retry", "Retry", false, (_e, cx) => {
+                  this.loadTemplates(cx);
+                  cx.notify();
+                }),
+              ),
+            ),
+          )
+          .child(note(`Machine: ${machine() ?? "this computer"}. Execution: detached (bottle run -d); approvals wait in Speaker.`))
+          .child(
+            labeled(
+              "Template",
+              chips(
+                "tpl",
+                this.templates.map((x) => [x.id, x.id]),
+                tpl?.id,
+                (id, cx) => {
+                  this.tpl = id;
+                  cx.notify();
+                },
+              ),
+            ),
+          )
+          .when(Boolean(tpl), (el) =>
+            el.child(note(tpl.label, t.muted)).when(Boolean(tpl.extensions?.length), (el) => el.child(note(`Held from launch: ${tpl.extensions.join(", ")}`))),
+          )
+          .child(
+            labeled(
+              "Model",
+              chips(
+                "mdl",
+                this.models.map((m) => {
+                  const ok = allowed(m);
+                  const lbl = !m.up ? `${alias(m)} · down` : !ok ? `${alias(m)} · locked` : alias(m);
+                  return [alias(m), lbl, ok];
+                }),
+                model && alias(model),
+                (m, cx) => {
+                  this.model = m;
+                  cx.notify();
+                },
+              ),
+            ),
+          )
+          .when(Boolean(model), (el) =>
+            el.child(
+              note(
+                `${model.label} (${model.id})${!model.up ? ": not running, so it cannot start" : !allowed(model) ? `: locked to ${this.localModel?.active} (${this.localModel?.lockReason})` : ""}`,
+                allowed(model) ? t.dim : t.blocked,
+              ),
+            ),
+          )
+          .child(labeled("Task", Textarea.new(this.prompt).h(70).px(10).rounded(8).border_1().border_color(t.input).bg(t.background)))
+          .child(labeled("Extra folders", field(this.folders)))
+          .child(note("e.g. ~/code/proj:rw, ~/docs (read-only unless :rw). Each agent also gets its own folder at /space/current."))
+          .child(
+            h_flex()
+              .pt(6)
+              .child(button("start", this.launching ? "Starting…" : "Start agent", true, this.launching ? undefined : go)),
+          ),
+      );
     }
 
-    const pending = [...this.pending].sort((a, b) => this.highlight.has(b.id) - this.highlight.has(a.id));
+    const pending = [...this.pending].sort((a, b) => Number(this.highlight.has(b.id)) - Number(this.highlight.has(a.id)));
     this.top = token ? pending[0] : undefined;
     const attention = token ? pending.length + failures.length : 0;
     const signedOut = ready && !token;
-    return frame("Bottled agents", [button("new", "New agent", true, (_e, cx) => (this.view = "new", cx.notify())), ...(publicUrl ? [button("web", "Web", false, web(""))] : [])], shell()
-      .children([trouble("Speaker", token && this.speakerErr, this.speakerAt), trouble("Bottle", this.bottleErr, this.bottleAt)].filter(Boolean))
-      .when(Boolean(this.note), (el) => el.child(note(this.note, t.muted)))
-      .when(signedOut, (el) => el.child(heading("Sign in to decide requests"))
-        .child(withButton(this.password,
-          button("reveal", this.revealed ? "Hide" : "Show", false, (_e, cx) => (this.reveal(!this.revealed), cx.notify())),
-          button("signin", this.signingIn ? "Signing in…" : "Sign in", true, this.signingIn ? undefined : (_e, cx) => this.signIn(cx)))))
-      .when(Boolean(token), (el) => el.child(attention ? heading(`Needs attention (${attention})`) : note("Nothing needs attention."))
-        .children(pending.map((r, i) => card(r, i === 0)))
-        .children(failures.map((a) => note(`Archive failed: ${nameOf(a)} (open Recently finished)`, t.blocked))))
-      .when(ready && this.agents.length + direct.length > 0, (el) => el.child(heading(`Current agents (${this.agents.length})`))
-        .children(this.agents.map(agent))
-        .children(direct.map((subject) => {
-          const mine = grantsOf(subject);
-          const grid = kindGrid(`dir-${subject}`, mine, [], false, true);
-          const bar = actionBar(mine);
-          return v_flex().gap(4).py(7).border_b(1).border_color(t.border)
-            .child(h_flex().gap(8).items_center()
-              .child(div().flex_1().truncate().font_semibold().child(mine[0].who.label))
-              .child(div().text_size(12).text_color(t.muted).child(sharedLeft(mine) ?? ""))
-              .child(button(`ra-${subject}`, "Web", false, web(`#agent-${subject}`))))
-            .when(Boolean(grid), (el) => el.child(grid))
-            .when(Boolean(bar), (el) => el.child(bar));
-        })))
-      .when(ready && this.finished.length > 0, (el) => el.child(disclosure("finished", `Recently finished (${this.finished.length})`, () => v_flex().children(this.finished.map(finishedRow)))))
-      .child(disclosure("conn", "Connections", editConnections)));
+    return frame(
+      "Bottled agents",
+      [
+        button("new", "New agent", true, (_e, cx) => {
+          this.view = "new";
+          cx.notify();
+        }),
+        ...(publicUrl ? [button("web", "Web", false, web(""))] : []),
+      ],
+      shell()
+        .children([trouble("Speaker", token ? this.speakerErr : undefined, this.speakerAt), trouble("Bottle", this.bottleErr, this.bottleAt)].filter(Boolean))
+        .when(Boolean(this.note), (el) => el.child(note(this.note, t.muted)))
+        .when(signedOut, (el) =>
+          el.child(heading("Sign in to decide requests")).child(
+            withButton(
+              this.password,
+              button("reveal", this.revealed ? "Hide" : "Show", false, (_e, cx) => {
+                this.reveal(!this.revealed);
+                cx.notify();
+              }),
+              button("signin", this.signingIn ? "Signing in…" : "Sign in", true, this.signingIn ? undefined : (_e, cx) => this.signIn(cx)),
+            ),
+          ),
+        )
+        .when(Boolean(token), (el) =>
+          el
+            .child(attention ? heading(`Needs attention (${attention})`) : note("Nothing needs attention."))
+            .children(pending.map((r, i) => card(r, i === 0)))
+            .children(failures.map((a) => note(`Archive failed: ${nameOf(a)} (open Recently finished)`, t.blocked))),
+        )
+        .when(ready && this.agents.length > 0, (el) => el.child(heading(`Current agents (${this.agents.length})`)).children(this.agents.map(agent)))
+        .when(ready && Boolean(this.localModel), (el) => {
+          const lm = this.localModel;
+          const locked = Boolean(lm.lockReason);
+          const status = this.switchingModel ? `loading ${this.switchingModel}…` : !lm.up ? "down" : lm.active ? lm.active : "none loaded";
+          return el
+            .child(heading(`Local model · ${status}`))
+            .child(
+              chips(
+                "lm",
+                lm.models.map((m) => [m.id, m.status === "loading" ? `${m.id}…` : m.id, !this.switchingModel && (!locked || m.id === lm.active)]),
+                lm.active,
+                (m, cx) => {
+                  if (m !== lm.active) this.switchLocalModel(cx, m);
+                },
+              ),
+            )
+            .when(locked, (box) => box.child(note(`Locked (${lm.lockReason})`, t.muted)));
+        })
+        .when(ready && this.finished.length > 0, (el) =>
+          el.child(disclosure("finished", `Recently finished (${this.finished.length})`, () => v_flex().children(this.finished.map(finishedRow)))),
+        )
+        .child(disclosure("conn", "Connections", editConnections)),
+    );
   }
 
   // The docked section, styled like sheet-side's Agents list: a heading with the waiting count, one row per bottle agent.
@@ -749,29 +1156,116 @@ export default class Speaker extends View {
     if (on && !this.wasActive) this.refresh(cx); // Herdr shown again or the inbox closed
     this.wasActive = on;
     const waiting = token ? this.pending.length : 0;
-    if (waiting !== this.badge) setBadge(waiting ? String(waiting) : null);
+    if (waiting !== this.badge) setBadge?.(waiting ? String(waiting) : null);
     this.badge = waiting;
     const notice = !ready ? "Set up Speaker" : !token ? "Sign in to see approvals" : this.speakerErr && "Speaker unreachable";
     const empty = this.bottleErr ? "bottle unreachable" : this.bottleIdle ? "bottle idle" : this.bottleAt && !this.agents.length && "No bottle agents";
     const open = () => openInbox({});
-    return v_flex().size_full().min_h(0).text_size(13)
-      .child(h_flex().id("speaker-head").h(30).flex_none().mx(8).mt(6).px(8).gap(6).items_center().justify_between().cursor_pointer()
-        .text_size(11.5).font_medium().text_color(t.dim).hover((s) => s.text_color(t.foreground)).on_click(open)
-        .child(h_flex().gap(6).items_center().child("Bottled agents")
-          .when(waiting > 0, (el) => el.child(div().text_color(t.blocked).child(`${waiting} waiting`))))
-        .when(ready, (el) => el.child(h_flex().id("speaker-new").size(26).flex_none().items_center().justify_center().rounded(7).tooltip("New agent")
-          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click(() => openInbox({ view: "new" })).child(svg("mods/workspace-chrome/plus.svg").size(15)))))
-      .child(v_flex().id("speaker-agents").flex_1().min_h(0).px(8).overflow_y_scrollbar().mode("hover")
-        .children(this.agents.map((a) => {
-          const waits = a.pendingRequests.length > 0;
-          return h_flex().id(`speaker-${a.id}`).h(30).px(8).gap(7).rounded(7).flex_none().items_center().cursor_pointer().hover((s) => s.bg(t.hover)).on_click(open)
-            .child(div().flex_1().min_w(0).truncate().child(this.nameOf(a)))
-            .child(div().max_w(130).truncate().text_size(11.5).text_color(waits ? t.blocked : t.dim).child(this.status(a)));
-        }))
-        .when(Boolean(notice), (el) => el.child(h_flex().id("speaker-notice").h(30).px(8).gap(4).flex_none().items_center().rounded(7).cursor_pointer().text_color(t.blocked)
-          .hover((s) => s.bg(t.hover)).on_click(open).child(div().flex_1().min_w(0).truncate().child(notice))
-          .child(svg("mods/workspace-chrome/chevron-right.svg").size(11))))
-        .when(Boolean(empty), (el) => el.child(div().px(8).text_size(12).text_color(this.bottleErr ? t.blocked : t.dim).child(empty))));
+    return v_flex()
+      .size_full()
+      .min_h(0)
+      .text_size(13)
+      .child(
+        h_flex()
+          .id("speaker-head")
+          .h(30)
+          .flex_none()
+          .mx(8)
+          .mt(6)
+          .px(8)
+          .gap(6)
+          .items_center()
+          .justify_between()
+          .cursor_pointer()
+          .text_size(11.5)
+          .font_medium()
+          .text_color(t.dim)
+          .hover((s) => s.text_color(t.foreground))
+          .on_click(open)
+          .child(
+            h_flex()
+              .gap(6)
+              .items_center()
+              .child("Bottled agents")
+              .when(waiting > 0, (el) => el.child(div().text_color(t.blocked).child(`${waiting} waiting`))),
+          )
+          .when(ready, (el) =>
+            el.child(
+              h_flex()
+                .id("speaker-new")
+                .size(26)
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(7)
+                .tooltip("New agent")
+                .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click(() => openInbox({ view: "new" }))
+                .child(svg("mods/workspace-chrome/plus.svg").size(15)),
+            ),
+          ),
+      )
+      .child(
+        v_flex()
+          .id("speaker-agents")
+          .flex_1()
+          .min_h(0)
+          .px(8)
+          .overflow_y_scrollbar()
+          .mode("hover")
+          .children(
+            this.agents.map((a) => {
+              const waits = a.pendingRequests.length > 0;
+              return h_flex()
+                .id(`speaker-${a.id}`)
+                .h(30)
+                .px(8)
+                .gap(7)
+                .rounded(7)
+                .flex_none()
+                .items_center()
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover))
+                .on_click(open)
+                .child(div().flex_1().min_w(0).truncate().child(this.nameOf(a)))
+                .child(
+                  div()
+                    .max_w(130)
+                    .truncate()
+                    .text_size(11.5)
+                    .text_color(waits ? t.blocked : t.dim)
+                    .child(this.status(a)),
+                );
+            }),
+          )
+          .when(Boolean(notice), (el) =>
+            el.child(
+              h_flex()
+                .id("speaker-notice")
+                .h(30)
+                .px(8)
+                .gap(4)
+                .flex_none()
+                .items_center()
+                .rounded(7)
+                .cursor_pointer()
+                .text_color(t.blocked)
+                .hover((s) => s.bg(t.hover))
+                .on_click(open)
+                .child(div().flex_1().min_w(0).truncate().child(notice))
+                .child(svg("mods/workspace-chrome/chevron-right.svg").size(11)),
+            ),
+          )
+          .when(Boolean(empty), (el) =>
+            el.child(
+              div()
+                .px(8)
+                .text_size(12)
+                .text_color(this.bottleErr ? t.blocked : t.dim)
+                .child(empty),
+            ),
+          ),
+      );
   }
 }

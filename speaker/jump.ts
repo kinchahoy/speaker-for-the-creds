@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { userInfo } from 'node:os'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import type { Context, Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import ssh2, {
@@ -71,14 +71,7 @@ export const fingerprint = (key: string) =>
     .update(Buffer.from(key.split(/\s+/)[1], 'base64'))
     .digest('base64')
     .replace(/=+$/, '')}`
-const pathParts = (p: string) => {
-  const out: string[] = []
-  for (const part of p.split('/')) {
-    if (part === '..') out.pop()
-    else if (part && part !== '.') out.push(part)
-  }
-  return out
-}
+const pathParts = (p: string) => posix.normalize(`/${p}`).split('/').filter(Boolean)
 
 type Grant = { id: string; agentId: string; item: string; expiresAt: string | null }
 type Env = {
@@ -357,52 +350,55 @@ export async function createJump(env: Env) {
   }
 
   // --- What an item means for an agent ---
-  function unknownName(item: string) {
-    const target = targetOf(item)
-    if (target !== undefined && !Object.hasOwn(settings.targets, target))
-      return `There is no SSH target named ${target} that you can use.`
-    const folder = shareOf(item)
-    if (folder && !Object.hasOwn(settings.shares, folder.name))
-      return `There is no folder named ${folder.name} that you can use.`
-    return undefined
-  }
-  function unavailable(_agentId: string, item: string) {
-    const target = targetOf(item)
-    if (target !== undefined) return settings.targets[target] ? undefined : `there is no target named ${target}`
+  const own = <T>(map: Record<string, T>, key: string) => (Object.hasOwn(map, key) ? map[key] : undefined)
+  const resolveJumpItem = (item: string) => {
+    const alias = targetOf(item)
+    if (alias !== undefined) return { kind: 'ssh' as const, name: alias, target: own(settings.targets, alias) }
     const folder = shareOf(item)
     if (!folder) return undefined
-    const share = settings.shares[folder.name]
-    if (!share) return `there is no share named ${folder.name}`
-    return settings.targets[share.target]?.sftp ? undefined : `the target of ${folder.name} has no sftp-server`
+    const share = own(settings.shares, folder.name)
+    return { kind: 'folder' as const, ...folder, share, target: share && own(settings.targets, share.target) }
+  }
+  function unknownName(item: string) {
+    const r = resolveJumpItem(item)
+    if (r && !(r.kind === 'ssh' ? r.target : r.share))
+      return `There is no ${r.kind === 'ssh' ? 'SSH target' : 'folder'} named ${r.name} that you can use.`
+  }
+  function unavailable(_agentId: string, item: string) {
+    const r = resolveJumpItem(item)
+    if (!r) return undefined
+    if (r.kind === 'ssh') return r.target ? undefined : `there is no target named ${r.name}`
+    return !r.share
+      ? `there is no share named ${r.name}`
+      : r.target?.sftp
+        ? undefined
+        : `the target of ${r.name} has no sftp-server`
   }
   const overSsh = (grant: { agentId: string; item: string }) =>
-    unavailable(grant.agentId, grant.item) === undefined &&
-    (targetOf(grant.item) !== undefined || shareOf(grant.item) !== undefined)
+    Boolean(resolveJumpItem(grant.item)) && unavailable(grant.agentId, grant.item) === undefined
   const sshGrants = (agentId?: string) =>
     env.grants().filter((grant) => overSsh(grant) && (agentId === undefined || grant.agentId === agentId))
   function describe(item: string): Description {
-    const target = settings.targets[targetOf(item) ?? '']
+    const r = resolveJumpItem(item)
     const at = (t: Target) => `${t.account}@${t.host}:${t.port}`
-    if (target)
+    if (!r?.target) return { text: 'no longer set up', reach: [] }
+    if (r.kind === 'ssh')
       return {
-        text: `commands as ${at(target)}`,
-        reach: [at(target)],
+        text: `commands as ${at(r.target)}`,
+        reach: [at(r.target)],
         risk: 'SSH',
-        warning: target.sudo
+        warning: r.target.sudo
           ? 'passwordless sudo works for this account'
-          : target.account === 'root'
+          : r.target.account === 'root'
             ? 'root account'
             : undefined,
       }
-    const folder = shareOf(item)
-    const share = folder && settings.shares[folder.name]
-    const host = share && settings.targets[share.target]
-    if (!folder || !share || !host) return { text: 'no longer set up', reach: [] }
+    const share = r.share!
     return {
-      text: `${share.target}:${share.path} · ${folder.rw ? 'read-write' : 'read-only'} · over SSH`,
-      reach: [`${at(host)}:${share.path}`],
-      risk: folder.rw ? 'read/write' : undefined,
-      warning: host.home === share.path ? "this share is the account's home directory" : undefined,
+      text: `${share.target}:${share.path} · ${r.rw ? 'read-write' : 'read-only'} · over SSH`,
+      reach: [`${at(r.target)}:${share.path}`],
+      risk: r.rw ? 'read/write' : undefined,
+      warning: r.target.home === share.path ? "this share is the account's home directory" : undefined,
     }
   }
   const setup = (note?: string): SshSetup => ({
@@ -542,7 +538,13 @@ export async function createJump(env: Env) {
           const word = /^\S*/.exec(command)?.[0] ?? ''
           const rest = command.slice(word.length).replace(/^\s+/, '')
           if (word === 'rsync' || word === 'scp')
-            return refuse(ch, `${word} is not supported here; use sftp`, { command })
+            return refuse(
+              ch,
+              word === 'scp'
+                ? 'legacy scp (-O) is not supported here; use default scp, sftp or sshfs'
+                : 'rsync is not supported here; use sftp',
+              { command },
+            )
           if (!word) return refuse(ch, 'Name a target and a command: ssh … <target> <command>')
           const grant = grants.find((g) => g.item === `ssh:${word}`)
           const target = settings.targets[word]
@@ -636,10 +638,11 @@ export async function createJump(env: Env) {
       return (mounted = { name, readOnly, absolute: !share, root, remote })
     }
 
+    type PathOp = { name: string; write: boolean; follow: boolean; rootOk?: boolean }
     async function checkPaths(
       id: number,
       rawPaths: string[],
-      op: { name: string; write: boolean; follow: boolean },
+      op: PathOp,
     ): Promise<{ m: Mounted; targets: string[] } | undefined> {
       const comps = rawPaths.map(pathParts)
       if (comps.some((c) => !c.length))
@@ -654,7 +657,7 @@ export async function createJump(env: Env) {
       if (op.write && m.readOnly) return refuse(id, 'This grant is read-only')
       const rests = comps.map((c) => c.slice(1))
       const onTargetPath = (rest: string[]) => (m.absolute ? `/${rest.join('/')}` : rest.join('/') || '.')
-      if (!m.absolute && op.write && !op.follow && rests.some((r) => !r.length))
+      if (!m.absolute && !op.rootOk && rests.some((r) => !r.length))
         return refuse(id, 'The share itself cannot be changed')
       if (!m.absolute) {
         const prefix = m.root.endsWith('/') ? m.root : `${m.root}/`
@@ -680,12 +683,7 @@ export async function createJump(env: Env) {
       return { m, targets: rests.map(onTargetPath) }
     }
 
-    const withPath = (
-      id: number,
-      paths: string[],
-      op: { name: string; write: boolean; follow: boolean },
-      fn: (m: Mounted, targets: string[]) => void,
-    ) =>
+    const withPath = (id: number, paths: string[], op: PathOp, fn: (m: Mounted, targets: string[]) => void) =>
       void checkPaths(id, paths, op)
         .then((res) => res && fn(res.m, res.targets))
         .catch((err: Error) => replyErr(id, err))
@@ -701,8 +699,47 @@ export async function createJump(env: Env) {
     const handleCb = (id: number) => (err: Error | undefined, handle: Buffer) =>
       err ? replyErr(id, err) : sftp.handle(id, handle)
 
+    for (const [ev, msg] of [
+      ['SYMLINK', () => 'SFTP symlink is not supported'],
+      ['EXTENDED', (ext: unknown) => `SFTP extension ${String(ext)} is not supported`],
+    ] as const)
+      sftp.on(ev, (id: number, arg: unknown) => refuse(id, msg(arg), STATUS_CODE.OP_UNSUPPORTED))
+
+    type PathHandler = Omit<PathOp, 'name'> & {
+      two?: boolean
+      fn: (id: number, m: Mounted, t: string[], a: unknown) => void
+    }
+    const pathOps: Record<string, PathHandler> = {
+      STAT: { write: false, follow: true, rootOk: true, fn: (id, m, [t]) => m.remote.stat(t, attrsCb(id)) },
+      LSTAT: { write: false, follow: false, rootOk: true, fn: (id, m, [t]) => m.remote.lstat(t, attrsCb(id)) },
+      OPENDIR: { write: false, follow: true, rootOk: true, fn: (id, m, [t]) => m.remote.opendir(t, handleCb(id)) },
+      SETSTAT: { write: true, follow: true, fn: (id, m, [t], a) => m.remote.setstat(t, a as Attributes, statusCb(id)) },
+      REMOVE: { write: true, follow: false, fn: (id, m, [t]) => m.remote.unlink(t, statusCb(id)) },
+      MKDIR: { write: true, follow: false, fn: (id, m, [t], a) => m.remote.mkdir(t, a as Attributes, statusCb(id)) },
+      RMDIR: { write: true, follow: false, fn: (id, m, [t]) => m.remote.rmdir(t, statusCb(id)) },
+      RENAME: { write: true, follow: false, two: true, fn: (id, m, [x, y]) => m.remote.rename(x, y, statusCb(id)) },
+    }
+    for (const [ev, op] of Object.entries(pathOps))
+      sftp.on(ev, (id: number, a: string, b: unknown) =>
+        withPath(id, op.two ? [a, b as string] : [a], { name: ev.toLowerCase(), ...op }, (m, t) => op.fn(id, m, t, b)),
+      )
+
+    const handleOps: [string, boolean, (id: number, m: Mounted, h: Buffer, a: unknown, b: unknown) => void][] = [
+      ['CLOSE', false, (id, m, h) => m.remote.close(h, statusCb(id))],
+      ['FSTAT', false, (id, m, h) => m.remote.fstat(h, attrsCb(id))],
+      ['FSETSTAT', true, (id, m, h, attrs) => m.remote.fsetstat(h, attrs as Attributes, statusCb(id))],
+      ['READDIR', false, (id, m, h) => m.remote.readdir(h, (e, list) => (e ? replyErr(id, e) : sftp.name(id, list)))],
+      [
+        'WRITE',
+        true,
+        (id, m, h, off, d) => m.remote.write(h, d as Buffer, 0, (d as Buffer).length, off as number, statusCb(id)),
+      ],
+    ]
+    for (const [ev, write, fn] of handleOps)
+      sftp.on(ev, (id: number, h: Buffer, a: unknown, b: unknown) => withHandle(id, write, (m) => fn(id, m, h, a, b)))
+
     sftp.on('REALPATH', (id, p) =>
-      withPath(id, [p], { name: 'realpath', write: false, follow: true }, (m, [t]) =>
+      withPath(id, [p], { name: 'realpath', write: false, follow: true, rootOk: true }, (m, [t]) =>
         m.remote.realpath(t, (err, abs) => {
           if (err) return replyErr(id, err)
           const shown = virtual(m, abs)
@@ -714,26 +751,12 @@ export async function createJump(env: Env) {
     )
     sftp.on('OPEN', (id, p, flags, attrs) => {
       const write = (flags & ~OPEN_MODE.READ) !== 0
-      withPath(id, [p], { name: write ? 'open (write)' : 'open', write, follow: true }, (m, [t]) =>
+      withPath(id, [p], { name: write ? 'open (write)' : 'open', write, follow: true, rootOk: true }, (m, [t]) =>
         m.remote.open(t, flags, attrs, handleCb(id)),
       )
     })
-    sftp.on('STAT', (id, p) =>
-      withPath(id, [p], { name: 'stat', write: false, follow: true }, (m, [t]) => m.remote.stat(t, attrsCb(id))),
-    )
-    sftp.on('LSTAT', (id, p) =>
-      withPath(id, [p], { name: 'lstat', write: false, follow: false }, (m, [t]) => m.remote.lstat(t, attrsCb(id))),
-    )
-    sftp.on('OPENDIR', (id, p) =>
-      withPath(id, [p], { name: 'opendir', write: false, follow: true }, (m, [t]) => m.remote.opendir(t, handleCb(id))),
-    )
-    sftp.on('SETSTAT', (id, p, attrs) =>
-      withPath(id, [p], { name: 'setstat', write: true, follow: true }, (m, [t]) =>
-        m.remote.setstat(t, attrs, statusCb(id)),
-      ),
-    )
     sftp.on('READLINK', (id, p) =>
-      withPath(id, [p], { name: 'readlink', write: false, follow: false }, (m, [t]) =>
+      withPath(id, [p], { name: 'readlink', write: false, follow: false, rootOk: true }, (m, [t]) =>
         m.remote.readlink(t, (err, link) => {
           if (err) return replyErr(id, err)
           const shown = virtual(m, link) ?? link
@@ -741,23 +764,6 @@ export async function createJump(env: Env) {
         }),
       ),
     )
-    sftp.on('REMOVE', (id, p) =>
-      withPath(id, [p], { name: 'remove', write: true, follow: false }, (m, [t]) => m.remote.unlink(t, statusCb(id))),
-    )
-    sftp.on('MKDIR', (id, p, attrs) =>
-      withPath(id, [p], { name: 'mkdir', write: true, follow: false }, (m, [t]) =>
-        m.remote.mkdir(t, attrs, statusCb(id)),
-      ),
-    )
-    sftp.on('RMDIR', (id, p) =>
-      withPath(id, [p], { name: 'rmdir', write: true, follow: false }, (m, [t]) => m.remote.rmdir(t, statusCb(id))),
-    )
-    sftp.on('RENAME', (id, a, b) =>
-      withPath(id, [a, b], { name: 'rename', write: true, follow: false }, (m, [x, y]) =>
-        m.remote.rename(x, y, statusCb(id)),
-      ),
-    )
-    sftp.on('CLOSE', (id, h) => withHandle(id, false, (m) => m.remote.close(h, statusCb(id))))
     // A read answers at most 256 KiB (OpenSSH's own ceiling; clients ask for 32 to 64 KiB and cope with short reads).
     sftp.on('READ', (id, h, off, asked) =>
       withHandle(id, false, (m) => {
@@ -767,16 +773,6 @@ export async function createJump(env: Env) {
         )
       }),
     )
-    sftp.on('WRITE', (id, h, off, data) =>
-      withHandle(id, true, (m) => m.remote.write(h, data, 0, data.length, off, statusCb(id))),
-    )
-    sftp.on('FSTAT', (id, h) => withHandle(id, false, (m) => m.remote.fstat(h, attrsCb(id))))
-    sftp.on('FSETSTAT', (id, h, attrs) => withHandle(id, true, (m) => m.remote.fsetstat(h, attrs, statusCb(id))))
-    sftp.on('READDIR', (id, h) =>
-      withHandle(id, false, (m) => m.remote.readdir(h, (err, list) => (err ? replyErr(id, err) : sftp.name(id, list)))),
-    )
-    sftp.on('SYMLINK', (id) => refuse(id, 'SFTP symlink is not supported', STATUS_CODE.OP_UNSUPPORTED))
-    sftp.on('EXTENDED', (id, ext) => refuse(id, `SFTP extension ${ext} is not supported`, STATUS_CODE.OP_UNSUPPORTED))
   }
 
   // --- Start/stop jump server in line with grants ---
@@ -824,31 +820,33 @@ export async function createJump(env: Env) {
 
   // --- Admin routes (Setup forms and End) ---
   function routes(admin: Hono, fields: (c: Context) => Promise<Record<string, unknown>>, changed: () => void) {
-    const guarded = (action: (form: Record<string, unknown>) => Promise<unknown>) => async (c: Context) => {
-      const note = await action(await fields(c))
-      changed()
-      return c.redirect(
-        `/admin?section=services${typeof note === 'string' ? `&sshNote=${encodeURIComponent(note)}` : ''}`,
-        303,
-      )
-    }
-    admin.post('/ssh/targets/add', guarded(addTarget))
-    admin.post('/ssh/targets/from', guarded(setFrom))
-    admin.post('/ssh/targets/check', guarded(recheck))
-    admin.post(
-      '/ssh/targets/delete',
-      guarded((form) => removeTarget(String(form.alias))),
-    )
-    admin.post('/ssh/shares/save', guarded(saveShare))
-    admin.post(
-      '/ssh/shares/delete',
-      guarded((form) => removeShare(String(form.name))),
-    )
-    admin.post('/ssh/sessions/end', async (c) => {
-      const session = sessions.get(String((await fields(c)).id))
-      if (session) end(session, 'ended by the owner')
-      return c.redirect('/admin', 303)
-    })
+    const posts: [string, string | undefined, (form: Record<string, unknown>) => unknown][] = [
+      ['/ssh/targets/add', 'services', addTarget],
+      ['/ssh/targets/from', 'services', setFrom],
+      ['/ssh/targets/check', 'services', recheck],
+      ['/ssh/targets/delete', 'services', (form) => removeTarget(String(form.alias))],
+      ['/ssh/shares/save', 'services', saveShare],
+      ['/ssh/shares/delete', 'services', (form) => removeShare(String(form.name))],
+      [
+        '/ssh/sessions/end',
+        undefined,
+        (form) => {
+          const session = sessions.get(String(form.id))
+          if (session) end(session, 'ended by the owner')
+        },
+      ],
+    ]
+    for (const [path, section, fn] of posts)
+      admin.post(path, async (c) => {
+        const note = await fn(await fields(c))
+        if (section) changed()
+        return c.redirect(
+          section
+            ? `/admin?section=${section}${typeof note === 'string' ? `&sshNote=${encodeURIComponent(note)}` : ''}`
+            : '/admin',
+          303,
+        )
+      })
   }
 
   return {

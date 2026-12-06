@@ -12,7 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Config } from "../src/config.ts";
 import { egressDecision, listen as openDoor, modelDoor, secretRoute, type Live } from "../src/sandbox.ts";
 import { speakerClient, watchGrants, type Snapshot } from "../src/speaker.ts";
-import { changeLines, known, type CatalogView } from "../guest/extensions/bottle-pi-interface/reply.ts";
+import { bottleSsh, changeLines, known, type CatalogView } from "../guest/extensions/bottle-pi-interface/reply.ts";
 import { control, startBottle, startSpeaker, listen, port, until } from "./fixture.ts";
 
 /** What bottle asks for the fixture's hosted model hosted/m: its provider service, scoped to that model's calls. */
@@ -37,6 +37,7 @@ test("a call from inside the sandbox reaches its service with the real key only 
     { url: "/svc/narrow/b", authorization: "Bearer svc-key" },
   ]);
   assert.equal((await f.guestCall("/_speaker/catalog")).status, 200);
+  assert.equal((await f.guestCall("/_speaker/help/plain")).status, 200);
   assert.deepEqual(await text(await f.guestCall("/_speaker/secrets/RELEASED")), [200, "released-value"]);
   // A browser command passes the door (speaker answers it: there is no site x).
   const browse = await fetch(`${f.doors.speaker}/_speaker/browser/x`, {
@@ -50,7 +51,7 @@ test("a call from inside the sandbox reaches its service with the real key only 
   // another agent's records, and the rest of speaker's own routes.
   const other = await speakerClient(f.config, f.hostToken).createAgent("other", "m");
   const theirs = await speakerClient(f.config, f.hostToken).request({ agentId: other.id, want: ["plain.read"], reason: "x", duration: "30m" });
-  for (const path of ["/svc/b", "/admin", "/llm/chat", "/llm:x/chat", `/_speaker/requests/${theirs.id}`, "/_speaker/hosts/self"])
+  for (const path of ["/svc/b", "/admin", "/llm/chat", "/llm:x/chat", `/_speaker/requests/${theirs.id}`, "/_speaker/hosts/self", "/_speaker/help"])
     assert.notEqual((await f.guestCall(path)).status, 200, path);
   assert.equal(f.up.seen.length, 2);
 });
@@ -73,27 +74,6 @@ test("launching creates one card with the template's items; approving puts them 
   assert.equal(await egressDecision(agent.live, route, "example.com"), "refuse");
   assert.equal(await egressDecision(agent.live, route, "notes.example.com"), "refuse");
   assert.deepEqual(agent.grants.map(({ item }) => item).sort(), [llm, "plain.read", "secret:RELEASED", "svc:narrow.read"]);
-});
-
-test("approving a launch with its next launches decides the same launch of that template from that host at once", async (t) => {
-  const f = await startBottle(t);
-  const first = await f.launch();
-  const items = first.card.items.map(({ item }) => item);
-  await f.speaker.form(`/requests/${first.card.id}/approve`, { duration: "1h", items, shown: items, standing: "10" });
-  await f.agents.close(first.agent);
-  const second = await f.agents.create({ template: "work" });
-  await until(() => second.grants.length === items.length);
-  assert.deepEqual(await f.speaker.pending(), []);
-  // Anything else from the same host and template is a normal card.
-  const other = await speakerClient(f.config, f.hostToken).request({
-    agentId: second.speakerAgentId,
-    want: [llm],
-    reason: "x",
-    duration: "1h",
-    template: "work",
-  });
-  assert.equal(other.status, "pending");
-  await f.agents.close(second);
 });
 
 test("without word from speaker the grants are dropped and come back with it; a locked speaker is not a reason to stop", async (t) => {
@@ -202,6 +182,9 @@ test("the guest's speaker command prints a granted body, marks a cut, encodes th
     promisify(execFile)("sh", [new URL("../guest/rootfs/usr/local/bin/speaker", import.meta.url).pathname, ...args], {
       env: { ...process.env, SPEAKER_URL: f.doors.speaker, SPEAKER_MAX: max },
     }).catch((failed: { stdout: string }) => failed);
+  const help = await run("6000", "--help");
+  assert.equal((help as { code?: number }).code ?? 0, 0);
+  assert.match(help.stdout, /^usage: speaker/);
   assert.equal((await run("6000", "plain/a")).stdout, "upstream");
   assert.match((await run("3", "plain/a")).stdout, /^ups\n\[cut: 5 of 8 bytes not shown/);
   assert.equal((await run("6000", "-H", "accept: text/x-test", "plain/a b[1]é")).stdout, "upstream");
@@ -239,4 +222,11 @@ test("the guest learns of its launch request's decision from speaker's catalog",
   const decided = await catalog();
   assert.match(changeLines(atStart, decided).join("\n"), /^Granted: plain\.read until .*\nGranted: svc:narrow\.read/);
   await f.agents.close(agent);
+});
+
+test("bottleSsh rewrites key, known_hosts, and adds the guest ssh config", () => {
+  assert.equal(
+    bottleSsh("ssh -i <key> -o UserKnownHostsFile=<known_hosts> -p 2222 target@jump"),
+    "ssh -F /run/speaker/ssh_config -i /run/speaker/ssh_key -o UserKnownHostsFile=/run/speaker/known_hosts -p 2222 target@jump",
+  );
 });

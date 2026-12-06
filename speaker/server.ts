@@ -55,7 +55,7 @@ export async function createApp(config: ReturnType<typeof readConfig>) {
       return agentError(c, 400, 'invalid', 'Body is not valid JSON', { next: 'Send a JSON body' })
     core.audit('request_failed', { type: error.name, message: error.message })
     return agentError(c, 500, 'internal_error', 'Speaker failed on this call', {
-      tell_user: 'Speaker hit an internal error; the owner can find the cause in its log',
+      tell_user: 'Speaker hit an internal error; check its log',
     })
   })
   // Clock-driven transitions apply before every request.

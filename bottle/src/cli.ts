@@ -4,33 +4,19 @@ import { closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { hc as honoClient } from "hono/client";
+import { hc as honoClient, type InferResponseType } from "hono/client";
 import { Command, InvalidArgumentError, Option } from "commander";
 import { z } from "zod";
 import { attach } from "./sandbox.ts";
 import { bottlePid, type ControlApi } from "./server.ts";
 import { registerHost } from "./speaker.ts";
-import { bottleHome, configPathFromEnv, controlOrigin, loadConfig, modules, availableModels, type Config } from "./config.ts";
+import { bottleHome, configPathFromEnv, controlOrigin, loadConfig, modelSwitcher, modules, availableModels, type Config } from "./config.ts";
 import { givenAtLaunch } from "./grants.ts";
 import { loadCatalog } from "./pi.ts";
-import { closed, finishedAgents, type AgentState } from "./agents.ts";
+import { closed, finishedAgents } from "./agents.ts";
 
 /** The owner's terminal client: `bottle run | ls | attach | stop | down | serve | build | register | templates`. */
-type Agent = {
-  id: string;
-  name: string;
-  /** Short task title written by the agent: untrusted text. */
-  title?: string;
-  state: AgentState;
-  attended?: boolean;
-  model?: string;
-  startedAt?: string;
-  sessionId: string;
-  pendingRequests: { id: string; what: string; reason: string }[];
-  launchGrants: string[];
-  done: boolean;
-  summary?: string;
-};
+type Agent = InferResponseType<ReturnType<typeof honoClient<ControlApi>>["api"]["state"]["$get"]>["agents"][number];
 
 // mise names the task it runs; installed on PATH, the command is plain `bottle`.
 const SELF = process.env.MISE_TASK_NAME === undefined ? "bottle" : "mise run bottle";
@@ -64,6 +50,16 @@ const piQuit = (id: string) =>
 const piRunning = (agent: Agent) => {
   const check = attach(agent.sessionId, ["sh", "-c", "zmx list --short | grep -qx pi"]);
   return spawnSync(check.file, check.args).status === 0;
+};
+
+const joinAgent = async (agent: Agent, byId: (id: string) => Promise<Agent | undefined>, detached?: () => Promise<void> | void) => {
+  await attachHere(agent);
+  const after = await byId(agent.id);
+  if (!after || closed(after))
+    return void console.log(`${agent.id} is ${after ? label(after.state) : "gone"}. Archive: ${after?.outputDir ?? agent.outputDir}`);
+  if (!piRunning(after)) return void console.log(piQuit(agent.id));
+  if (detached) await detached();
+  else console.log(`Detached; ${agent.id} keeps running.`);
 };
 
 /** Pi's terminal in the VM, here; resolves when the owner detaches (Ctrl-\\) or Pi's session ends. */
@@ -236,12 +232,10 @@ program
       agent = await byId(id);
     }
     if (!agent || !ATTACHABLE.includes(agent.state)) throw new Error(`agent ${id} is ${agent?.state ?? "gone"}; see ${SELF} ls`);
-    await attachHere(agent);
-    const after = await byId(id);
-    if (!after || closed(after)) return void console.log(`${id} is ${after ? label(after.state) : "gone"}. Archive: ${outputDir}`);
-    if (!piRunning(after)) return void console.log(piQuit(id));
-    console.log(`Detached; ${id} keeps running. Attach: ${attachCommand(id)}`);
-    await modules(config).hooks.callHook("client:detached", id, config.outputRoot);
+    await joinAgent(agent, byId, async () => {
+      console.log(`Detached; ${id} keeps running. Attach: ${attachCommand(id)}`);
+      await modules(config).hooks.callHook("client:detached", id, config.outputRoot);
+    });
   });
 
 program
@@ -250,13 +244,12 @@ program
   .description("Open an agent's Pi terminal; Ctrl-\\ detaches and leaves Pi running")
   .argument("[id|name]", "default: the only open agent")
   .action(async (wanted?: string) => {
-    const { controlApi, api, resolveAgent } = connect();
+    const { controlApi, api, byId, resolveAgent } = connect();
     const agent = await resolveAgent(wanted);
     if (!ATTACHABLE.includes(agent.state)) throw new Error(`agent ${agent.id} is ${agent.state}, so it has no terminal to attach to`);
     // Resuming restarts Pi when it has quit; otherwise Pi is still running on its live session.
     await api(controlApi.agents[":id"].resume.$post({ param: { id: agent.id } }));
-    await attachHere(agent);
-    console.log(piRunning(agent) ? `Detached; ${agent.id} keeps running.` : piQuit(agent.id));
+    await joinAgent(agent, byId);
   });
 
 program
@@ -347,6 +340,41 @@ program
       ["ALIAS", "MODEL", "DESCRIPTION", "AVAILABILITY"],
       ...models.map((entry) => [entry.alias ?? "-", entry.id, entry.label, entry.local ? (entry.up ? "up" : "down") : "-"]),
     ]);
+  });
+
+program
+  .command("model")
+  .helpGroup("Inspect:")
+  .description("Show or switch the active local model (requires a switchable module such as local-llama)")
+  .argument("[name]", "preset id to load")
+  .option("--force", "switch even if an open bottle agent or active slot is using another model")
+  .option("--json", "print JSON")
+  .action(async (name: string | undefined, { force, json }: { force?: boolean; json?: boolean }) => {
+    const { config, control, controlApi, api } = connect();
+    let state: {
+      up: boolean;
+      active?: string;
+      busy?: boolean;
+      holders: { id: string; name: string; model: string }[];
+      lockReason?: string;
+      models: { id: string; label: string; status: string }[];
+    };
+    if (await isUp(control)) {
+      state = name
+        ? await api(controlApi["local-model"].$post({ json: { model: name, ...(force && { force }) } }))
+        : await api(controlApi["local-model"].$get());
+    } else {
+      const switcher = modelSwitcher(config);
+      if (!switcher) throw new Error("no switchable local model module is enabled in config.json");
+      if (name) await switcher.switchTo(name, { force });
+      const raw = await switcher.status();
+      const lockReason = raw.busy ? (raw.busyReason ?? `serving a request on ${raw.active}`) : undefined;
+      state = { ...raw, holders: [], ...(lockReason && { lockReason }) };
+    }
+    if (json) return void console.log(JSON.stringify(state));
+    if (!state.up) return void console.log("local model server is not answering");
+    console.log(`active: ${state.active ?? "none"}${state.lockReason ? ` (locked: ${state.lockReason})` : ""}`);
+    table([["PRESET", "STATUS", "LABEL"], ...state.models.map((m) => [m.id, m.status, m.label])]);
   });
 
 program

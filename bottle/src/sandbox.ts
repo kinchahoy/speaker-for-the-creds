@@ -16,7 +16,7 @@ import { RequestError, Server as ProxyServer } from "proxy-chain";
 import type { Sandbox as MicroVm } from "microsandbox";
 import { request, type Dispatcher } from "undici";
 import { z } from "zod";
-import { microsandboxHome, modules, type Config } from "./config.ts";
+import { microsandboxHome, modules, PRIVATE_SUBNETS, type Config } from "./config.ts";
 import type { Route } from "./module.ts";
 import { speakerApi } from "./speaker.ts";
 import { coversAny, errorBody } from "../../speaker/items.ts";
@@ -70,14 +70,10 @@ export const secretRoute = (live: Pick<Live, "secretHosts">) => (host: string) =
 
 const internal = new BlockList();
 for (const [network, prefix] of [
+  ...PRIVATE_SUBNETS,
   ["0.0.0.0", 8],
-  ["10.0.0.0", 8],
-  ["100.64.0.0", 10],
-  ["127.0.0.0", 8],
   ["169.254.0.0", 16],
-  ["172.16.0.0", 12],
   ["192.0.0.0", 24],
-  ["192.168.0.0", 16],
   ["198.18.0.0", 15],
   ["224.0.0.0", 4],
   ["240.0.0.0", 4],
@@ -155,28 +151,39 @@ export const egressProxy = (live: Live, route: ReturnType<typeof secretRoute>, s
   return Object.assign(proxy, { sweep });
 };
 
-/** proxy-chain drops a connection that has no remote address, as every unix socket one does, so each is handed over with a placeholder. */
-export const serveEgress = async (proxy: ProxyServer, path: string) => {
-  const server = createNetServer((socket) => {
-    Object.defineProperty(socket, "remoteAddress", { value: "unix" });
-    proxy.server.emit("connection", socket);
-  }).listen(path);
+const bindUnix = async <S extends { listen(path: string): unknown } & NodeJS.EventEmitter>(server: S, path: string) => {
+  server.listen(path);
   await once(server, "listening");
-  return Object.assign(server, { closeAllConnections: () => proxy.closeConnections() });
+  return server;
 };
+
+/** proxy-chain drops a connection that has no remote address, as every unix socket one does, so each is handed over with a placeholder. */
+export const serveEgress = async (proxy: ProxyServer, path: string) =>
+  Object.assign(
+    await bindUnix(
+      createNetServer((socket) => {
+        Object.defineProperty(socket, "remoteAddress", { value: "unix" });
+        proxy.server.emit("connection", socket);
+      }),
+      path,
+    ),
+    { closeAllConnections: () => proxy.closeConnections() },
+  );
 
 /** Pipes each guest connection on a unix socket to speaker's SSH port. The guest has no network device; this is its only way there. */
 const serveSsh = async (path: string, host: string, port: number) => {
   const sockets = new Set<Socket>();
-  const server = createNetServer((guest) => {
-    const speaker = connect(port, host);
-    for (const socket of [guest, speaker]) {
-      sockets.add(socket);
-      socket.on("close", () => (sockets.delete(socket), guest.destroy(), speaker.destroy())).on("error", () => undefined);
-    }
-    guest.pipe(speaker).pipe(guest);
-  }).listen(path);
-  await once(server, "listening");
+  const server = await bindUnix(
+    createNetServer((guest) => {
+      const speaker = connect(port, host);
+      for (const socket of [guest, speaker]) {
+        sockets.add(socket);
+        socket.on("close", () => (sockets.delete(socket), guest.destroy(), speaker.destroy())).on("error", () => undefined);
+      }
+      guest.pipe(speaker).pipe(guest);
+    }),
+    path,
+  );
   return Object.assign(server, { closeAllConnections: () => sockets.forEach((socket) => socket.destroy()) });
 };
 
@@ -327,30 +334,37 @@ export const folderSync = (
 ) => {
   const failing = new Map<string, number>();
   let used = false;
+  let busy = false;
   return async () => {
-    const wanted = new Map([...live.shares].filter(([, share]) => unexpired([share]).length).map(([name, share]) => [name, share.writable]));
-    if (!wanted.size && !used) return;
-    const mounted = await guest.mounted();
-    for (const share of failing.keys()) if (!wanted.has(share)) failing.delete(share);
-    for (const [share, writable] of mounted)
-      if (wanted.get(share) !== writable) {
-        mounted.delete(share);
-        await guest.unmount(share, writable).then(
-          () => note(live, `unmounted ${folderPath(share, writable)}`),
-          (error: Error) => note(live, `could not unmount ${folderPath(share, writable)}: ${error.message}`),
-        );
+    if (busy) return;
+    busy = true;
+    try {
+      const wanted = new Map([...live.shares].filter(([, share]) => unexpired([share]).length).map(([name, share]) => [name, share.writable]));
+      if (!wanted.size && !used) return;
+      const mounted = await guest.mounted();
+      for (const share of failing.keys()) if (!wanted.has(share)) failing.delete(share);
+      for (const [share, writable] of mounted)
+        if (wanted.get(share) !== writable) {
+          mounted.delete(share);
+          await guest.unmount(share, writable).then(
+            () => note(live, `unmounted ${folderPath(share, writable)}`),
+            (error: Error) => note(live, `could not unmount ${folderPath(share, writable)}: ${error.message}`),
+          );
+        }
+      for (const [share, writable] of wanted) {
+        if (mounted.has(share) || Date.now() < (failing.get(share) ?? 0)) continue;
+        try {
+          await guest.mount(share, writable);
+          used = true;
+          failing.delete(share);
+          note(live, `mounted ${folderPath(share, writable)} ${writable ? "read-write" : "read-only"} over SSH`);
+        } catch (error) {
+          if (!failing.has(share)) note(live, `could not mount folder ${share}: ${(error as Error).message}`);
+          failing.set(share, Date.now() + retryMs);
+        }
       }
-    for (const [share, writable] of wanted) {
-      if (mounted.has(share) || Date.now() < (failing.get(share) ?? 0)) continue;
-      try {
-        await guest.mount(share, writable);
-        used = true;
-        failing.delete(share);
-        note(live, `mounted ${folderPath(share, writable)} ${writable ? "read-write" : "read-only"} over SSH`);
-      } catch (error) {
-        if (!failing.has(share)) note(live, `could not mount folder ${share}: ${(error as Error).message}`);
-        failing.set(share, Date.now() + retryMs);
-      }
+    } finally {
+      busy = false;
     }
   };
 };
@@ -369,7 +383,7 @@ const guestFolders = (vm: MicroVm, config: Config, agentToken: string) => {
   return {
     // speaker's /catalog gives the complete sshfs command line for the grant, with the jump server's pinned host key.
     mount: async (share: string, writable: boolean) => {
-      const response = await speakerApi(config, agentToken).catalog.$get({}, { init: { signal: AbortSignal.timeout(10_000) } });
+      const response = await speakerApi(config, agentToken).catalog.$get();
       if (!response.ok) throw new Error(`speaker GET catalog returned ${response.status}`);
       const item = `folder:${share}${writable ? ":rw" : ""}`;
       const grant = Catalog.parse(await response.json()).ssh.find((entry) => entry.item === item);
@@ -404,13 +418,13 @@ const guestFolders = (vm: MicroVm, config: Config, agentToken: string) => {
 };
 
 /** Starts a server on a unix socket that a vsock route reaches; a failed request ends as a 502, never an unhandled error. */
-export const listen = async (path: string, handler: RequestListener, fail: Reply = reply) => {
-  const server = createServer((req, res) => {
-    Promise.resolve(handler(req, res)).catch((error: Error) => (res.headersSent ? res.destroy() : fail(res, 502, error.message)));
-  }).listen(path);
-  await once(server, "listening");
-  return server;
-};
+export const listen = (path: string, handler: RequestListener, fail: Reply = reply) =>
+  bindUnix(
+    createServer((req, res) => {
+      Promise.resolve(handler(req, res)).catch((error: Error) => (res.headersSent ? res.destroy() : fail(res, 502, error.message)));
+    }),
+    path,
+  );
 
 /**
  * Starts one VM for an agent: deny-by-default egress decided by `live` (hosts, secret hosts routed through speaker's proxy, the
@@ -520,12 +534,7 @@ export async function boot(
     const started = await sandbox.shell(`set -e\necho '127.0.0.1 ${config.modelHost}' >> /etc/hosts\nupdate-ca-certificates >/dev/null\n${ssh}${doors}`);
     if (started.code !== 0) throw new Error(`guest setup failed: ${started.stderr()}`);
     const sync = folderSync(live, guestFolders(sandbox, config, speaker.agentToken));
-    let busy = false;
-    folders = setInterval(() => {
-      if (busy) return;
-      busy = true;
-      void sync().finally(() => (busy = false));
-    }, 1_000);
+    folders = setInterval(() => void sync(), 1_000);
   } catch (error) {
     await destroy().catch(() => undefined); // the boot error is the one to report
     throw error;

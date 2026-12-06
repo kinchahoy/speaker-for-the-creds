@@ -11,8 +11,6 @@ import { bottleHome, configPathFromEnv, microsandboxHome, validateConfig } from 
 import { localModelProblem } from "./src/modules/local-model.ts";
 import { answered, ask, fail, ok } from "../speaker/init.ts";
 
-// The one place that resolves commander for the root init.ts, which has no dependencies of its own.
-
 export type BottleFlags = { yes?: boolean; speakerUrl?: string; modelEndpoint?: string; model?: string; link?: boolean };
 
 const here = import.meta.dirname;
@@ -47,9 +45,6 @@ const checkHost = () => {
   if (!command("docker", ["info"])) fail("the Docker daemon is not reachable", "install Docker and start it (`bottle build` needs it)");
 };
 
-/** The first existing directory at or above the path: where a new home would be created. */
-const existingAncestor = (path: string): string => (existsSync(path) ? path : existingAncestor(dirname(path)));
-
 const speakerUrlProblem = (value: string) => {
   let host: string;
   try {
@@ -63,6 +58,21 @@ const speakerUrlProblem = (value: string) => {
 };
 
 const Models = z.object({ data: z.array(z.object({ id: z.string() })) });
+
+async function askText(
+  given: string | undefined,
+  yes: boolean,
+  message: string,
+  validate: (v: string) => string | undefined,
+  missing: [string, string],
+  invalid: (v: string, p: string) => [string, string],
+  norm = (s: string) => s.trim(),
+) {
+  const raw = await ask(given, yes, undefined, () => p.text({ message, validate: (v) => validate(norm(v ?? "")) }));
+  const value = norm(raw ?? fail(...missing));
+  const problem = given !== undefined ? validate(value) : undefined;
+  return problem ? fail(...invalid(value, problem)) : value;
+}
 
 async function pickModel(endpoint: string, wanted: string | undefined, yes: boolean) {
   const url = `http://${endpoint}/v1/models`;
@@ -97,46 +107,43 @@ export async function initBottle(flags: BottleFlags) {
   for (const directory of [home, stateRoot, outputRoot, piRoot]) mkdirSync(directory, { recursive: true, mode: 0o700 });
   // The guest image and VM disks need room, and microsandbox refuses a folder with a group- or world-writable ancestor.
   const msbHome = microsandboxHome();
-  const disk = statfsSync(existingAncestor(msbHome));
+  let diskMount: string | undefined;
+  for (let directory = msbHome; ; directory = dirname(directory)) {
+    const stat = statSync(directory, { throwIfNoEntry: false });
+    if (stat) {
+      diskMount ??= directory;
+      if (stat.mode & 0o022 && !(stat.mode & 0o1000)) fail(`microsandbox refuses ${directory}: it is group- or world-writable`, `chmod go-w ${directory}`);
+    }
+    if (directory === dirname(directory)) break;
+  }
+  const disk = statfsSync(diskMount!);
   const freeGiB = (disk.bavail * disk.bsize) / 1024 ** 3;
   if (freeGiB < MIN_FREE_GIB)
     fail(
       `${msbHome} has ${freeGiB.toFixed(1)} GiB free and the guest image and VMs need ${MIN_FREE_GIB}`,
       "free space there, or set MSB_HOME to a folder on a larger filesystem",
     );
-  for (let directory = msbHome; ; directory = dirname(directory)) {
-    const mode = statSync(directory, { throwIfNoEntry: false })?.mode ?? 0;
-    if (mode & 0o022 && !(mode & 0o1000)) fail(`microsandbox refuses ${directory}: it is group- or world-writable`, `chmod go-w ${directory}`);
-    if (directory === dirname(directory)) break;
-  }
 
-  const speakerUrl =
-    (
-      await ask(flags.speakerUrl, yes, undefined, () =>
-        p.text({
-          message: "Speaker's URL as the VMs see it; bottle asks speaker before granting any access",
-          placeholder: "http://192.168.1.10:3000",
-          validate: (v) => speakerUrlProblem(v ?? ""),
-        }),
-      )
-    )?.replace(/\/$/, "") ?? fail("--yes needs speaker's URL", "pass --speaker-url");
-  const urlProblem = speakerUrlProblem(speakerUrl);
-  if (urlProblem) fail(`speaker URL ${speakerUrl} is not usable`, urlProblem);
+  const speakerUrl = await askText(
+    flags.speakerUrl,
+    yes,
+    "Speaker's URL as the VMs see it (for example http://192.168.1.10:3000); bottle asks speaker before granting any access",
+    speakerUrlProblem,
+    ["--yes needs speaker's URL", "pass --speaker-url"],
+    (value, problem) => [`speaker URL ${value} is not usable`, problem],
+    (s) => s.trim().replace(/\/$/, ""),
+  );
 
   // "none" declines a local model: the agents then think only with hosted models (OpenRouter, Claude, OpenAI), whose
   // keys the owner enters on their speaker services.
-  const endpoint =
-    (
-      await ask(flags.modelEndpoint, yes, undefined, () =>
-        p.text({
-          message:
-            "Local model server: host:port of an OpenAI-compatible server on this network (for example 192.168.1.20:8080), or none for hosted models only",
-          validate: (v) => (v?.trim() === "none" ? undefined : localModelProblem(v?.trim() ?? "")),
-        }),
-      )
-    )?.trim() ?? fail("--yes needs the model server", "pass --model-endpoint host:port, or --model-endpoint none");
-  const endpointProblem = endpoint === "none" ? undefined : localModelProblem(endpoint);
-  if (endpointProblem) fail(`the model server ${endpoint} ${endpointProblem}`, "pass --model-endpoint host:port, or none");
+  const endpoint = await askText(
+    flags.modelEndpoint,
+    yes,
+    "Local model server: host:port of an OpenAI-compatible server on this network (for example 192.168.1.20:8080), or none for hosted models only",
+    (v) => (v === "none" ? undefined : localModelProblem(v)),
+    ["--yes needs the model server", "pass --model-endpoint host:port, or --model-endpoint none"],
+    (value, problem) => [`the model server ${value} ${problem}`, "pass --model-endpoint host:port, or none"],
+  );
   const model = endpoint === "none" ? undefined : await pickModel(endpoint, flags.model, yes);
 
   const example = JSON.parse(readFileSync(join(here, "config.example.json"), "utf8"));

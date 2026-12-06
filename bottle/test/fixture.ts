@@ -13,12 +13,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "../../speaker/node_modules/@hono/node-server/dist/index.mjs";
 import { createApp, readConfig } from "../../speaker/server.ts";
 import { freePort, ownerPassword } from "../../speaker/test/fixture.ts";
+import { modelDoor, speakerDoor, type Boot, type Guest, type Live } from "../src/sandbox.ts";
 import { Agents } from "../src/agents.ts";
 import type { Config } from "../src/config.ts";
 import { Template } from "../src/grants.ts";
 import { startControl } from "../src/server.ts";
 import { Catalog, pi } from "../src/pi.ts";
-import { modelDoor, speakerDoor, type Boot, type Guest, type Live } from "../src/sandbox.ts";
 
 const freePorts = async () => ({ PROXY_PORT: String(await freePort()), SSH_PORT: String(await freePort()) });
 const sessionCookie = (response: Response) => {
@@ -152,7 +152,7 @@ export async function startSpeaker(t: TestContext) {
 }
 
 /** Speaker with services behind a fake upstream, and bottle's agents over a stand-in VM with one hosted model. */
-export async function startBottle(t: TestContext) {
+export async function startBottle(t: TestContext, extraModules?: Partial<Config["modules"]>) {
   const speaker = await startSpeaker(t);
   const up = await upstream(t);
   const save = (id: string, path: string, secret?: string) =>
@@ -177,7 +177,10 @@ export async function startBottle(t: TestContext) {
     guestImage: "test",
     speaker: { url: speaker.url, proxyPort: 1, sshPort: 2 },
     modelHost: "model.internal",
-    modules: { "hosted-models": { providers: [{ id: "hosted", service: "llm", api: "openai-completions", models: [{ id: "m", label: "M" }] }] } },
+    modules: {
+      "hosted-models": { providers: [{ id: "hosted", service: "llm", api: "openai-completions", models: [{ id: "m", label: "M" }] }] },
+      ...extraModules,
+    },
   } as unknown as Config;
   const limits = { cpus: 1, memoryMiB: 512, rootfsGiB: 1, workGiB: 1, maxRuntimeHours: 1, maxModelRequests: 2 };
   const work = {

@@ -100,7 +100,7 @@ export const speakerRequestAllowed = (speaker: URL, url: URL, method: string, mo
   const path = url.pathname;
   if (path.startsWith("/_speaker/"))
     return (
-      (method === "GET" && /^\/_speaker\/(health|catalog|help(?:\/[a-zA-Z0-9_-]+(?::[a-zA-Z0-9_-]+)?)?)$/.test(path)) ||
+      (method === "GET" && /^\/_speaker\/(health|catalog|help\/[a-zA-Z0-9_-]+(?::[a-zA-Z0-9_-]+)?)$/.test(path)) ||
       (method === "GET" && /^\/_speaker\/(requests|secrets)\/[a-zA-Z0-9_-]+$/.test(path)) ||
       (method === "POST" && (path === "/_speaker/requests" || /^\/_speaker\/browser\/[a-zA-Z0-9_-]+$/.test(path)))
     );

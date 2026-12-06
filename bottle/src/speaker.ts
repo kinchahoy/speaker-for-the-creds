@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { hc as honoClient } from "hono/client";
 import { z } from "zod";
 import { durationNames } from "../../speaker/items.ts";
+import { type Table, transition } from "../../speaker/lifecycle.ts";
 import type { SpeakerApi } from "../../speaker/api.ts";
 import type { Config } from "./config.ts";
 import type { Catalog } from "./pi.ts";
@@ -35,7 +36,7 @@ export type Snapshot = {
   secrets?: SecretInfo[];
 };
 const SpeakerAgent = z.object({ id: z.string(), token: z.string() }).transform(({ id, token }) => ({ id, agentToken: token }));
-/** `template`: the template a launch request is for, so the owner can approve later launches of it at once (speaker's standing approvals). */
+/** `template`: identifies the launch template on the card. */
 export type RequestBody = { agentId: string; want: string[]; reason: string; duration: (typeof durationNames)[number]; sshKey?: string; template?: string };
 
 /** `bottle register` writes the sandbox host token that speaker's owner approved. */
@@ -51,7 +52,24 @@ export const readHostToken = (config: Config) => {
 
 /** Speaker's typed client: a wrong path or body shape fails `tsc`. */
 export const speakerApi = (config: Config, token?: string) =>
-  honoClient<SpeakerApi>(config.speaker.url, { headers: token === undefined ? {} : { authorization: `Bearer ${token}` } })._speaker;
+  honoClient<SpeakerApi>(config.speaker.url, {
+    // A fresh signal per call: one shared AbortSignal.timeout fires once and then aborts every later call at once.
+    fetch: (input: Parameters<typeof fetch>[0], init?: RequestInit) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(10_000) }),
+    headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
+  })._speaker;
+
+const detailOf = async (res: Pick<Response, "text">) => {
+  const raw = await res.text().catch(() => "");
+  try {
+    return (JSON.parse(raw) as { message?: string }).message || raw;
+  } catch {
+    return raw;
+  }
+};
+const checked = async <R extends Pick<Response, "ok" | "status" | "text">>(what: string, res: R) => {
+  if (!res.ok) throw new Error(`speaker ${what} returned ${res.status}: ${await detailOf(res)}`);
+  return res;
+};
 
 const Registered = z.object({ id: z.string(), proxyPort: z.number(), sshPort: z.number() });
 
@@ -62,15 +80,16 @@ const Registered = z.object({ id: z.string(), proxyPort: z.number(), sshPort: z.
  */
 export const registerHost = async (config: Config, configPath: string, name: string) => {
   const token = randomBytes(32).toString("hex");
-  const response = await speakerApi(config)
-    .hosts.$post(
-      { json: { name, kinds: ["secret", "site", "folder", "mcp", "ext"], tokenHash: createHash("sha256").update(token).digest("hex") } },
-      { init: { signal: AbortSignal.timeout(10_000) } },
-    )
-    .catch((error: Error & { cause?: { code?: string } }) => {
-      throw new Error(`cannot reach speaker at ${config.speaker.url} (${error.cause?.code ?? error.message}); is it running?`);
-    });
-  if (!response.ok) throw new Error(`speaker POST hosts returned ${response.status}: ${await response.text()}`);
+  const response = await checked(
+    "POST hosts",
+    await speakerApi(config)
+      .hosts.$post({
+        json: { name, kinds: ["secret", "site", "folder", "mcp", "ext"], tokenHash: createHash("sha256").update(token).digest("hex") },
+      })
+      .catch((error: Error & { cause?: { code?: string } }) => {
+        throw new Error(`cannot reach speaker at ${config.speaker.url} (${error.cause?.code ?? error.message}); is it running?`);
+      }),
+  );
   const { id, proxyPort, sshPort } = Registered.parse(await response.json());
   writeFileSync(`${config.stateRoot}/speaker.token`, token, { mode: 0o600 });
   const file = z.looseObject({}).parse(JSON.parse(readFileSync(configPath, "utf8")));
@@ -79,39 +98,22 @@ export const registerHost = async (config: Config, configPath: string, name: str
   return id;
 };
 
-/** Whether the owner has approved this host: speaker answers `GET /_speaker/hosts/self` 200 for an approved host token, 401 for a pending or unknown one. */
-export const hostApproved = async (config: Config) => {
-  const response = await speakerApi(config, readHostToken(config)).hosts.self.$get({}, { init: { signal: AbortSignal.timeout(10_000) } });
-  await response.body?.cancel();
-  return response.ok;
-};
-
 export const speakerClient = (config: Config, hostToken: string) => {
   const api = speakerApi(config, hostToken);
-  // A fresh signal per call: one shared AbortSignal.timeout fires once and then aborts every later call at once.
-  const timeout = () => ({ init: { signal: AbortSignal.timeout(10_000) } });
-  const check = async (what: string, response: Pick<Response, "ok" | "status" | "text" | "json">) => {
-    if (!response.ok) throw new Error(`speaker ${what} returned ${response.status}: ${await response.text()}`);
-    return response.json();
-  };
+  const json = async <R extends Pick<Response, "ok" | "status" | "text" | "json">>(what: string, call: Promise<R>) => (await checked(what, await call)).json();
   return {
-    /** `launched`: the extensions the template gave at launch; `template` and `baseline`: the template id and its want list. */
-    createAgent: async (label: string, agent: string, launched: string[] = [], template?: string, baseline: string[] = []) =>
-      SpeakerAgent.parse(
-        await check(
-          "POST hosts/agents",
-          await api.hosts.agents.$post({ json: { label, agent, launched, ...(template ? { template } : {}), baseline } }, timeout()),
-        ),
-      ),
-    deleteAgent: async (id: string) => check(`DELETE hosts/agents/${id}`, await api.hosts.agents[":id"].$delete({ param: { id } }, timeout())),
-    request: async (body: RequestBody) => RequestStatus.parse(await check("POST requests", await api.requests.$post({ json: body }, timeout()))),
+    /** `launched`: the extensions the template gave at launch; `template`: the launch template id. */
+    createAgent: async (label: string, agent: string, launched: string[] = [], template?: string) =>
+      SpeakerAgent.parse(await json("POST hosts/agents", api.hosts.agents.$post({ json: { label, agent, launched, ...(template ? { template } : {}) } }))),
+    deleteAgent: async (id: string) => json(`DELETE hosts/agents/${id}`, api.hosts.agents[":id"].$delete({ param: { id } })),
+    request: async (body: RequestBody) => RequestStatus.parse(await json("POST requests", api.requests.$post({ json: body }))),
   };
 };
 export type Speaker = ReturnType<typeof speakerClient>;
 
 /** Speaker's proxy certificate authority: secret hosts are TLS-terminated there, so the guest and bottle's tunnel must trust it. */
 export const speakerCa = async (config: Config) => {
-  const response = await speakerApi(config)["proxy"]["ca.pem"].$get({}, { init: { signal: AbortSignal.timeout(10_000) } });
+  const response = await speakerApi(config)["proxy"]["ca.pem"].$get();
   if (!response.ok) throw new Error(`speaker's proxy certificate is unavailable (HTTP ${response.status}); is speaker unlocked?`);
   return response.text();
 };
@@ -124,6 +126,14 @@ export const catalogReport = (catalog: Catalog) => ({
 
 /** When bottle has not heard from speaker for this long it can no longer hear a revoke, so every grant is dropped until speaker is back. */
 export const DROP_MS = 30_000;
+
+type LinkState = "reconnecting" | "connected" | "stopped";
+type LinkEvent = "open" | "close" | "stop";
+const linkTable: Table<LinkState, LinkEvent> = {
+  reconnecting: { open: "connected", close: "reconnecting", stop: "stopped" },
+  connected: { close: "reconnecting", stop: "stopped" },
+  stopped: { stop: "stopped" },
+};
 
 /**
  * Holds the sandbox host WebSocket, reconnecting for ever. Each snapshot replaces the grant set and request statuses.
@@ -141,21 +151,26 @@ export const watchGrants = (
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   let socket: WebSocket | undefined;
   let timer: NodeJS.Timeout | undefined;
-  let stopped = false;
   let heardAt = Date.now();
   let dropped = false;
   let applied: string[] = [];
   let titles: Record<string, string> = {};
   let sent = "";
-  let up = false;
+  let state: LinkState = "reconnecting";
   let since = new Date();
   let lastError = "not connected yet";
-  const status = () => (up ? `connected to ${config.speaker.url}` : `reconnecting since ${since.toLocaleTimeString()}: ${lastError}`);
-  const change = (next: boolean) => {
-    if (up === next) return;
-    up = next;
+  const status = () =>
+    state === "connected"
+      ? `connected to ${config.speaker.url}`
+      : state === "stopped"
+        ? "stopped"
+        : `reconnecting since ${since.toLocaleTimeString()}: ${lastError}`;
+  const move = (event: LinkEvent) => {
+    const next = transition("speaker link", linkTable, state, event);
+    if (next === state) return;
+    state = next;
     since = new Date();
-    console.log(`speaker: ${status()}`);
+    if (state !== "stopped") console.log(`speaker: ${status()}`);
   };
   const sendState = () => {
     const message = JSON.stringify({ type: "state", catalog: catalogReport(catalog), applied: [...applied].sort(), titles });
@@ -164,7 +179,8 @@ export const watchGrants = (
   const open = () => {
     socket = new WebSocket(url, { headers: { authorization: `Bearer ${hostToken}` } });
     socket.onopen = () => {
-      change(true);
+      if (state === "stopped") return;
+      move("open");
       sent = "";
       sendState();
     };
@@ -177,15 +193,16 @@ export const watchGrants = (
     socket.onerror = (event) => {
       lastError = (event as ErrorEvent).message || "connection failed";
     };
+    const isStopped = () => state === "stopped";
     socket.onclose = async () => {
-      if (stopped) return;
+      if (isStopped()) return;
       // Why: speaker says so itself when it is locked or does not know this host; no answer means it is down.
-      const answer = await fetch(new URL("/_speaker/hosts/self", config.speaker.url), { headers: { authorization: `Bearer ${hostToken}` } }).catch(
-        () => undefined,
-      );
-      if (answer && !answer.ok)
-        lastError = ((await answer.json().catch(() => ({}))) as { message?: string }).message ?? `speaker answered HTTP ${answer.status}`;
-      change(false);
+      const answer = await speakerApi(config, hostToken)
+        .hosts.self.$get()
+        .catch(() => undefined);
+      if (isStopped()) return;
+      if (answer && !answer.ok) lastError = (await detailOf(answer)) || `speaker answered HTTP ${answer.status}`;
+      move("close");
       // A speaker that is down (not merely locked) for stopMs ends bottle: no grant can apply without it.
       if (!answer && Date.now() - since.getTime() > stopMs)
         return onGone(`cannot reach speaker at ${config.speaker.url} for ${Math.round(stopMs / 60_000)} min`);
@@ -208,7 +225,7 @@ export const watchGrants = (
   /** Reports each agent's title (by speaker agent id), on connect and whenever one changes. */
   const setTitles = (next: Record<string, string>) => ((titles = next), sendState());
   const stop = () => {
-    stopped = true;
+    move("stop");
     clearInterval(dropTimer);
     clearTimeout(timer);
     socket?.close();

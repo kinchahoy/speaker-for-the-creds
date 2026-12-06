@@ -3,7 +3,6 @@
 // (Kind) is in the registry in core.ts.
 import { randomBytes } from 'node:crypto'
 import { HTTPException } from 'hono/http-exception'
-import { z } from 'zod'
 import { durationNames, durations } from './items.ts'
 import { type ApprovalEvent, type ApprovalState, approvalTable, transition } from './lifecycle.ts'
 
@@ -74,9 +73,8 @@ export type Request = {
   trigger?: string
   // The name the agent gave itself for this task (Speaker-Agent), shown on the card; self-reported, never trusted.
   as?: string
-  // The bottle template a sandbox host's launch request is for, and the standing approval that decided it, if one did.
+  // The bottle template a sandbox host's launch request is for.
   template?: string
-  standing?: string
   approvals: string[]
   createdAt: number
   decidedAt?: number
@@ -157,7 +155,6 @@ export function createEngine(env: {
       from: 'pending',
       granted,
       denied,
-      ...(request.standing ? { standing: request.standing } : {}),
     })
   }
   function end(approval: Approval, event: Exclude<ApprovalEvent, 'grant' | 'extend' | 'open'>, why?: string) {
@@ -276,7 +273,7 @@ export function createEngine(env: {
       const rules = env.subjects[request.type]
       if (!rules.exists(request.subject)) throw new HTTPException(409, { message: 'Its subject was removed' })
       // A duration this subject does not offer falls back to its first (default) one.
-      const span = z.enum(rules.durations).catch(rules.durations[0]).parse(duration)
+      const span = (rules.durations as readonly string[]).includes(duration) ? duration : rules.durations[0]
       const pending = pendingOf(request).filter((a) => shown.includes(a.item))
       const yes = pending.filter((a) => approved.includes(a.item))
       const no = pending.filter((a) => !approved.includes(a.item))

@@ -8,12 +8,19 @@ import { Template } from "./grants.ts";
 import { unique, type Hooks, type ModelSource, type Module } from "./module.ts";
 import herdr from "./modules/herdr.ts";
 import hostedModels from "./modules/hosted-models.ts";
+import localLlama from "./modules/local-llama.ts";
 import localModel from "./modules/local-model.ts";
 import transcriptExport from "./modules/transcript-export.ts";
 
 const port = z.number().int().min(1).max(65_535);
 /** The module registry: a module is on when config.json's `modules` has its block. */
-const moduleSchemas = { "hosted-models": hostedModels, "local-model": localModel, herdr, "transcript-export": transcriptExport };
+const moduleSchemas = {
+  "hosted-models": hostedModels,
+  "local-model": localModel,
+  "local-llama": localLlama,
+  herdr,
+  "transcript-export": transcriptExport,
+};
 
 const ConfigFile = z
   .object({
@@ -55,20 +62,21 @@ const ConfigFile = z
     else if (!Object.values(networkInterfaces()).some((entries) => entries?.some((entry) => entry.address === config.bindHost)))
       fail(`bindHost is not configured on this host: ${config.bindHost}`);
     if (config.controlPort === config.guestPort) fail("control and guest ports must be distinct");
+    if (config.modules["local-model"] && config.modules["local-llama"]) fail("turn on either local-model or local-llama, not both");
     if (new Set(config.templates.map(({ id }) => id)).size !== config.templates.length) fail("templates repeat an id");
   });
 
 export type Config = z.infer<typeof ConfigFile>;
 
-const lan = new BlockList();
-for (const [network, prefix] of [
+export const PRIVATE_SUBNETS = [
   ["127.0.0.0", 8],
   ["10.0.0.0", 8],
   ["172.16.0.0", 12],
   ["192.168.0.0", 16],
   ["100.64.0.0", 10], // Tailscale
-] as const)
-  lan.addSubnet(network, prefix, "ipv4");
+] as const;
+const lan = new BlockList();
+for (const [network, prefix] of PRIVATE_SUBNETS) lan.addSubnet(network, prefix, "ipv4");
 /** One loopback, RFC1918, or Tailscale IPv4 address: the only addresses bottle binds or sends a model call to. */
 export const privateIPv4 = (ip: string) => isIPv4(ip) && lan.check(ip);
 
@@ -94,13 +102,16 @@ export const modules = (config: Config) => {
 /** Every model this bottle offers, with the source that serves it. */
 export const availableModels = (config: Config) => modules(config).sources.flatMap((source) => source.models.map((model) => ({ ...model, source })));
 
+/** The active model switcher when an enabled module provides one (for example `local-llama`). */
+export const modelSwitcher = (config: Config) => modules(config).sources.find((source) => source.switcher)?.switcher;
+
 export const validateConfig = (data: unknown): Config => {
   const config = ConfigFile.parse(data);
   assertDirectory("stateRoot", config.stateRoot);
   assertDirectory("outputRoot", config.outputRoot);
   assertDirectory("piRoot", config.piRoot);
   const models = availableModels(config);
-  if (!models.length) throw new Error("no models: turn on the hosted-models or local-model module");
+  if (!models.length) throw new Error("no models: turn on hosted-models, local-model, or local-llama");
   if (!unique(models.flatMap((model) => model.alias ?? []))) throw new Error("model aliases must be unique");
   return config;
 };

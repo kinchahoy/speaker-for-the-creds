@@ -7,6 +7,7 @@
       "description": "web_search through keyless Exa and fetch_content over plain HTTP (each page host needs its own site grant); web_enable loads the tools.",
       "tools": ["web_enable", "web_search", "fetch_content", "get_search_content", "source_check"],
       "sites": ["mcp.exa.ai"],
+      "note": "Call `web_enable` once to activate `web_search` and `fetch_content`. Search works at once; fetching a page needs `site:<hostname>`.",
       "files": {
         "web-search.json": {
           "provider": "exa",
@@ -48,7 +49,7 @@
       "description": "/loop, cron_create, cron_list, cron_delete, and schedule_wakeup: Pi wakes itself on a schedule while idle.",
       "tools": ["cron_create", "cron_list", "cron_delete", "schedule_wakeup"],
       "sites": [],
-      "note": "Scheduled jobs fire only while you are idle, and each wake spends model requests from this agent's budget.\n- A wake starts from a fresh context: this briefing, the owner's prompt and the job's prompt. Earlier wakes are not in it, so what later wakes need lives in a file.\n- A job made without `durable: true` is lost when Pi restarts, which every change to your `ext:` or `mcp:` grants causes. Durable jobs are in `/work/.pi/scheduled_tasks.json`.\n- A job runs until `maxFires`, `cron_delete` or the end of this agent. Times are local."
+      "note": "Scheduled jobs fire only while idle and spend model-request budget. Each wake starts from a fresh context (briefing + prompt + job prompt), so save state for later wakes in files. Pass `durable: true` so jobs survive Pi restarts when `ext:` or `mcp:` grants change (stored in `/work/.pi/scheduled_tasks.json`). Times are local."
     },
     "pi-cc-monitor": {
       "label": "Background monitors (pi-cc-monitor)",

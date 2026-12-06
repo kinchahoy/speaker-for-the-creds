@@ -26,6 +26,28 @@ export type Model = { id: string; alias?: string; label: string };
 /** Where the model door sends a guest path, or why it refuses; `undefined` when the path is not this source's. */
 export type Route = { target: URL; headers?: Record<string, string>; revive?: () => Promise<boolean> } | { refuse: string };
 
+export type LocalModelStatus = {
+  id: string;
+  label: string;
+  status: "loaded" | "loading" | "unloaded" | "sleeping";
+};
+
+export type ModelSwitchState = {
+  up: boolean;
+  active?: string;
+  busy?: boolean;
+  busyReason?: string;
+  idleMs?: number;
+  models: LocalModelStatus[];
+};
+
+export type ModelSwitcher = {
+  /** Model id prefix in Pi / agents (e.g. "local/") used to match open agents against this source. */
+  prefix: string;
+  status: () => Promise<ModelSwitchState>;
+  switchTo: (model: string, opts?: { force?: boolean }) => Promise<void>;
+};
+
 export type ModelSource = {
   models: Model[];
   /** Pi's models.json providers; `host` is the guest's model endpoint. */
@@ -37,6 +59,8 @@ export type ModelSource = {
   services?: string[];
   /** Whether the models answer now; a source without it is always up. */
   up?: () => Promise<boolean>;
+  /** Optional active-model inspection and switching (e.g. llama-server router mode). */
+  switcher?: ModelSwitcher;
 };
 
 export const ModelEntry = z.object({

@@ -55,7 +55,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
     const name = c.req.header('speaker-agent')?.trim()
     return name && /^[\w .:@-]{1,60}$/.test(name) ? name : undefined
   }
-  const tellUser = (c: Context, anchor: string) => `Ask the owner to approve at ${core.baseOf(c)}/admin#${anchor}`
+  const tellUser = (c: Context, anchor: string) => `Approve at ${core.baseOf(c)}/admin#${anchor}`
   const withAddress = (c: Context, text: string) => text.replaceAll('$SPEAKER_URL', core.baseOf(c))
   const unauthorized = (
     c: Context,
@@ -81,7 +81,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
   const enrollNext = 'Enroll again with a new token: read "Set up" in GET /_speaker/help'
   const revokedReply = (c: Context<Env>) =>
     agentError(c, 403, 'denied', 'The owner revoked this agent', {
-      next: 'Stop: the owner revoked this agent. Tell the user.',
+      next: 'Stop: the owner revoked this agent. Tell the owner.',
     })
   // Resolves a bearer token to an approved sandbox host or an agent. Every token, host or agent, only works from the
   // address it registered or enrolled from.
@@ -113,7 +113,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
           `This token is not enrolled for this address. Speaker started at ${startedAt}, and a restart forgets every agent and grant`,
           {
             next: enrollNext,
-            tell_user: `Speaker restarted at ${startedAt}: earlier approvals are gone, so I am asking again`,
+            tell_user: `Speaker restarted at ${startedAt}, clearing earlier approvals.`,
           },
         )
     }
@@ -132,7 +132,8 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
   // Holds a call for up to `Speaker-Wait` seconds (max 120) until `settled`; without the header it answers at once.
   // Each look waits for a decision in progress, so a grant is seen only once it is in place.
   const hold = async (c: Context<Env>, settled: () => boolean) => {
-    const wait = z.coerce.number().catch(0).parse(c.req.header('speaker-wait'))
+    const raw = c.req.header('speaker-wait')?.trim()
+    const wait = raw && /^\d+s?$/i.test(raw) ? Number.parseInt(raw, 10) : 0
     const until = Date.now() + Math.min(wait, 120) * 1000
     while (!(await core.engine.serial(settled)) && Date.now() < until && !c.req.raw.signal.aborted) await sleep(500)
   }
@@ -160,10 +161,13 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         )
       return group[1].items
     })
+    const kinds = core.allowedKinds(agent)
+    const accepted = itemForms.filter((form) =>
+      kinds.includes(/^(site|secret|ssh|folder|mcp|ext|group|browser):/.exec(form)?.[1] ?? 'service'),
+    )
     for (const item of items) {
       const kind = kindOf(item) ?? ''
-      if (!core.allowedKinds(agent).includes(kind))
-        throw invalid(`${item} is not available to this agent`, itemForms, 400, catalogHint)
+      if (!kinds.includes(kind)) throw invalid(`${item} is not available to this agent`, accepted, 400, catalogHint)
       const refused = core.kinds[kind].validate(item, agent.id)
       if (refused) throw invalid(refused.message, undefined, 400, refused.next)
     }
@@ -220,7 +224,6 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       throw error
     }
     const request = core.engine.request('agent', agent.id, items, { ...input, as: selfName(c) })
-    await core.useStanding(request)
     await hold(c, () => settled(request))
     return core.engine.serial(() => outcome(c, request))
   }
@@ -285,7 +288,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
     (_c, next) =>
       next()
   const hostBody = hostSchema.pick({ name: true, kinds: true, tokenHash: true })
-  // `template`: the bottle template a sandbox host's launch request is for (see standing approvals in core.ts).
+  // `template`: the bottle template a sandbox host's launch request is for.
   const requestBody = requestSchema.extend({ agentId: idSchema.optional(), template: idSchema.optional() })
   const enrollmentLimit = rateLimiter<Env>({
     windowMs: 15 * 60_000,
@@ -339,7 +342,6 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
           ...input,
           source: core.sourceOf(c),
           registeredAt: Date.now(),
-          standing: [],
         }
         core.audit('host_registered', { host: host.id, name: host.name })
         core.registerHost(host)
@@ -504,13 +506,9 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
           '',
           ...(direct
             ? [
-                `- Call \`$SPEAKER_URL/${name}/<path>\` with your header file. Speaker sends \`<path>\` to the service's API root and adds the real credential. Send no other credentials.`,
-              ]
-            : []),
-          `- Read (GET, HEAD, OPTIONS${service.readPaths?.length ? `, POST to ${service.readPaths.join(', ')}` : ''}): ${access(false)}`,
-          `- Everything else (\`${name}.full\`): ${access(true)}`,
-          ...(direct
-            ? [
+                `- Call \`$SPEAKER_URL/${name}/<path>\` with your header file; speaker forwards \`<path>\` with the real credential.`,
+                `- Read (GET, HEAD, OPTIONS${service.readPaths?.length ? `, POST to ${service.readPaths.join(', ')}` : ''}): ${access(false)}`,
+                `- Everything else (\`${name}.full\`): ${access(true)}`,
                 '- Without access, add `Speaker-Wait: 60` (and `Speaker-Reason: <one sentence>`). Speaker asks the owner and answers the call once they decide. Without that header, the call answers at once. `denied` is final.',
               ]
             : []),
@@ -556,19 +554,21 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
             wrong,
             browserUsage,
             400,
-            'Send {"args":["snapshot","-i"]} first: its refs are what click, fill and type take',
+            ['click', 'fill', 'type'].includes(args[0])
+              ? 'Send {"args":["snapshot","-i"]} first: its @e1 refs feed click, fill and type'
+              : undefined,
           )
         const item = `browser:${site}`
         const gated = await gate(c, agent, item, [item], `browser ${site}`, `browser ${site} ${args[0]}`)
         if (gated instanceof Response) return gated
         if (!core.browser.ready)
           return agentError(c, 503, 'upstream_unavailable', 'Browser sites are not set up on this speaker', {
-            tell_user: `The owner sets up the browser broker (see speaker's README, "Browser sites")`,
+            tell_user: 'Set up the browser broker (see speaker/README.md, "Browser sites")',
           })
         if (!core.browser.live(site))
           return agentError(c, 409, 'conflict', `The owner has not opened ${site}`, {
-            next: 'Wait, or tell the user',
-            tell_user: `The owner has not opened ${site}; it opens from Setup at ${core.baseOf(c)}/admin?section=services#setup-browsers`,
+            next: 'Wait, or tell the owner',
+            tell_user: `Open ${site} first at ${core.baseOf(c)}/admin?section=services#setup-browsers`,
           })
         const result = await core.browser.run(['--session', site, ...args], args[0] === 'screenshot')
         core.browser.touch(site)
@@ -596,9 +596,15 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
             typed = serviceId.toLowerCase(),
             near =
               typed && seen.find((id) => [id, id.split(':')[0]].some((n) => n.includes(typed) || typed.includes(n)))
-          return agentError(c, 404, 'not_found', `Unknown service "${serviceId}"`, {
-            next: `${held.length ? `You hold: ${held.join(', ')}. ` : ''}${near ? `Did you mean "${near}"? ` : ''}GET /_speaker/catalog`,
-          })
+          return agentError(
+            c,
+            404,
+            'not_found',
+            `Unknown service "${serviceId}"${near ? ` (did you mean "${near}"?)` : ''}`,
+            {
+              next: `${held.length ? `You hold: ${held.join(', ')}. ` : ''}GET /_speaker/catalog`,
+            },
+          )
         }
         const service = core.services[serviceId],
           agent = agentCaller(c),
@@ -625,7 +631,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         const secret = core.credentialOf(serviceId)
         if (secret === undefined)
           return agentError(c, 503, 'no_key', `${serviceId} has no key configured yet`, {
-            tell_user: `The owner adds a key for ${serviceId} at ${core.baseOf(c)}/admin?section=services`,
+            tell_user: `Add a key for ${serviceId} at ${core.baseOf(c)}/admin?section=services`,
           })
         const covers = write ? [item] : [`${serviceId}.full`, item]
         // Scoped grants on this service count only when the agent holds no unscoped one: the call must satisfy one of them.
@@ -641,16 +647,10 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
           const needsBody = scopes.some(({ fields }) => fields.some(({ src }) => src === 'body'))
           // An encoded body cannot be checked, and most upstreams read `identity` (or an unknown value) as plain.
           if (needsBody && c.req.header('content-encoding'))
-            return agentError(
-              c,
-              403,
-              'denied',
-              `outside ${parseItem(scoped[0].item).base}[…]: the body has a Content-Encoding`,
-              {
-                item,
-                next: 'Send the body without a Content-Encoding header',
-              },
-            )
+            return agentError(c, 403, 'denied', `outside ${scoped[0].item}: the body has a Content-Encoding`, {
+              item,
+              next: 'Send the body without a Content-Encoding header',
+            })
           if (needsBody && typeof body !== 'string' && !['GET', 'HEAD'].includes(method))
             body = await c.req.arrayBuffer()
           const text =
@@ -669,7 +669,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
           )
           inScope = scoped[failures.indexOf(undefined)]
           if (!inScope)
-            return agentError(c, 403, 'denied', `outside ${parseItem(scoped[0].item).base}[…]: ${failures[0]}`, {
+            return agentError(c, 403, 'denied', `outside ${scoped[0].item}: ${failures[0]}`, {
               item,
               next: 'Ask for a wider scope with POST /_speaker/requests',
             })
@@ -740,7 +740,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
             'upstream_unavailable',
             `${serviceId} did not answer${failure ? ` (${failure})` : ''}`,
             {
-              next: 'Try again shortly; if it keeps failing, tell the user',
+              next: 'Try again shortly; if it keeps failing, tell the owner',
             },
           )
         const location = upstream.headers.get('location')
@@ -750,22 +750,22 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         // it held with Speaker-Wait was granted.
         upstream.headers.set('speaker-upstream', serviceId)
         if (asked && grant) upstream.headers.set('speaker-granted', grant.item)
-        // Where the call really went, and the owner's notes for the service, only when the agent is in trouble: an error, or
-        // an answer too long for the sandbox's `speaker` command to show (an unknown length counts as long).
-        if (upstream.status >= 400)
+        // Where the call really went, and the owner's notes for the service, only when the upstream answers an error.
+        if (upstream.status >= 400) {
           upstream.headers.set(
             'speaker-upstream-path',
             target.pathname.replaceAll(encodeURIComponent(secret), '<secret>'),
           )
-        if (service.notes && (upstream.status >= 400 || !(Number(upstream.headers.get('content-length')) <= 6000)))
-          upstream.headers.set(
-            'speaker-note',
-            service.notes
-              .replace(/\s+/g, ' ')
-              .replace(/[^\x20-\x7e]/g, '?')
-              .trim()
-              .slice(0, 500),
-          )
+          if (service.notes)
+            upstream.headers.set(
+              'speaker-note',
+              service.notes
+                .replace(/\s+/g, ' ')
+                .replace(/[^\x20-\x7e]/g, '?')
+                .trim()
+                .slice(0, 500),
+            )
+        }
         return upstream
       })
   )

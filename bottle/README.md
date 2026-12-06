@@ -128,8 +128,6 @@ Each of the first three is a superset of the one before. Writes (`.full`, `ssh:`
 
 **Folders.** Every folder besides the agent space is a speaker share: speaker holds the access, bottle none. `bottle run -f <share>[:rw]` (repeatable; Extra folders in the Herdr mod) adds `folder:<share>` to the launch card, and a template asks for one with `folder:<share>` in `want`. Once granted, bottle (not Pi) mounts it over `sshfs` through speaker's jump server: read-only at `/input/<share>` (with `-o ro` as a second guard), `:rw` at `/space/<share>`, unmounted when the grant ends. A grant exposes the whole share; every file operation is audited. Shares are defined in speaker's Setup ([SSH and folders](../speaker/README.md#ssh-and-folders)). **Agent space.** With `agentSpace` set (the example: `~/agent-space`), every agent gets `<agentSpace>/<agent name, slugged>` (made at launch) read-write at `/space/current`, and the whole `agentSpace` read-only at `/input/archived-ignore`; its briefing says to keep its work and state in `current` and to read `archived-ignore` only when clearly needed. The folder follows the launch name (`--name`, else the template id), so relaunching an agent by the same name gives it its state back. Every agent can read every other agent's folder.
 
-**Later launches.** A launch request names its template, so its card can also approve that host's next 10 launches of the same template, items and duration (every item ticked). Each use is audited; speaker lists the remaining count under Hosts, where the owner revokes it.
-
 **Extensions without sites** in `want` (such as `pi-cc-monitor`, `pi-cc-loop`) load at launch without a card, since the owner wrote the template and started it; they last the whole run and are not revocable grants. Everything else, including a hosted model's service, goes to speaker. Always loaded (`/opt/pi/extensions`): pi-loop-police, pi-token-speed, proper-base, pi-subagents (2 children, same VM and policy).
 
 **How grants arrive.** Snapshots from speaker replace the live grants. Sites, secrets and folders apply at once; an `mcp:` or `ext:` grant applies when Pi restarts at its next idle point on the same session (the launch prompt is not replayed), and one message then names new tools, expected tools that did not load, and removals. So a one-shot unattended agent may run its first turn without them: approve unattended launches promptly. After a restart bottle waits up to 60 seconds for Pi to load; if Pi does not stay up the agent goes to `pi-down` with the tail of `/run/pi.err`. Silent from speaker for 30 seconds, bottle drops all its agents' grants until reconnected.
@@ -152,7 +150,7 @@ Each of the first three is a superset of the one before. Writes (`.full`, `ssh:`
 
 ### Guest image
 
-`guest/Dockerfile` has two targets. The default builds a Debian slim system image in four layers: apt packages; mise with Node and uv; Playwright's Chromium (also used by agent-browser); the other tools plus uv's CPython. Every tool comes from [`guest/locally-available-tools.md`](guest/locally-available-tools.md), one line per command with its source and purpose; the build fails if a named command is missing, and the file ships in the image for Pi to read. To add a tool, add a line there. Python is uv only; agent-browser runs Chromium with `--no-sandbox` (the VM is the sandbox) and the system certificate bundle.
+`guest/Dockerfile` has two targets. The default builds a Debian slim system image in four layers: apt packages; mise with Node and uv; Playwright's Chromium (also used by agent-browser); the other tools plus uv's CPython. Every tool comes from [`guest/locally-available-tools.md`](guest/locally-available-tools.md), one line per command with its source and purpose; the build fails if a named command is missing, and a stripped copy (without build tags, package-only lines, or the plumbing section) ships at `/opt/locally-available-tools.md` for Pi to read. To add a tool, add a line there. Python is uv only; agent-browser runs Chromium with `--no-sandbox` (the VM is the sandbox) and the system certificate bundle.
 
 The `pi` target is only the Pi tree: Pi and its extensions in one pnpm project (`guest/pi-package.json`), plus `plugins.manifest`. bottle mounts `piRoot` read-only at `/opt/pi` in every VM, and `/usr/local/bin/pi` links into it; Pi's own state stays in `~/.pi`. A Pi or extension update is `bottle build pi` (no 4 GB `msb load`), then restart agents; `bottle build guest` rebuilds the system image alone, `bottle build` both.
 
@@ -163,6 +161,8 @@ The `pi` target is only the Pi tree: Pi and its extensions in one pnpm project (
 ## Future options
 
 _AI-drafted_
+
+**Standing launch approvals.** Approve the next N identical launches of a template (same host, items, and duration) from one card so repeated runs of a trusted template skip redundant cards, with remaining count and revocation under Hosts.
 
 **Full split of the guest.** Move uv and Python (1.1 GB), Chromium (0.7 GB), the mise tools (0.6 GB) and Pi into separate read-only mounts, leaving a base of about 1.3 GB, for much faster updates. Cost: agents could no longer `uv pip install` into the default venv, `mise use -g` or `npm -g` without a writable overlay.
 
@@ -185,7 +185,7 @@ The guest's only doors are host unix sockets on vsock ports, exposed by `socat` 
 - **Egress proxy** (`HTTP_PROXY`, `HTTPS_PROXY`): one per agent, deciding each request from the live grants. An allowed `site:` goes direct (public IPv4 only). A host bound to a granted `secret:` goes through speaker's proxy as the agent: bottle holds the token, the guest only a placeholder, and the guest trusts speaker's certificate (fetched at launch; a locked speaker fails the launch). bottle never terminates TLS and never sees a secret; if speaker's proxy is unreachable it refuses rather than sending directly. Anything else is 403.
 - **Model door**: counts requests against `maxModelRequests` and logs each call to `model-calls.jsonl`.
 - **Speaker door** (`SPEAKER_URL`): only speaker's agent-facing routes, with the agent's token added by bottle. It refuses the hosted providers' services, so every model call goes through the model door and is counted.
-- **Control channel** for Pi's status reports, and a raw door to speaker's SSH jump server (`ProxyCommand socat - VSOCK-CONNECT:2:<port>`) used by folder mounts, with a throwaway ed25519 key per agent, root-only in the guest.
+- **Control channel** for Pi's status reports, and a raw door to speaker's SSH jump server (`ProxyCommand socat - VSOCK-CONNECT:2:<port>`) used by folder mounts and `ssh:` grants, with a throwaway ed25519 key per agent, root-only in the guest.
 
 ## Archive
 

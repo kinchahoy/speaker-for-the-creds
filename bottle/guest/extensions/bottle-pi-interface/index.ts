@@ -121,6 +121,9 @@ export default async function (pi: ExtensionAPI) {
   /** Speaker's catalog without the model's provider service: bottle holds that grant for the model door, and the agent cannot call it. */
   const fetchCatalog = async (signal?: AbortSignal) => {
     const view = (await call(speaker, "GET", "catalog", undefined, signal)) as CatalogView;
+    if (view.ssh?.[0]?.knownHosts?.line && existsSync("/run/speaker")) {
+      writeFileSync("/run/speaker/known_hosts", `${view.ssh[0].knownHosts.line}\n`);
+    }
     const model = process.env.BOTTLE_MODEL_SERVICE;
     if (!model) return view;
     const keep = (items?: string[]) => items?.filter((item) => serviceOf(item) !== model);
@@ -263,7 +266,9 @@ export default async function (pi: ExtensionAPI) {
       description: toolDescription,
       prepareLoadout,
       parameters: Type.Object({
-        want: Type.Array(Type.String(), { description: "Items, written as in the list an empty want returns." }),
+        want: Type.Array(Type.String(), {
+          description: "Exact item names to request (e.g. 'notes.read', 'site:example.com'), or [] to list held and available items.",
+        }),
         reason: Type.Optional(Type.String({ description: "One sentence for the owner." })),
         duration: Type.Optional(Type.Union(["30m", "1h", "2h", "1d", "30d"].map((v) => Type.Literal(v)))),
       }),

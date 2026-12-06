@@ -2,7 +2,7 @@
 
 <sub>AI-written</sub>
 
-Everything below is installed. Prefer these before installing anything. A missing tool or library comes from a package registry: `uv add` (PyPI) or `pnpm add` (npm).
+Everything below is preinstalled. Preinstalled Python libraries work offline; adding packages with `uv add` (PyPI) or `pnpm add` (npm) needs `site:` grants for their registries.
 
 This file is also the image's install list: `guest/Dockerfile` installs each `(<source> <package>)` and fails the build if a command named in backticks before the line's first `: ` is missing. Sources: `apt` (Debian), `base` (mise, needed before the browser layer), `browser` (mise, with Chromium), `mise`, `uv` (the default Python environment), `image` (shipped in the image's own files).
 
@@ -97,7 +97,7 @@ Write TypeScript and run it with `node file.ts`. Check types with `tsc --noEmit`
 ## Network and sessions
 
 - `curl` (apt curl), `wget` (apt wget): fetch URLs (through bottle's proxy; only granted hosts answer)
-- `speaker` (image speaker): call a speaker service you hold: `speaker [-H 'Name: value'] [METHOD] <service>/<path> [body | @file]` (write paths as they are; it encodes them)
+- `speaker` (image speaker): call a granted speaker service (`speaker [--all] [-H 'Name: value'] [METHOD] <service>/<path> [body | @file]`; `speaker --help`)
 - `tmux` (mise tmux): terminal sessions
 - `ip` (apt iproute2): network interfaces
 

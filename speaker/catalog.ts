@@ -166,34 +166,32 @@ export function offerText(view: ReturnType<typeof catalogView>, base: string) {
   const services = Object.entries(view.services).filter(([, s]) => s.read.state !== 'never' || s.full.state !== 'never')
   const line = ([id, s]: (typeof services)[number]) => `- ${id}${s.about ? `: ${s.about}` : ''}${mark(s.read, s.full)}`
   const secrets = Object.entries(view.secrets) as [string, State & { release?: boolean; hosts?: string[] }][]
-  // Every kind shows, offered or not, so an agent learns what speaker can do even where this owner offers none.
-  const section = (title: string, lines: string[]) => [title, ...(lines.length ? lines : ['- none offered here']), '']
+  const section = (title: string, lines: string[]) => (lines.length ? [title, ...lines, ''] : [])
   return [
     ...section(
       `APIs: ask for <name>.read (or .full to change things) by calling ${base}/<name>/<path> with Speaker-Wait: 60.`,
       services.filter(([, s]) => !s.mcp).map(line),
     ),
     ...section(
-      `MCP servers: ask for <name>.read, then point your MCP client at ${base}/<name> with your header file.`,
+      `MCP servers: ask for <name>.read (or .full) via POST ${base}/_speaker/requests with {"want":["<name>.read"],"reason":"..."}, then point your MCP client at ${base}/<name> with your Authorization header.`,
       services.filter(([, s]) => s.mcp).map(line),
     ),
     ...section(
-      'Tokens for CLIs such as gh and git: ask for secret:<NAME>; speaker swaps the real token in (see Secrets in the help).',
+      `CLI tokens (e.g. gh, git): ask for secret:<NAME> via POST ${base}/_speaker/requests with {"want":["secret:<NAME>"],"reason":"..."}; speaker swaps the real token in via HTTPS_PROXY.`,
       secrets.filter(([, s]) => !s.release).map(([name, s]) => `- ${name}, for ${s.hosts?.join(', ')}${mark(s)}`),
     ),
     ...section(
-      'Values you read once granted: ask for secret:<NAME>.',
+      `Plain secrets (read once granted): ask for secret:<NAME> via POST ${base}/_speaker/requests with {"want":["secret:<NAME>"],"reason":"..."}.`,
       secrets.filter(([, s]) => s.release).map(([name, s]) => `- ${name}${mark(s)}`),
     ),
     ...section(
-      'Websites the owner is signed in to: ask for browser:<site> (see Browser sites in the help).',
+      `Signed-in websites: ask for browser:<site> via POST ${base}/_speaker/requests with {"want":["browser:<site>"],"reason":"..."}.`,
       Object.entries(view.browsers).map(([site, s]) => `- ${site}${s.open ? '' : ' (not open now)'}${mark(s)}`),
     ),
     ...section(
-      'Groups, several items on one approval: ask for group:<name>.',
+      `Groups (several items on one card): ask for group:<name> via POST ${base}/_speaker/requests with {"want":["group:<name>"],"reason":"..."}.`,
       Object.entries(view.groups).map(([name, g]) => `- ${name}${g.description ? `: ${g.description}` : ''}`),
     ),
-    'Commands on a machine (ssh:<target>) and folders (folder:<share>) are not listed: use the name your task gives.',
-    'More may exist: if your task names something, ask for it.',
+    `Unlisted: ssh:<target> and folder:<share>[:rw] — ask via POST ${base}/_speaker/requests with the exact name your task gives.`,
   ].join('\n')
 }

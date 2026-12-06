@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { FIXED_GUIDANCE, piToolNames, type GrantChange } from "../guest/extensions/bottle-pi-interface/reply.ts";
 import { availableModels, modules, type Config } from "./config.ts";
+import { unique } from "./module.ts";
 import type { Guest } from "./sandbox.ts";
 
 /**
@@ -16,7 +17,10 @@ const McpEntry = z
     transport: z.literal("stdio", "only MCP servers that run inside the VM are catalog entries; add remote ones as speaker services"),
     command: z.string().startsWith("/", "an MCP command is an image-local absolute path"),
     args: z.array(z.string()),
-    tools: z.array(z.string().regex(/^[a-z0-9_-]+$/)).min(1),
+    tools: z
+      .array(z.string().regex(/^[a-z0-9_-]+$/))
+      .min(1)
+      .refine(unique, "an MCP catalog entry repeats a tool"),
     write: z.boolean(),
   })
   .strict();
@@ -57,17 +61,7 @@ export const Catalog = z
         .strict(),
     ),
   })
-  .strict()
-  .superRefine((catalog, context) => {
-    for (const [id, entry] of Object.entries(catalog.mcps)) {
-      if (new Set(entry.tools).size !== entry.tools.length)
-        context.addIssue({
-          code: "custom",
-          path: ["mcps", id, "tools"],
-          message: "an MCP catalog entry repeats a tool",
-        });
-    }
-  });
+  .strict();
 
 export type Catalog = z.infer<typeof Catalog>;
 
@@ -106,8 +100,7 @@ const modelsJson = (config: Config) => ({
 
 /** Pi's whole system prompt (SYSTEM.md replaces Pi's default: its own docs, and a tool list the tool declarations repeat),
  * so it goes with every model call. Fixed, so a restart keeps the prompt cache. */
-export const SYSTEM_PROMPT =
-  "You are a coding agent in a disposable VM. Your briefing is the first message; reread /etc/bottle/briefing.md if it is out of view.";
+export const SYSTEM_PROMPT = "You are a coding agent in a disposable VM. Your briefing is the first message (/etc/bottle/briefing.md).";
 
 /**
  * What the agent cannot find out cheaply for itself: where things are, who is there, how access works. Sent once as the
@@ -121,18 +114,18 @@ export const briefing = (agent: { name: string; attended: boolean; prompt?: stri
   return [
     `# Task: ${agent.name}`,
     "",
-    `You run in a disposable micro-VM. ${agent.attended ? "The owner is at this terminal; `ask_user_question` asks them." : "Nobody is at this terminal."}`,
+    `You run in a disposable Linux VM. ${agent.attended ? "The owner is at this terminal; `ask_user_question` asks them." : "Unattended run: nobody is at this terminal."}`,
     "",
-    "- `/work`: scratch. It holds this session and is destroyed when the task closes.",
-    "- `/output`: kept for the owner. `/output/NOTES.md` is where the owner looks for assumptions, blockers and unfinished work.",
-    ...(agent.prompt ? ["- Writing `/output/DONE` (one line on what was delivered) ends the task; the VM is then archived."] : []),
-    "- `/space/<name>`: the owner's read-write folders, which outlive this agent and may be shared with other agents. `/input/<name>`: read-only ones.",
+    "- `/work`: scratch workspace, destroyed when the task closes.",
+    "- `/output`: kept for the owner. Record assumptions, blockers, or unfinished work in `/output/NOTES.md`.",
+    ...(agent.prompt ? ["- `/output/DONE`: write a one-line summary here only as your final step — it immediately closes and archives this VM."] : []),
+    "- `/space/<name>`: persistent read-write folders (may be shared across agents); `/input/<name>`: read-only folders.",
     ...(agent.folders?.includes("/space/current")
-      ? ["- `/space/current` is yours and outlives this agent. `/input/archived-ignore` is the read-only history of every agent."]
+      ? ["- `/space/current`: your persistent folder; `/input/archived-ignore`: read-only history of every agent."]
       : []),
-    "- `/opt/locally-available-tools.md`: what is installed (Python through uv, Node, a browser). Anything else comes from a package registry (`uv add`, `pnpm add`).",
-    "- `/work/.tools/<name>.md`: the full description of a tool whose declaration is one line.",
-    "- `subagents_enable` loads `subagent`: at most 2 children per call, in this VM, with your access, model and model-request budget.",
+    "- `/opt/locally-available-tools.md`: preinstalled CLI, Python (`uv`), Node, and browser tools.",
+    "- `/work/.tools/<name>.md`: full docs for tools with one-line declarations.",
+    "- `subagents_enable`: loads `subagent` (at most 2 children per call, sharing your grants, model, and request cap).",
     "",
     "## Access",
     "",
@@ -157,6 +150,8 @@ const mcpServers = (catalog: Catalog, ids: string[]) =>
     }),
   );
 
+const writeJson = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value, null, 2));
+
 /** Writes the whole trusted guest configuration to a host directory mounted read-only at /etc/bottle. */
 export const writeGuestConfig = (
   directory: string,
@@ -170,15 +165,14 @@ export const writeGuestConfig = (
   rmSync(`${directory}/agent-files`, { recursive: true, force: true });
   // pi-subagents declares only its loader until the agent calls it, whatever the model ("auto" would declare `subagent` at once).
   mkdirSync(`${directory}/agent-files/extensions/subagent`, { recursive: true });
-  writeFileSync(`${directory}/agent-files/extensions/subagent/config.json`, JSON.stringify({ toolActivation: "dynamic" }));
+  writeJson(`${directory}/agent-files/extensions/subagent/config.json`, { toolActivation: "dynamic" });
   if (agent.prompt) writeFileSync(`${directory}/prompt.md`, agent.prompt);
   cpSync(`${import.meta.dirname}/../guest/extensions/bottle-pi-interface`, `${directory}/extensions/bottle-pi-interface`, { recursive: true });
-  const writeJson = (name: string, value: unknown) => writeFileSync(`${directory}/${name}`, JSON.stringify(value, null, 2));
-  writeJson("models.json", modelsJson(config));
+  writeJson(`${directory}/models.json`, modelsJson(config));
   // enabledModels: Pi's startup choice and Ctrl+P cycling offer only the models this bottle configures.
   // subagents.modelScope: pi-subagents refuses any child model but the agent's own.
   // tuiMode regular: Pi's history goes to the terminal's own scrollback, which zmx keeps and replays on attach.
-  writeJson("settings.json", {
+  writeJson(`${directory}/settings.json`, {
     tuiMode: "regular",
     packages: [],
     defaultProjectTrust: "never",
@@ -186,10 +180,10 @@ export const writeGuestConfig = (
     subagents: { modelScope: { enforce: true, strict: true, allow: ["inherit"] } },
   });
   // proper-base is always on for session titles; its proactive subagent delegation is not wanted in a bottle.
-  writeJson("proper-base.json", { proactiveDelegation: false });
+  writeJson(`${directory}/proper-base.json`, { proactiveDelegation: false });
   writeFileSync(`${directory}/SYSTEM.md`, SYSTEM_PROMPT);
   writeFileSync(`${directory}/briefing.md`, briefing(agent, catalog, extIds));
-  writeJson("mcp.json", { mcpServers: mcpServers(catalog, mcpIds) });
+  writeJson(`${directory}/mcp.json`, { mcpServers: mcpServers(catalog, mcpIds) });
 
   const [provider, ...model] = agent.model.split("/");
   // `--tools` filters MCP tools only when it names them, so each granted tool is listed by its Pi name.
@@ -205,7 +199,8 @@ export const writeGuestConfig = (
   // Only a loaded extension's config reaches the guest; pi-launch copies the directory into ~/.pi/agent.
   for (const entry of extensions)
     for (const [name, content] of Object.entries(entry.files ?? {}))
-      writeFileSync(`${directory}/agent-files/${name}`, typeof content === "string" ? content : JSON.stringify(content, null, 2));
+      if (typeof content === "string") writeFileSync(`${directory}/agent-files/${name}`, content);
+      else writeJson(`${directory}/agent-files/${name}`, content);
   const args = [
     "--provider",
     provider,
@@ -238,7 +233,7 @@ export const grantChange = (catalog: Catalog, id: number, before: string[], afte
   return { id, added, removed, tools: { added: tools(added), removed: tools(removed) } };
 };
 
-export const writeGrantChange = (directory: string, change: GrantChange) => writeFileSync(`${directory}/change.json`, JSON.stringify(change, null, 2));
+export const writeGrantChange = (directory: string, change: GrantChange) => writeJson(`${directory}/change.json`, change);
 
 type CommandResult = Awaited<ReturnType<Guest["exec"]>>;
 const checked = async (operation: string, promise: Promise<CommandResult>) => {
@@ -298,8 +293,8 @@ export const pi = {
     await checked("Pi restart", guest.exec(`pkill -x pi; while ${alive}; do sleep 0.1; done; zmx kill pi 2>/dev/null; ${launch}`));
     await settled("Pi restart", guest);
   },
-  /** Pi shuts down on SIGTERM as it does on /quit. */
-  quit: (guest: Guest) => guest.exec("pkill -x pi"),
+  /** Pi shuts down on SIGTERM as it does on /quit, then gets 5 s before SIGKILL. */
+  quit: (guest: Guest) =>
+    guest.exec(`pkill -x pi; i=0; while [ $i -lt 20 ] && ${alive}; do sleep 0.25; i=$((i + 1)); done; ! ${alive} || pkill -9 -x pi || true`),
   running,
-  kill: (guest: Guest) => guest.exec("pkill -9 -x pi || true"),
 };

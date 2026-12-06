@@ -18,7 +18,6 @@ import {
   type Engine,
   type Kind,
   type Refusal as Refused,
-  type Request,
   type Tier,
 } from './engine.ts'
 import { createBrowser } from './browser.ts'
@@ -144,20 +143,6 @@ export const hostSchema = z.object({
   source: z.string(),
   // When it registered (ms).
   registeredAt: z.number(),
-  // The owner's "approve this and the next N launches of <template>": a launch this host files for that template, with
-  // exactly these items asking for `asked`, is granted for `duration` without a card, `left` more times.
-  standing: z
-    .array(
-      z.object({
-        id: idSchema,
-        template: z.string(),
-        items: z.array(z.string()),
-        asked: durationSchema,
-        duration: adminDurationSchema,
-        left: z.number().int().min(1),
-      }),
-    )
-    .default([]),
 })
 const reasonSchema = z.string().trim().min(1).max(500)
 // The identity fields of an agent, in display order. Self-reported ones are display text from the agent or its sandbox
@@ -191,7 +176,6 @@ export const hostAgentSchema = identitySchema.extend({
     .max(50)
     .default([]),
   template: idSchema.optional(),
-  baseline: z.array(itemSchema).max(50).default([]),
 })
 export const requestSchema = z.object({
   want: z.array(itemSchema).min(1).max(50),
@@ -291,9 +275,8 @@ export type Agent = Usage & {
   host?: string
   // Extensions its template gave at launch, as that host reported (see hostAgentSchema).
   launched?: string[]
-  // Launch template id and its configured want list (items and group:* refs), as that host reported.
+  // Launch template id, as that host reported.
   template?: string
-  baseline?: string[]
   sshKey?: string
   createdAt: number
   lastSeen: number
@@ -397,8 +380,8 @@ export const invalid = (message: string, accepted?: string[], status: 400 | 404 
 
 export async function createCore(config: ReturnType<typeof readConfig>) {
   const dataDir = resolve(config.DATA_DIR)
-  const skill = await readFile(new URL('./access-and-creds/SKILL.md', import.meta.url), 'utf8')
-  const enroll = await readFile(new URL('./access-and-creds/enroll.sh', import.meta.url), 'utf8')
+  const skill = await readFile(new URL('./speaker-creds/SKILL.md', import.meta.url), 'utf8')
+  const enroll = await readFile(new URL('./speaker-creds/enroll.sh', import.meta.url), 'utf8')
   await mkdir(dataDir, { recursive: true, mode: 0o700 })
   const file = (name: string) => join(dataDir, name)
   // config.json: everything the owner set up except the values (services, groups, what each secret may reach), so it
@@ -454,7 +437,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     vault.state === 'unlocked'
       ? undefined
       : vault.state === 'unset'
-        ? { message: 'Speaker has no owner password yet', tell_user: `The owner sets one at ${base}/admin` }
+        ? { message: 'Speaker has no owner password yet', tell_user: `Set an owner password at ${base}/admin` }
         : { message: 'Speaker is locked', tell_user: `Speaker restarted: sign in at ${base}/admin to unlock` }
   // A service's key, or '' for a keyless service; undefined when a keyed service has none yet.
   // A service's key is its own, or that of the wider service it names in auth.secret, which it must sit inside.
@@ -1004,50 +987,6 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     },
   })
   const askHost = (id: string) => engine.request('host', id, [hostItem(id)], { reason: '', duration: 'permanent' })
-  // A request's items as one sorted string, for comparing a launch with a standing approval.
-  const itemSet = (request: Request) =>
-    request.approvals
-      .map((id) => engine.approvals.get(id)?.item)
-      .sort()
-      .join('\n')
-  const launchHost = (request: Request) => (request.template ? hostOf(agentById(request.subject) ?? {}) : undefined)
-  const addStanding = (request: Request, duration: z.infer<typeof adminDurationSchema>, left: number) => {
-    const host = launchHost(request)
-    if (!host)
-      throw new HTTPException(409, { message: "Only a sandbox host's template launch can approve later launches" })
-    const standing = {
-      id: rid(),
-      template: request.template as string,
-      items: itemSet(request).split('\n'),
-      asked: request.duration as z.infer<typeof durationSchema>,
-      duration,
-      left,
-    }
-    host.standing.push(standing)
-    saveHosts()
-    audit('standing_created', { host: host.id, ...standing })
-  }
-  // Decides a launch request at once when one of its host's standing approvals matches it exactly; each use is one fewer.
-  const useStanding = async (request: Request) => {
-    const host = launchHost(request)
-    const standing = host?.standing.find(
-      (s) => s.template === request.template && s.asked === request.duration && s.items.join('\n') === itemSet(request),
-    )
-    if (!host || !standing || engine.statusOf(request) !== 'pending') return
-    request.standing = standing.id
-    standing.left--
-    host.standing = host.standing.filter((s) => s.left > 0)
-    saveHosts()
-    const pending = engine.outcomeOf(request).pending
-    await engine.decide(request.id, pending, pending, standing.duration)
-  }
-  const revokeStanding = (id: string) => {
-    const host = [...hosts.values()].find((h) => h.standing.some((s) => s.id === id))
-    if (!host) throw new HTTPException(404, { message: 'Standing approval not found' })
-    host.standing = host.standing.filter((s) => s.id !== id)
-    saveHosts()
-    audit('standing_revoked', { host: host.id, standing: id })
-  }
   const registerHost = (host: Host) => {
     hosts.set(host.id, host)
     askHost(host.id)
@@ -1287,7 +1226,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       if (notice) throw new Refusal(503, `${notice.message}. ${notice.tell_user}`)
       const found = resolveAgent(token, source)
       if ('agent' in found) return { agent: found.agent.id }
-      if (found.refused === 'revoked') throw new Refusal(403, 'The owner revoked this agent. Stop and tell the user')
+      if (found.refused === 'revoked') throw new Refusal(403, 'The owner revoked this agent. Stop and tell the owner')
       throw new Refusal(407, 'Unknown token or address. Enroll again (read "Set up" in GET /_speaker/help)')
     },
     secrets: secretGrants,
@@ -1376,9 +1315,6 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     applyCredential,
     hostGrant,
     registerHost,
-    addStanding,
-    useStanding,
-    revokeStanding,
     ownerConfig,
     saveConfig,
     sourceOf,

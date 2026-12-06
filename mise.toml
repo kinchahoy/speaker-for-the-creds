@@ -25,16 +25,20 @@ raw = true
 run = "node init.ts"
 
 [tasks.check]
-description = "Typecheck, lint (oxlint), and format-check (oxfmt) both packages"
-run = "pnpm --recursive exec sh -c 'tsc --noEmit && oxlint && oxfmt --check'"
+description = "Typecheck, lint (oxlint), and format-check (oxfmt) both packages and Herdr mod"
+run = "pnpm --recursive exec sh -c 'tsc --noEmit && oxlint && oxfmt --check' && bottle/node_modules/.bin/oxlint -c bottle/.oxlintrc.json herdr/mods/speaker/main.ts && bottle/node_modules/.bin/oxfmt -c bottle/.oxfmtrc.json --check herdr/mods/speaker/main.ts herdr/mods/speaker/main.js"
 
 [tasks.ci]
 description = "Typecheck, lint, and test both packages"
 depends = ["check", "test"]
 
 [tasks.format]
-description = "Format both packages with oxfmt"
-run = "pnpm --recursive exec oxfmt"
+description = "Format both packages and Herdr mod with oxfmt"
+run = "pnpm --recursive exec oxfmt && bottle/node_modules/.bin/oxfmt -c bottle/.oxfmtrc.json herdr/mods/speaker/main.ts herdr/mods/speaker/main.js"
+
+[tasks."herdr:build"]
+description = "Strip TypeScript types from herdr/mods/speaker/main.ts into main.js"
+run = """node -e 'import { readFileSync, writeFileSync } from "node:fs"; import { stripTypeScriptTypes } from "node:module"; writeFileSync("herdr/mods/speaker/main.js", stripTypeScriptTypes(readFileSync("herdr/mods/speaker/main.ts", "utf8")));' && bottle/node_modules/.bin/oxfmt -c bottle/.oxfmtrc.json herdr/mods/speaker/main.ts herdr/mods/speaker/main.js"""
 
 [tasks.test]
 description = "Run both packages' tests"

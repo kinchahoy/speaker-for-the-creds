@@ -6,7 +6,7 @@ export type CatalogView = {
   secrets?: Record<string, { state?: string; hosts: string[]; environment?: Record<string, string>; git?: string; release?: unknown }>;
   services?: Record<string, { mcp?: boolean; read?: State; full?: State; about?: string }>;
   groups?: Record<string, { items: string[]; description?: string }>;
-  ssh?: { item: string; commands: string[] }[];
+  ssh?: { item: string; commands: string[]; knownHosts?: { line: string } }[];
   grants?: { item: string; applying?: boolean; expiresAt?: string | null }[];
   extensions?: Record<string, { tools: string[]; state?: string; description?: string }>;
   mcp?: Record<string, { tools: string[]; state?: string }>;
@@ -18,17 +18,22 @@ export type Decision = { status: string; granted?: string[]; applying?: string[]
 
 /** Sent once, in the briefing ("Access"). */
 export const FIXED_GUIDANCE = [
-  "`request_capability` asks the owner for access you do not hold. It returns at once; the decision, and any later change to your access, arrives as a message starting `[speaker]`.",
-  "`speaker [-H 'Name: value'] [METHOD] <service>/<path> [body | @file]` calls a service you hold. It encodes the path as written.",
-  "Calling a service you do not hold also files a request with the owner. A website you do not hold answers 403 at the proxy.",
+  "`request_capability` asks the owner for capabilities (access grants) you lack and returns at once; decisions and grant changes arrive as `[speaker]` messages.",
+  "`speaker [--all] [-H 'Name: value'] [METHOD] <service>/<path> [body | @file]` calls a granted service (auto-encoding paths).",
+  "Unapproved websites answer 403 at the proxy (`site:<hostname>` opens one). Calling an ungranted service also files a request.",
 ].join("\n");
 
 /** Sent with every model call, so it stays short and fixed (the prompt cache survives grant changes). The lists come back when `want` is empty. */
 export const toolDescription =
-  "Ask the owner for access: a website (site:<hostname>), service, secret, folder, SSH target or extension. Returns at once; the decision arrives as a `[speaker]` message. An empty `want` lists what you hold, what is waiting and what you can ask for.";
+  "Ask the owner for capabilities (`site:<hostname>`, `<service>.read`, `<service>.full`, `secret:<NAME>`, `browser:<site>`, `folder:<share>[:rw]`, `ssh:<target>`, `ext:<id>`, `mcp:<id>`, `group:<name>`). Returns at once; the decision arrives as `[speaker]`. Pass `want: []` to list held, pending, and available items.";
+
+/** Rewrite speaker's generic ssh command template for the VM's /run/speaker paths and SSH config. */
+export const bottleSsh = (command: string) =>
+  command.replace("<known_hosts>", "/run/speaker/known_hosts").replace("<key>", "/run/speaker/ssh_key").replace(/^ssh /, "ssh -F /run/speaker/ssh_config ");
 
 /** A logged-in browser site's first command; its refs feed click, fill and type. */
-const browse = (site: string) => `speaker POST _speaker/browser/${site} '{"args":["snapshot","-i"]}', then click|fill|type|press <ref>`;
+const browse = (site: string) =>
+  `speaker POST _speaker/browser/${site} '{"args":["snapshot","-i"]}', then '{"args":["click","@e1"]}' (or fill, type, press, open, screenshot)`;
 
 /** One line per thing the agent holds, each with the exact way to use it. */
 export const accessBlock = (catalog: CatalogView) => {
@@ -40,7 +45,9 @@ export const accessBlock = (catalog: CatalogView) => {
         [
           name,
           rw ? "rw" : "r",
-          mcp ? `MCP: POST $SPEAKER_URL/${name} (JSON-RPC)` : `speaker ${rw ? "<METHOD> " : ""}${name}/<path>${rw ? " [json-body]" : ""}`,
+          mcp
+            ? `speaker POST ${name} '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`
+            : `speaker ${rw ? "<METHOD> " : ""}${name}/<path>${rw ? " [json-body]" : ""}`,
         ],
       ];
     }),
@@ -51,7 +58,7 @@ export const accessBlock = (catalog: CatalogView) => {
       if (kind === "ext" || kind === "mcp") return [[item, "tools", (kind === "ext" ? catalog.extensions : catalog.mcp)?.[ref!]?.tools.join(", ") ?? ""]];
       return [];
     }),
-    ...(catalog.ssh ?? []).map(({ item, commands }) => [item, "ssh", commands[0] ?? ""]),
+    ...(catalog.ssh ?? []).map(({ item, commands }) => [item, "ssh", commands[0] ? bottleSsh(commands[0]) : ""]),
     ...Object.entries(catalog.browsers ?? {}).flatMap(([name, { state, open }]) =>
       state === "granted" ? [[`browser:${name}`, "browser", `${browse(name)}${open ? "" : " (not open yet: the owner opens it)"}`]] : [],
     ),
@@ -62,7 +69,9 @@ export const accessBlock = (catalog: CatalogView) => {
         [
           `secret:${name}`,
           "secret",
-          secret.release ? `curl -s $SPEAKER_URL/_speaker/secrets/${name}` : `${variable}=${value} <command> (only for ${secret.hosts.join(", ")})`,
+          secret.release
+            ? `speaker _speaker/secrets/${name}`
+            : `${variable}=${value} <command> (for ${secret.hosts.join(", ")})${secret.git ? ` · ${secret.git}` : ""}`,
         ],
       ];
     }),
@@ -80,8 +89,8 @@ export const askList = (catalog: CatalogView) => {
   const ask = (state?: { state?: string }) => state && state.state !== "granted" && state.state !== "never";
   const rows = [
     ...Object.entries(catalog.services ?? {}).flatMap(([name, { read, full, about }]) => {
-      const modes = [ask(read) && ".read", ask(full) && ".full"].filter(Boolean);
-      return modes.length ? [[`${name}${modes.join("|")}`, about ?? ""]] : [];
+      const items = [ask(read) && `${name}.read`, ask(full) && `${name}.full`].filter(Boolean);
+      return items.length ? [[items.join(" or "), about ?? ""]] : [];
     }),
     ...Object.entries(catalog.groups ?? {}).map(([name, group]) => [
       `group:${name}`,
@@ -91,8 +100,9 @@ export const askList = (catalog: CatalogView) => {
     ...Object.entries(catalog.extensions ?? {}).flatMap(([name, entry]) => (ask(entry) ? [[`ext:${name}`, entry.description ?? ""]] : [])),
     ...Object.entries(catalog.mcp ?? {}).flatMap(([name, entry]) => (ask(entry) ? [[`mcp:${name}`, entry.tools.join(", ")]] : [])),
     ...Object.entries(catalog.browsers ?? {}).flatMap(([name, entry]) => (ask(entry) ? [[`browser:${name}`, "a website the owner signed in to"]] : [])),
-    ["site:<hostname>", "a website"],
-    ["folder:<name>[:rw], ssh:<target>", "by the name your task gives"],
+    ["site:<hostname>", "HTTPS/HTTP access to a host (or *.domain)"],
+    ["folder:<share> or folder:<share>:rw", "mount a named shared folder at /input/<share> or /space/<share>"],
+    ["ssh:<target>", "run commands on a named SSH host"],
   ];
   return rows.map(([item, about]) => (about ? `${item}: ${about}` : item)).join("\n");
 };
@@ -145,13 +155,10 @@ export const grantedLine = (granted: string, catalog: CatalogView, expiresAt?: s
   if (item.startsWith("secret:")) {
     const secret = catalog.secrets?.[item.slice(7)];
     if (!secret) throw new Error(`speaker's catalog does not show ${item} as granted`);
-    if (secret.release) return `${head}. Read it with: curl -s $SPEAKER_URL/_speaker/secrets/${item.slice(7)}. Do not print it or save it to a file.`;
+    if (secret.release) return `${head}. Read it with: speaker _speaker/secrets/${item.slice(7)} (keep the value out of files and output).`;
     const [name, value] = Object.entries(secret.environment ?? {})[0] ?? [];
     if (!name || !value) throw new Error(`speaker's catalog gives no variable for ${item}`);
-    return (
-      `${head}. Use it as ${name}=${value} <command>. That value is a stand-in: speaker swaps in the real token when the ` +
-      `request leaves, and only for ${secret.hosts.join(" and ")}.${secret.git ? ` ${secret.git}` : ""}`
-    );
+    return `${head}. Run commands as ${name}=${value} <command> (speaker swaps in the real token for ${secret.hosts.join(" and ")}).${secret.git ? ` ${secret.git}` : ""}`;
   }
   if (item.startsWith("folder:")) {
     const [, share, mode] = item.split(":");
@@ -161,7 +168,7 @@ export const grantedLine = (granted: string, catalog: CatalogView, expiresAt?: s
   }
   if (item.startsWith("ssh:")) {
     const commands = catalog.ssh?.find((entry) => entry.item === item)?.commands ?? [];
-    return `${head}. Run commands with: ${commands[0] ?? "(speaker gave no command line)"}`;
+    return `${head}. Run commands with: ${commands[0] ? bottleSsh(commands[0]) : "(speaker gave no command line)"}`;
   }
   if (needsRestart(item)) {
     const tools = piToolNames(item, catalog).join(", ") || "its tools";
@@ -171,8 +178,8 @@ export const grantedLine = (granted: string, catalog: CatalogView, expiresAt?: s
   if (/\.(read|full)$/.test(item)) {
     const service = item.replace(/\.(read|full)$/, "");
     const how = catalog.services?.[service]?.mcp
-      ? `It is an MCP server. Send JSON-RPC with POST to $SPEAKER_URL/${service}: first initialize, then tools/list, then tools/call.`
-      : `Call it with: speaker <METHOD> ${service}/<path> [json-body]`;
+      ? `It is an MCP server: speaker POST ${service} '{"jsonrpc":"2.0","id":1,"method":"initialize",...}', then tools/list and tools/call.`
+      : `Call it with: speaker ${item.endsWith(".full") ? "[METHOD] " : ""}${service}/<path>${item.endsWith(".full") ? " [json-body]" : ""}`;
     return `${head}. ${how}${help ? `\n${help}` : ""}`;
   }
   return `${head}.`;

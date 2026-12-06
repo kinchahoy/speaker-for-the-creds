@@ -34,6 +34,8 @@ Agents get real work done in proportion to what they can reach, and the same rea
 
 The parts: [speaker](speaker/README.md) (keys, `/admin`, the proxies, grants, and its [security model](speaker/README.md#security-model-and-design)); [bottle](bottle/README.md) (the Pi coding agent in [microsandbox](https://github.com/superradcompany/microsandbox) micro-VMs); and an optional Herdr mod (`herdr/mods/speaker`) with the live inbox in the owner's terminal.
 
+Names follow where they appear: discovery surfaces (such as the `speaker-creds` skill) include `-creds` so harnesses do not mistake speaker for audio tools, while wire paths, headers and the in-VM `speaker` command stay short. Host docs say **bottle**, guest prompts say **disposable Linux VM** so the model knows its runtime, and the VM's grant tool is `request_capability` so smaller models do not confuse capability grants with HTTP requests.
+
 Known limit: speaker bounds *when* and *where* an agent may act, not *what* it does inside an active grant. Mixing untrusted web input with private reads or write access still leaves prompt injection and data exfiltration open; keep sensitive grants narrow, short and away from public web egress.
 
 ## Try it in two minutes
@@ -58,7 +60,7 @@ curl -s -H "$H" $SPEAKER_URL/demo/check            # open read: "credential":"ac
 curl -s -H "$H" -H 'Speaker-Wait: 60' --max-time 70 -d '{}' $SPEAKER_URL/demo/note
 ```
 
-The write pauses and a card appears in `/admin`. Approve it and the call finishes; revoke the grant and the next write fails again. Any agent with `curl` does the same after reading `$SPEAKER_URL/`.
+The write pauses and a card appears in `/admin`. Approve it and the call finishes; revoke the grant and the next write fails again. Any agent with `curl` does the same after reading `$SPEAKER_URL/`. Direct agents use standard HTTP with client-hashed `tokenHash` (or `enroll.sh`) rather than a custom CLI, so any POSIX shell, WASM, Python, JS, or PowerShell agent can call `$SPEAKER_URL/` directly with no setup.
 
 ## What works today
 
@@ -69,7 +71,7 @@ _AI-drafted_
 | Approve, deny, extend, or revoke access in real time | Done | `/admin` (live updates), plus the Herdr mod. |
 | Approve from a phone | Done | `/admin` installs as an iOS Home Screen PWA with Web Push alerts. |
 | Approve from the terminal | Done | The Herdr mod (`herdr/mods/speaker`): sidebar, inbox window, agent list, launch. |
-| Start a sandboxed agent from a template | Done | `sealed`, `builder`, `trusted`, `cron`; one card, optionally for the template's next 10 launches. |
+| Start a sandboxed agent from a template | Done | `sealed`, `builder`, `trusted`, `cron`; one card. |
 | Use an API or MCP server without seeing its key | Done | Read and write are separate grants. |
 | Use a token (such as GitHub's) without seeing it | Done | Speaker's proxy swaps a placeholder for the real token, only for allowed hosts. |
 | Run SSH commands or mount a folder, scoped and revocable | Done | Through speaker's SSH/SFTP jump server. |
