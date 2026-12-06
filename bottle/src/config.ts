@@ -41,7 +41,7 @@ const ConfigFile = z
     agentSpace: z.string().optional(),
     // The guest's model endpoint, a name only the VM resolves; the model door behind it serves every model source.
     modelHost: z.hostname().refine((value) => value === value.toLowerCase(), "modelHost must be lowercase"),
-    // The modules this bottle runs, in hook order, each with its own options: see src/modules/.
+    // The modules this bottle runs, each with its own options: see src/modules/. Parsing puts them in moduleSchemas order.
     modules: z
       .object(
         Object.fromEntries(Object.entries(moduleSchemas).map(([name, module]) => [name, module.schema.optional()])) as {
@@ -86,7 +86,7 @@ const assertDirectory = (label: string, path: string) => {
 };
 
 const loaded = new WeakMap<Config, { sources: ModelSource[]; hooks: Hookable<Hooks> }>();
-/** The modules config.json turns on, built once per config: their model sources and their hooks, in config order. */
+/** The modules config.json turns on, built once per config: their model sources and their hooks, in moduleSchemas order. */
 export const modules = (config: Config) => {
   if (!loaded.has(config)) {
     const built = Object.entries(config.modules).map(([name, options]) =>

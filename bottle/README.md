@@ -37,12 +37,12 @@ Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME` (short: 
 | `piRoot` | Existing absolute directory holding the Pi tree (`bottle build pi` writes it; see Guest image). bottle mounts it read-only at `/opt/pi` in every VM and reads `plugins.manifest` from it. |
 | `agentSpace` | Optional folder holding each agent's persistent space; see Folders under Templates and grants. |
 | `modelHost` | The name the VM reaches every model at (`model.internal`); the model door behind it serves each model source. |
-| `modules` | The optional parts this bottle runs, one block each, in hook order; a module is on when its block is there. See Modules. |
+| `modules` | The optional parts this bottle runs, one block each; a module is on when its block is there. See Modules. |
 | `templates` | Launch templates; see below. |
 
 ### Modules
 
-Each module is one file in `src/modules/`. It can add a model source (the models it offers, Pi's provider entry, where the model door sends its calls, the speaker grant a model needs) and hook lifecycle points: `service:start|stop`, `agent:launch:before|after`, `agent:archive:before|after` and, in the CLI, `client:detached`. A `before` hook that throws stops the action. Hooks run through [hookable](https://github.com/unjs/hookable).
+Each module is one file in `src/modules/`. It can add a model source (the models it offers, Pi's provider entry, where the model door sends its calls, the speaker grant a model needs) and hook lifecycle points: `service:start|stop`, `agent:launch:before|after`, `agent:archive:before|after` and, in the CLI, `client:detached`. A `before` hook that throws stops the action. Hooks run through [hookable](https://github.com/unjs/hookable). Modules always run in one fixed order, whatever the order in `config.json`: hosted-models, local-model, local-llama, herdr, transcript-export.
 
 | Module | Options | What it does |
 | --- | --- | --- |
@@ -124,7 +124,7 @@ _AI-drafted_
 | `trusted` | Plus `parallel-search.read`. |
 | `cron` | The agent space, loop extensions and `research`, asked for 30 days. Up to 168 hours, 3000 model requests. |
 
-Each of the first three is a superset of the one before. Writes (`.full`, `ssh:`, write tokens) are in no template; the agent asks mid-run. `bottle run` defaults to `builder`. Model: `-m`, then the template's `model`, then the first configured.
+Each of the first three is a superset of the one before. Writes (`.full`, `ssh:`, write tokens) are in no template; the agent asks mid-run. `bottle run` defaults to `builder`. Model: `-m`, then the template's `model`, then the first model in module order (see Modules: hosted models before local ones; `init` sets each template's `model` to the local model it was given).
 
 **Folders.** Every folder besides the agent space is a speaker share: speaker holds the access, bottle none. `bottle run -f <share>[:rw]` (repeatable; Extra folders in the Herdr mod) adds `folder:<share>` to the launch card, and a template asks for one with `folder:<share>` in `want`. Once granted, bottle (not Pi) mounts it over `sshfs` through speaker's jump server: read-only at `/input/<share>` (with `-o ro` as a second guard), `:rw` at `/space/<share>`, unmounted when the grant ends. A grant exposes the whole share; every file operation is audited. Shares are defined in speaker's Setup ([SSH and folders](../speaker/README.md#ssh-and-folders)). **Agent space.** With `agentSpace` set (the example: `~/agent-space`), every agent gets `<agentSpace>/<agent name, slugged>` (made at launch) read-write at `/space/current`, and the whole `agentSpace` read-only at `/input/archived-ignore`; its briefing says to keep its work and state in `current` and to read `archived-ignore` only when clearly needed. The folder follows the launch name (`--name`, else the template id), so relaunching an agent by the same name gives it its state back. Every agent can read every other agent's folder.
 

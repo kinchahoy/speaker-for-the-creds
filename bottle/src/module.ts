@@ -13,7 +13,7 @@ export const note = (live: { events: { at: string; text: string }[] }, text: str
 
 export type Module = { models?: ModelSource; hooks?: Partial<Hooks> };
 
-/** Lifecycle points a module can hook. A `before` hook that throws stops the action; hooks run in config.json order. */
+/** Lifecycle points a module can hook. A `before` hook that throws stops the action; hooks run in moduleSchemas order (config.ts), whatever the order in config.json. */
 export type Hooks = {
   "service:start": () => void | Promise<void>;
   "service:stop": () => void | Promise<void>;
