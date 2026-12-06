@@ -171,7 +171,6 @@ export default class Speaker extends View {
   templates;
   models;
   localModel;
-  switchingModel;
   highlight;
   chosen;
   seen;
@@ -443,34 +442,6 @@ export default class Speaker extends View {
       }
       setShared("speaker.settings", next);
       this.loadTemplates(cx);
-    });
-  }
-
-  switchLocalModel(cx, model) {
-    if (this.switchingModel) return;
-    this.switchingModel = model;
-    cx.notify();
-    this.act(cx, async (cx) => {
-      try {
-        const bottle = settings()?.bottle || (machine() ? "bottle" : "http://127.0.0.1:7001");
-        if (bottle.startsWith("http")) {
-          const res = await fetch(`${bottle}/api/local-model`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ model }),
-          });
-          if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            throw new Error(body.message || `bottle answered ${res.status}`);
-          }
-          this.localModel = await res.json();
-        } else {
-          this.localModel = JSON.parse((await must("bottle", ["model", model, "--json"], machine())).stdout);
-        }
-        this.loadTemplates(cx);
-      } finally {
-        this.switchingModel = undefined;
-      }
     });
   }
 
@@ -1223,41 +1194,52 @@ export default class Speaker extends View {
         .when(ready && this.agents.length > 0, (el) => el.child(heading(`Current agents (${this.agents.length})`)).children(this.agents.map(agent)))
         .when(ready && Boolean(this.localModel), (el) => {
           const lm = this.localModel;
-          const locked = Boolean(lm.lockReason);
-          const status = this.switchingModel ? `loading ${this.switchingModel}…` : !lm.up ? "down" : lm.active ? `${lm.active} · loaded` : "none loaded";
-          return el.child(
-            v_flex()
-              .mt(6)
-              .p(10)
-              .gap(7)
-              .rounded(9)
-              .border_1()
-              .border_color(t.border)
-              .bg(t.surface)
-              .child(
-                h_flex()
-                  .justify_between()
-                  .items_center()
-                  .child(div().text_size(12).font_semibold().child("Local model"))
-                  .child(
-                    div()
-                      .text_size(11.5)
-                      .text_color(!lm.up ? t.blocked : t.muted)
-                      .child(status),
-                  ),
-              )
-              .child(
-                chips(
-                  "lm",
-                  lm.models.map((m) => [m.id, m.status === "loading" ? `${m.id}…` : m.id, !this.switchingModel && (!locked || m.id === lm.active)]),
-                  lm.active,
-                  (m, cx) => {
-                    if (m !== lm.active) this.switchLocalModel(cx, m);
-                  },
+          const loading = lm.models.some((m) => m.status === "loading");
+          const active = Boolean(lm.inferencing || loading);
+          const color = !lm.up ? t.blocked : active ? t.working : lm.active ? t.done : t.dim;
+          const stateText = !lm.up ? "down" : loading ? "loading" : lm.inferencing ? "inferencing" : lm.active ? "idle" : "no model";
+          const serverRow = h_flex()
+            .gap(8)
+            .px(10)
+            .py(7)
+            .rounded(8)
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface)
+            .items_center()
+            .child(
+              h_flex()
+                .gap(6)
+                .items_center()
+                .flex_1()
+                .min_w(0)
+                .child(svg("mods/workspace-chrome/server.svg").size(13).text_color(t.muted).flex_none())
+                .child(
+                  div()
+                    .truncate()
+                    .text_size(12)
+                    .font_medium()
+                    .child(lm.upstream ?? "local"),
                 ),
-              )
-              .when(locked, (box) => box.child(note(`Locked · ${lm.lockReason}`, t.muted))),
-          );
+            )
+            .child(
+              h_flex()
+                .gap(6)
+                .items_center()
+                .flex_none()
+                .when(Boolean(lm.active), (box) => box.child(div().text_size(11.5).text_color(t.foreground).child(lm.active)))
+                .child(active ? svg("mods/workspace-chrome/spinner.svg").size(11).spin(900).text_color(color) : div().size(7).rounded(99).bg(color))
+                .child(
+                  div()
+                    .text_size(11.5)
+                    .text_color(active || !lm.up ? color : t.muted)
+                    .child(stateText),
+                ),
+            );
+          return el
+            .child(heading("Local servers"))
+            .child(serverRow)
+            .when(Boolean(lm.lockReason), (box) => box.child(note(`Locked · ${lm.lockReason}`, t.dim)));
         })
         .when(ready && this.finished.length > 0, (el) =>
           el.child(disclosure("finished", `Recently finished (${this.finished.length})`, () => v_flex().children(this.finished.map(finishedRow)))),

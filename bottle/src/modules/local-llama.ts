@@ -38,11 +38,11 @@ export default defineModule({
       let rows: LlamaModelRow[];
       try {
         const res = await fetch(`${base}/models`, { signal: AbortSignal.timeout(2_000) });
-        if (!res.ok) return { up: false, models: fallback() };
+        if (!res.ok) return { up: false, upstream: options.upstream, models: fallback() };
         const body = (await res.json()) as { data?: LlamaModelRow[] };
         rows = Array.isArray(body.data) ? body.data : [];
       } catch {
-        return { up: false, models: fallback() };
+        return { up: false, upstream: options.upstream, models: fallback() };
       }
 
       const presets = rows.some((row) => row.source === "preset") ? rows.filter((row) => row.source === "preset") : rows;
@@ -59,7 +59,8 @@ export default defineModule({
       const activeRequests = activeRow?.status?.active_requests ?? 0;
       const idleMs = typeof activeRow?.status?.idle_ms === "number" ? activeRow.status.idle_ms : undefined;
 
-      let busy = activeRequests > 0;
+      let inferencing = activeRequests > 0;
+      let busy = inferencing;
       let busyReason = activeRequests > 0 ? `serving ${activeRequests} request${activeRequests > 1 ? "s" : ""} on ${activeEntry?.id}` : undefined;
       if (!busy && activeEntry?.status === "loaded") {
         try {
@@ -67,6 +68,7 @@ export default defineModule({
           if (slotsRes.ok) {
             const slots = (await slotsRes.json()) as LlamaSlot[];
             if (Array.isArray(slots) && slots.some((slot) => slot.is_processing === true)) {
+              inferencing = true;
               busy = true;
               busyReason = `serving a request on ${activeEntry.id}`;
             }
@@ -82,7 +84,9 @@ export default defineModule({
 
       return {
         up: true,
+        upstream: options.upstream,
         ...(activeEntry && { active: activeEntry.id }),
+        inferencing,
         busy,
         ...(busyReason && { busyReason }),
         ...(idleMs !== undefined && { idleMs }),
