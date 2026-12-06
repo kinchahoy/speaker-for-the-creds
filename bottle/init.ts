@@ -174,7 +174,7 @@ export async function initBottle(flags: BottleFlags) {
       "  2. mise run bottle register   registers this machine with speaker (speaker must be running and signed in)",
       `  3. approve the sandbox host at ${speakerUrl}/admin (register prints the link)`,
       `  4. mise run bottle run${model ? "" : " -m openrouter/<model>"} "<prompt>"   bottle starts on demand and stops 10 minutes after its last agent`,
-      `The agent works in a VM; what it writes to /output lands in ${outputRoot}/<date>--<template>--<id>/artifacts.`,
+      `The agent works in a VM; its /output is ${outputRoot}/<date>--<template>--<id>/artifacts on this machine.`,
       "A run with a prompt ends when the agent writes /output/DONE; one without waits for `mise run bottle stop`.",
     ].join("\n"),
   );

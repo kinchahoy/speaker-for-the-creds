@@ -227,7 +227,7 @@ program
     if (detach) console.log(`  Attach:  ${attachCommand(id)}`);
     // Many owners meet /output and DONE here first: say where the files land and what ends the run.
     console.log(
-      `  Files:   ${join(config.outputRoot, outputDir, "artifacts")} (the VM's /output, copied here ${prompt ? "when the agent writes /output/DONE to say it is finished" : "on bottle stop"})`,
+      `  Files:   ${join(config.outputRoot, outputDir, "artifacts")} (the VM's /output, live)${prompt ? "; the agent writes /output/DONE when finished, and bottle then archives the run" : ""}`,
     );
     if (detach) return void (await modules(config).hooks.callHook("client:detached", id, config.outputRoot));
     while (agent?.state === "awaiting-grant") {
