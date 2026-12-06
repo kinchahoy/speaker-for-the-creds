@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import { StatusError } from "../grants.ts";
 import { defineModule, type LocalModelStatus, type ModelSwitchState } from "../module.ts";
@@ -98,26 +99,37 @@ export default defineModule({
         throw new StatusError(400, `unknown llama preset "${model}"${names ? `; available: ${names}` : ""}`);
       }
       if (target.status === "loaded") return;
-      if (current.busy && !opts?.force)
-        throw new StatusError(409, `${current.busyReason ?? `local llama server is busy on ${current.active}`}; wait or pass --force`);
+      if (target.status !== "loading") {
+        if (current.busy && !opts?.force)
+          throw new StatusError(409, `${current.busyReason ?? `local llama server is busy on ${current.active}`}; wait or pass --force`);
 
-      const res = await fetch(`${base}/models/load`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model }),
-        signal: AbortSignal.timeout(120_000),
-      }).catch((error: Error) => {
-        throw new StatusError(502, `could not reach llama server ${options.upstream}: ${error.message}`);
-      });
-      if (!res.ok) {
-        const text = (await res.text()).trim();
-        let message = text;
-        try {
-          const parsed = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
-          message = (typeof parsed.error === "string" ? parsed.error : parsed.error?.message) ?? parsed.message ?? text;
-        } catch {}
-        throw new StatusError(res.status === 404 ? 404 : 502, message || `llama server answered ${res.status}`);
+        const res = await fetch(`${base}/models/load`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model }),
+          signal: AbortSignal.timeout(30_000),
+        }).catch((error: Error) => {
+          throw new StatusError(502, `could not reach llama server ${options.upstream}: ${error.message}`);
+        });
+        if (!res.ok) {
+          const text = (await res.text()).trim();
+          let message = text;
+          try {
+            const parsed = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
+            message = (typeof parsed.error === "string" ? parsed.error : parsed.error?.message) ?? parsed.message ?? text;
+          } catch {}
+          throw new StatusError(res.status === 404 ? 404 : 502, message || `llama server answered ${res.status}`);
+        }
       }
+
+      // POST /models/load spawns the child asynchronously; wait until llama-server reports it loaded.
+      for (const deadline = Date.now() + 120_000; Date.now() < deadline; await sleep(1_000)) {
+        const next = await status();
+        const entry = next.models.find((m) => m.id === model);
+        if (entry?.status === "loaded") return;
+        if (!next.up || entry?.status === "unloaded") throw new StatusError(502, `llama server failed to load "${model}"`);
+      }
+      throw new StatusError(502, `timed out waiting for llama server to load "${model}"`);
     };
 
     return {
@@ -125,7 +137,12 @@ export default defineModule({
         ...modelSource,
         switcher: { prefix: "local/", status, switchTo },
       },
-      hooks,
+      hooks: {
+        ...hooks,
+        "agent:launch:before": async ({ model }) => {
+          if (model.startsWith("local/")) await switchTo(model.slice("local/".length));
+        },
+      },
     };
   },
 });
