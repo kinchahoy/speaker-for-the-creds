@@ -52,9 +52,8 @@ const speakerUrlProblem = (value: string) => {
   } catch {
     return "Enter a full URL such as http://192.168.1.10:3000";
   }
-  return host === "localhost" || host === "0.0.0.0" || host === "[::1]" || host.startsWith("127.")
-    ? "A VM cannot reach a loopback address; use this machine's LAN address, for example http://192.168.1.10:3000"
-    : undefined;
+  // bottle, not the VM, calls speaker, so loopback is right when both run on this machine.
+  return host === "0.0.0.0" ? "0.0.0.0 is not an address to call; use http://127.0.0.1:<port> on this machine, or its LAN address" : undefined;
 };
 
 const Models = z.object({ data: z.array(z.object({ id: z.string() })) });
@@ -100,6 +99,9 @@ export async function initBottle(flags: BottleFlags) {
   const home = bottleHome();
   // microsandbox keeps unix sockets under the home, and socket paths are capped near 104 bytes.
   if (home.length > 60) fail(`${home} is too long a path for bottle's unix sockets`, "set BOTTLE_HOME to a shorter folder");
+  // microsandbox derives socket paths about 51 bytes longer than its home, and macOS caps them below 104.
+  if (microsandboxHome().length > 50)
+    fail(`${microsandboxHome()} is too long a path for microsandbox's unix sockets`, "set MSB_HOME (or BOTTLE_HOME) to a shorter folder");
   checkHost();
   ok("KVM access and Docker are available.");
 
@@ -127,7 +129,7 @@ export async function initBottle(flags: BottleFlags) {
   const speakerUrl = await askText(
     flags.speakerUrl,
     yes,
-    "Speaker's URL as the VMs see it (for example http://192.168.1.10:3000); bottle asks speaker before granting any access",
+    "Speaker's URL from this machine (http://127.0.0.1:3000 when speaker runs here, else for example http://192.168.1.10:3000)",
     speakerUrlProblem,
     ["--yes needs speaker's URL", "pass --speaker-url"],
     (value, problem) => [`speaker URL ${value} is not usable`, problem],
@@ -152,6 +154,8 @@ export async function initBottle(flags: BottleFlags) {
   const known = local.models.some((entry: { id: string }) => entry.id === model);
   if (model) config.modules["local-model"] = { upstream: endpoint, models: known ? local.models : [{ id: model, label: model }] };
   else delete config.modules["local-model"];
+  // The chosen model is every template's default: a fresh speaker holds no key for the hosted ones (-m picks those).
+  if (model) for (const template of config.templates) template.model ??= `local/${model}`;
   try {
     validateConfig(config);
   } catch (error) {
@@ -170,6 +174,8 @@ export async function initBottle(flags: BottleFlags) {
       "  2. mise run bottle register   registers this machine with speaker (speaker must be running and signed in)",
       `  3. approve the sandbox host at ${speakerUrl}/admin (register prints the link)`,
       `  4. mise run bottle run${model ? "" : " -m openrouter/<model>"} "<prompt>"   bottle starts on demand and stops 10 minutes after its last agent`,
+      `The agent works in a VM; what it writes to /output lands in ${outputRoot}/<date>--<template>--<id>/artifacts.`,
+      "A run with a prompt ends when the agent writes /output/DONE; one without waits for `mise run bottle stop`.",
     ].join("\n"),
   );
   p.outro("bottle is set up.");

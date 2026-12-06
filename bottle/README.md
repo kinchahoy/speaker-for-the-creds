@@ -23,7 +23,7 @@ mise run init bottle --yes --speaker-url http://192.168.1.10:3000 --model-endpoi
 
 `--model` is needed under `--yes` when the server lists several; `--link` links `bottle` into `~/.local/bin`.
 
-Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME` (at most 60 characters: microsandbox keeps unix sockets under it): `config.json`; `state/` (`speaker.token`, this host's login, and running agents' work folders); `output/` (one archive per finished agent); `pi/` (the Pi tree, below); `microsandbox/` (guest image, VM disks; `MSB_HOME` moves these roughly 20 GiB); `bottle.log`. `BOTTLE_CONFIG` selects another config file. The repository holds only code, `catalog.json` and the guest image recipe.
+Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME` (short: microsandbox keeps unix sockets under it, so `<BOTTLE_HOME>/microsandbox` or `MSB_HOME` must be at most 50 characters): `config.json`; `state/` (`speaker.token`, this host's login, and running agents' work folders); `output/` (one archive per finished agent); `pi/` (the Pi tree, below); `microsandbox/` (guest image, VM disks; `MSB_HOME` moves these roughly 20 GiB); `bottle.log`. `BOTTLE_CONFIG` selects another config file. The repository holds only code, `catalog.json` and the guest image recipe.
 
 ### config.json
 
@@ -31,7 +31,7 @@ Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME` (at most
 | --- | --- |
 | `bindHost` | Loopback, RFC1918 or Tailscale IPv4 for the control API. It trusts any peer that reaches it: keep it private. |
 | `controlPort`, `guestPort`, `maxAgents`, `guestImage` | Bottle's two ports (distinct), concurrent agents (1 to 3), the guest image tag. |
-| `speaker.url` | Speaker's address as the VM reaches it; on one machine use the LAN address, not `127.0.0.1`. |
+| `speaker.url` | Speaker's address from this machine (bottle, not the VM, calls it): `http://127.0.0.1:<port>` when speaker runs here. |
 | `speaker.proxyPort`, `speaker.sshPort` | Speaker's `PROXY_PORT` and `SSH_PORT`. `bottle register` learns and writes them. |
 | `stateRoot`, `outputRoot` | Existing writable absolute directories. |
 | `piRoot` | Existing absolute directory holding the Pi tree (`bottle build pi` writes it; see Guest image). bottle mounts it read-only at `/opt/pi` in every VM and reads `plugins.manifest` from it. |

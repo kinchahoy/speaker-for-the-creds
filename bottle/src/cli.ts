@@ -225,7 +225,10 @@ program
     );
     if (request) console.log(`  Approve: ${config.speaker.url}/admin#request-${request}`);
     if (detach) console.log(`  Attach:  ${attachCommand(id)}`);
-    console.log(`  Archive: ${outputDir}${prompt ? " (when Pi writes /output/DONE)" : ""}`);
+    // Many owners meet /output and DONE here first: say where the files land and what ends the run.
+    console.log(
+      `  Files:   ${join(config.outputRoot, outputDir, "artifacts")} (the VM's /output, copied here ${prompt ? "when the agent writes /output/DONE to say it is finished" : "on bottle stop"})`,
+    );
     if (detach) return void (await modules(config).hooks.callHook("client:detached", id, config.outputRoot));
     while (agent?.state === "awaiting-grant") {
       await sleep(2_000);

@@ -26,7 +26,7 @@ program
   .command("bottle")
   .description("host checks and ~/.bottle/config.json (BOTTLE_HOME moves it)")
   .option("--yes", "take every default, so scripts never prompt (needs --speaker-url and --model-endpoint)")
-  .option("--speaker-url <url>", "speaker's URL as the VMs see it, for example http://192.168.1.10:3000")
+  .option("--speaker-url <url>", "speaker's URL from this machine: http://127.0.0.1:3000 when speaker runs here, else e.g. http://192.168.1.10:3000")
   .option("--model-endpoint <host:port>", "the local model server, an OpenAI-compatible host:port, or none for hosted models only")
   .option("--model <id>", "the model to use (needed under --yes when the server lists several)")
   .option("--link", "link bottle into ~/.local/bin, so it runs from any folder (the Herdr mod needs it)")
