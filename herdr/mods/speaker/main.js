@@ -14,6 +14,9 @@ const { appHome, closeOverlay, exec, nextCommand, notify, openOverlay, props, ru
 const { checking, setBadge } = herdr;
 
 const settings = () => shared("speaker.settings");
+const dismissedIds = () => new Set(shared("speaker.dismissedFailures") ?? []);
+const shortModel = (id) => (id ? (id.split("/").pop() ?? id) : "");
+const endpointOf = (id) => (id.includes("/") ? id.split("/")[0] : "other");
 let token; // the owner API bearer token; gone when the speaker URL changes or speaker answers 401 (kept in the OS vault, see below)
 let publicUrl; // speaker's PUBLIC_URL, from the same sign-in
 
@@ -197,6 +200,7 @@ export default class Speaker extends View {
   launching;
   top;
   tpl;
+  endpoint;
   model;
   menu;
   confirm;
@@ -225,12 +229,12 @@ export default class Speaker extends View {
       this.password = InputState.new({ placeholder: "Owner password" });
       this.password.set_masked(true);
       this.password.on("submit", (_e, cx) => this.signIn(cx));
-      this.urlInput = field("e.g. https://speaker.example.com or a tailnet address", settings()?.url);
-      this.bottleInput = field("usually empty; only when bottle's control API is reachable from here, e.g. http://127.0.0.1:7001", settings()?.bottle);
-      this.machineInput = field("a name from hc machine ls, e.g. home-server (not a web address; empty: this computer)", settings()?.machine);
+      this.urlInput = field("https://speaker.example.com", settings()?.url);
+      this.bottleInput = field("http://127.0.0.1:7001 (optional)", settings()?.bottle);
+      this.machineInput = field("nuc10i5 (from hc machine ls; empty = local)", settings()?.machine);
       for (const input of [this.urlInput, this.bottleInput, this.machineInput]) input.on("submit", (_e, cx) => this.save(cx));
-      this.prompt = TextareaState.new({ placeholder: "optional task for the agent", rows: 3 });
-      this.folders = field("optional speaker shares, comma-separated: docs, proj:rw");
+      this.prompt = TextareaState.new({ placeholder: "Optional task for the agent", rows: 3 });
+      this.folders = field("docs, proj:rw");
       this.loadTemplates(cx);
     } else {
       setShared("speaker.inbox", false); // clears a flag left by a closed Herdr
@@ -620,7 +624,7 @@ export default class Speaker extends View {
         )
         .when(!onClick, (el) => el.opacity(0.45));
     const web = (anchor) => (publicUrl ? (_e, cx) => cx.open_url(`${publicUrl.replace(/\/$/, "")}/admin${anchor}`) : undefined);
-    const heading = (text) => div().pt(10).text_size(11.5).text_color(t.dim).child(text);
+    const heading = (text) => div().pt(12).pb(2).text_size(11.5).font_medium().text_color(t.dim).child(text);
     const note = (text, color = t.dim) => div().text_size(11.5).text_color(color).child(text);
     const field = (state) => Input.new(state).h(34).px(10).rounded(8).border_1().border_color(t.input).bg(t.background);
     const labeled = (label, input) => v_flex().gap(4).child(note(label, t.muted)).child(input);
@@ -633,16 +637,18 @@ export default class Speaker extends View {
     // A row of choices, [value, label, usable?]; the chosen one is lit.
     const chips = (id, items, current, pick) =>
       h_flex()
-        .gap(4)
+        .gap(5)
         .flex_wrap()
         .children(
           items.map(([value, label, usable = true]) => {
             const on = current === value;
             return div()
               .id(`${id}-${value}`)
-              .px(7)
-              .py(2)
-              .rounded(5)
+              .px(8)
+              .py(3)
+              .rounded(6)
+              .border_1()
+              .border_color(on ? t.accent : t.border)
               .text_size(11.5)
               .bg(on ? t.selected : t.surface)
               .text_color(on ? t.foreground : t.muted)
@@ -652,7 +658,7 @@ export default class Speaker extends View {
                   .hover((s) => s.bg(t.hover))
                   .on_click((_e, cx) => pick(value, cx)),
               )
-              .opacity(usable ? 1 : 0.5)
+              .opacity(usable ? 1 : 0.45)
               .child(label);
           }),
         );
@@ -932,29 +938,81 @@ export default class Speaker extends View {
           ),
         );
     };
-    const failures = this.finished.filter((a) => a.state === "failed-archive");
+    const dismissed = dismissedIds();
+    const dismissFailure = (id, cx) => {
+      setShared("speaker.dismissedFailures", [...dismissedIds(), id].slice(-50));
+      cx.notify();
+    };
+    const failures = this.finished.filter((a) => a.state === "failed-archive" && !dismissed.has(a.id));
+    const failureRow = (a) =>
+      h_flex()
+        .gap(8)
+        .px(10)
+        .py(7)
+        .rounded(8)
+        .border_1()
+        .border_color(t.border)
+        .bg(t.surface)
+        .items_center()
+        .child(
+          v_flex()
+            .flex_1()
+            .min_w(0)
+            .gap(1)
+            .child(
+              div()
+                .truncate()
+                .text_size(12)
+                .font_medium()
+                .text_color(t.blocked)
+                .child(`Archive failed · ${nameOf(a)}`),
+            )
+            .child(note([shortModel(a.model), a.closedAt && ago(a.closedAt)].filter(Boolean).join(" · "))),
+        )
+        .child(button(`fa-open-${a.id}`, "Open", false, () => this.openArchive(a)))
+        .child(button(`fa-dim-${a.id}`, "Dismiss", false, (_e, cx) => dismissFailure(a.id, cx)));
     const finishedRow = (a) =>
       h_flex()
         .gap(8)
         .items_center()
-        .py(2)
-        .child(div().flex_1().truncate().child(nameOf(a)))
-        .child(note(a.model ?? ""))
-        .child(note(a.state === "archived" ? "Archived" : "Archive failed", a.state === "archived" ? t.muted : t.blocked))
-        .child(note(a.closedAt ? ago(a.closedAt) : ""))
-        .child(button(`oa-${a.id}`, "Open archive", false, () => this.openArchive(a)));
+        .py(6)
+        .border_b(1)
+        .border_color(t.border)
+        .child(
+          v_flex()
+            .flex_1()
+            .min_w(0)
+            .gap(2)
+            .child(div().truncate().font_medium().child(nameOf(a)))
+            .child(
+              h_flex()
+                .gap(6)
+                .items_center()
+                .min_w(0)
+                .child(div().truncate().text_size(11.5).text_color(t.dim).child(shortModel(a.model)))
+                .child(
+                  div()
+                    .flex_none()
+                    .text_size(11.5)
+                    .text_color(a.state === "archived" ? t.muted : t.blocked)
+                    .child(a.state === "archived" ? "Archived" : "Archive failed"),
+                )
+                .when(Boolean(a.closedAt), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(ago(a.closedAt)))),
+            ),
+        )
+        .child(button(`oa-${a.id}`, "Open", false, () => this.openArchive(a)));
     const editConnections = () =>
       v_flex()
-        .gap(6)
+        .gap(8)
         .child(labeled("Speaker URL", field(this.urlInput)))
-        .child(labeled("Bottle machine: the Herdr machine bottle runs on; its bottle command is run there", field(this.machineInput)))
-        .child(labeled("Bottle URL: optional, a direct address for bottle's control API in place of that command", field(this.bottleInput)))
+        .child(labeled("Bottle machine", field(this.machineInput)))
+        .child(labeled("Bottle URL (optional)", field(this.bottleInput)))
         .child(
           h_flex()
             .gap(8)
-            .pt(4)
+            .pt(2)
             .child(button("save", "Save", true, (_e, cx) => this.save(cx)))
-            .child(note("A new speaker URL signs out.")),
+            .child(note("Changing Speaker URL signs out.")),
         );
     // The header is the drag area of the window: its buttons and the body stop the press.
     const stop = (_e, cx) => cx.stop_propagation();
@@ -1015,14 +1073,22 @@ export default class Speaker extends View {
       const alias = (m) => m.alias ?? m.id;
       const lockedLocal = this.localModel?.lockReason && this.localModel.active ? `local/${this.localModel.active}` : undefined;
       const allowed = (m) => m.up && (!lockedLocal || !m.id.startsWith("local/") || m.id === lockedLocal);
-      const model = this.models.find((m) => alias(m) === (this.model ?? tpl?.model)) ?? this.models[0];
+      const endpoints = [...new Set(this.models.map((m) => endpointOf(m.id)))];
+      const defaultModel = this.models.find((m) => alias(m) === (this.model ?? tpl?.model)) ?? this.models[0];
+      const endpoint = this.endpoint && endpoints.includes(this.endpoint) ? this.endpoint : defaultModel ? endpointOf(defaultModel.id) : endpoints[0];
+      const endpointModels = this.models.filter((m) => endpointOf(m.id) === endpoint);
+      const model =
+        endpointModels.find((m) => alias(m) === (this.model ?? tpl?.model)) ??
+        endpointModels.find((m) => lockedLocal && m.id === lockedLocal) ??
+        endpointModels.find(allowed) ??
+        endpointModels[0];
       const go = tpl && model && allowed(model) ? (_e, cx) => this.start(cx, tpl.id, alias(model)) : undefined;
       const back = (_e, cx) => {
         this.view = undefined;
         cx.notify();
       };
       return frame(
-        "New agent",
+        `New agent${machine() ? ` · ${machine()}` : ""}`,
         [button("back", "Back", false, back)],
         shell()
           .when(Boolean(this.startNote), (el) =>
@@ -1035,7 +1101,6 @@ export default class Speaker extends View {
               ),
             ),
           )
-          .child(note(`Machine: ${machine() ?? "this computer"}. Execution: detached (bottle run -d); approvals wait in Speaker.`))
           .child(
             labeled(
               "Template",
@@ -1045,22 +1110,53 @@ export default class Speaker extends View {
                 tpl?.id,
                 (id, cx) => {
                   this.tpl = id;
+                  this.endpoint = undefined;
+                  this.model = undefined;
                   cx.notify();
                 },
               ),
             ),
           )
           .when(Boolean(tpl), (el) =>
-            el.child(note(tpl.label, t.muted)).when(Boolean(tpl.extensions?.length), (el) => el.child(note(`Held from launch: ${tpl.extensions.join(", ")}`))),
+            el.child(note(tpl.label, t.muted)).when(Boolean(tpl.extensions?.length), (el) => el.child(note(`Extensions: ${tpl.extensions.join(", ")}`))),
+          )
+          .when(endpoints.length > 1, (el) =>
+            el.child(
+              labeled(
+                "Endpoint",
+                chips(
+                  "ep",
+                  endpoints.map((ep) => {
+                    const list = this.models.filter((m) => endpointOf(m.id) === ep);
+                    const up = list.some((m) => m.up);
+                    const lbl = !up ? `${ep} · down` : ep === "local" && lockedLocal ? `${ep} · ${this.localModel?.active}` : ep;
+                    return [ep, lbl, true];
+                  }),
+                  endpoint,
+                  (ep, cx) => {
+                    this.endpoint = ep;
+                    const list = this.models.filter((m) => endpointOf(m.id) === ep);
+                    const pick =
+                      list.find((m) => lockedLocal && m.id === lockedLocal) ??
+                      list.find((m) => alias(m) === tpl?.model && allowed(m)) ??
+                      list.find(allowed) ??
+                      list[0];
+                    this.model = pick ? alias(pick) : undefined;
+                    cx.notify();
+                  },
+                ),
+              ),
+            ),
           )
           .child(
             labeled(
               "Model",
               chips(
                 "mdl",
-                this.models.map((m) => {
+                endpointModels.map((m) => {
                   const ok = allowed(m);
-                  const lbl = !m.up ? `${alias(m)} · down` : !ok ? `${alias(m)} · locked` : alias(m);
+                  const short = m.alias ?? shortModel(m.id);
+                  const lbl = !m.up ? `${short} · down` : !ok ? `${short} · locked` : short;
                   return [alias(m), lbl, ok];
                 }),
                 model && alias(model),
@@ -1074,14 +1170,14 @@ export default class Speaker extends View {
           .when(Boolean(model), (el) =>
             el.child(
               note(
-                `${model.label} (${model.id})${!model.up ? ": not running, so it cannot start" : !allowed(model) ? `: locked to ${this.localModel?.active} (${this.localModel?.lockReason})` : ""}`,
+                `${model.label}${!model.up ? " · server down" : !allowed(model) ? ` · locked to ${this.localModel?.active} (${this.localModel?.lockReason})` : ""}`,
                 allowed(model) ? t.dim : t.blocked,
               ),
             ),
           )
           .child(labeled("Task", Textarea.new(this.prompt).h(70).px(10).rounded(8).border_1().border_color(t.input).bg(t.background)))
           .child(labeled("Extra folders", field(this.folders)))
-          .child(note("e.g. ~/code/proj:rw, ~/docs (read-only unless :rw). Each agent also gets its own folder at /space/current."))
+          .child(note("Optional speaker shares (read-only unless :rw)."))
           .child(
             h_flex()
               .pt(6)
@@ -1118,30 +1214,50 @@ export default class Speaker extends View {
             ),
           ),
         )
-        .when(Boolean(token), (el) =>
+        .when(Boolean(token) && (attention > 0 || (!this.agents.length && !this.localModel)), (el) =>
           el
             .child(attention ? heading(`Needs attention (${attention})`) : note("Nothing needs attention."))
             .children(pending.map((r, i) => card(r, i === 0)))
-            .children(failures.map((a) => note(`Archive failed: ${nameOf(a)} (open Recently finished)`, t.blocked))),
+            .children(failures.map(failureRow)),
         )
         .when(ready && this.agents.length > 0, (el) => el.child(heading(`Current agents (${this.agents.length})`)).children(this.agents.map(agent)))
         .when(ready && Boolean(this.localModel), (el) => {
           const lm = this.localModel;
           const locked = Boolean(lm.lockReason);
-          const status = this.switchingModel ? `loading ${this.switchingModel}…` : !lm.up ? "down" : lm.active ? lm.active : "none loaded";
-          return el
-            .child(heading(`Local model · ${status}`))
-            .child(
-              chips(
-                "lm",
-                lm.models.map((m) => [m.id, m.status === "loading" ? `${m.id}…` : m.id, !this.switchingModel && (!locked || m.id === lm.active)]),
-                lm.active,
-                (m, cx) => {
-                  if (m !== lm.active) this.switchLocalModel(cx, m);
-                },
-              ),
-            )
-            .when(locked, (box) => box.child(note(`Locked (${lm.lockReason})`, t.muted)));
+          const status = this.switchingModel ? `loading ${this.switchingModel}…` : !lm.up ? "down" : lm.active ? `${lm.active} · loaded` : "none loaded";
+          return el.child(
+            v_flex()
+              .mt(6)
+              .p(10)
+              .gap(7)
+              .rounded(9)
+              .border_1()
+              .border_color(t.border)
+              .bg(t.surface)
+              .child(
+                h_flex()
+                  .justify_between()
+                  .items_center()
+                  .child(div().text_size(12).font_semibold().child("Local model"))
+                  .child(
+                    div()
+                      .text_size(11.5)
+                      .text_color(!lm.up ? t.blocked : t.muted)
+                      .child(status),
+                  ),
+              )
+              .child(
+                chips(
+                  "lm",
+                  lm.models.map((m) => [m.id, m.status === "loading" ? `${m.id}…` : m.id, !this.switchingModel && (!locked || m.id === lm.active)]),
+                  lm.active,
+                  (m, cx) => {
+                    if (m !== lm.active) this.switchLocalModel(cx, m);
+                  },
+                ),
+              )
+              .when(locked, (box) => box.child(note(`Locked · ${lm.lockReason}`, t.muted))),
+          );
         })
         .when(ready && this.finished.length > 0, (el) =>
           el.child(disclosure("finished", `Recently finished (${this.finished.length})`, () => v_flex().children(this.finished.map(finishedRow)))),
