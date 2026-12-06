@@ -21,3 +21,8 @@ allowBuilds:
   # Optional native speed-ups for ssh2; it runs on node's own crypto without them, and no compiler is needed.
   cpu-features: false
   ssh2: false
+
+# agent-browser bundles an agent skill for coding agents; speaker drives it itself, so it is declined (no install prompt).
+permissions:
+  agent-browser:
+    skills: false
