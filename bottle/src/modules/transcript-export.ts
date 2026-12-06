@@ -1,7 +1,6 @@
 import { copyFileSync, existsSync } from "node:fs";
 import { z } from "zod";
-import { defineModule } from "../module.ts";
-import { note } from "../sandbox.ts";
+import { defineModule, note } from "../module.ts";
 
 /** Pi's HTML transcript of the session, in the archive's `_control`. An exporter failure never stops the archive. */
 export default defineModule({

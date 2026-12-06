@@ -5,6 +5,12 @@ import type { Agent } from "./agents.ts";
  * What a bottle module is: optional model sources and hooks, built from its own block under `modules` in config.json.
  * A module is on when config.json has its block. The registry is `moduleSchemas` in config.ts.
  */
+/** Appends to an agent's event log, keeping the newest 2,000. Here, not in sandbox.ts, so modules need not import it. */
+export const note = (live: { events: { at: string; text: string }[] }, text: string) => {
+  live.events.push({ at: new Date().toISOString(), text });
+  if (live.events.length > 2_000) live.events.splice(0, live.events.length - 2_000);
+};
+
 export type Module = { models?: ModelSource; hooks?: Partial<Hooks> };
 
 /** Lifecycle points a module can hook. A `before` hook that throws stops the action; hooks run in config.json order. */

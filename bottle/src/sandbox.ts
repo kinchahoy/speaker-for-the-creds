@@ -17,7 +17,7 @@ import type { Sandbox as MicroVm } from "microsandbox";
 import { request, type Dispatcher } from "undici";
 import { z } from "zod";
 import { microsandboxHome, modules, PRIVATE_SUBNETS, type Config } from "./config.ts";
-import type { Route } from "./module.ts";
+import { note, type Route } from "./module.ts";
 import { speakerApi } from "./speaker.ts";
 import { coversAny, errorBody } from "../../speaker/items.ts";
 import { codes, speakerRequestAllowed, unexpired, type Timed } from "./grants.ts";
@@ -45,11 +45,6 @@ export type Guest = {
   close: () => Promise<void>;
 };
 export type Boot = typeof boot;
-
-export const note = (live: Pick<Live, "events">, text: string) => {
-  live.events.push({ at: new Date().toISOString(), text });
-  if (live.events.length > 2_000) live.events.splice(0, live.events.length - 2_000);
-};
 
 export const countModelRequest = (live: Live) => {
   if (live.maxModelRequests === undefined || live.modelRequests < live.maxModelRequests) {
