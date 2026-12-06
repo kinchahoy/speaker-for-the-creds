@@ -167,8 +167,12 @@ self.addEventListener('notificationclick', (e) => {
     return true
   }
   const authPage = (c: Context, error?: string, status: 200 | 400 | 401 = 200) => {
-    // Plain HTTP from another machine sends the password in clear.
-    const exposed = !core.baseOf(c).startsWith('https:') && !/^(127\.|::1$)/.test(core.sourceOf(c))
+    // Plain HTTP from another machine sends the password in clear. A page opened at localhost stays on this machine
+    // even when speaker's container sees Docker's gateway as the source (a warning only; nothing is enforced here).
+    const exposed =
+      !core.baseOf(c).startsWith('https:') &&
+      !/^(127\.|::1$)/.test(core.sourceOf(c)) &&
+      !/^(localhost|127\.[\d.]+|\[::1\])$/.test(new URL(core.baseOf(c)).hostname)
     const moved = core.baseOf(c) === publicOrigin ? undefined : core.config.PUBLIC_URL
     return c.html(
       core.vault.state !== 'unset' ? signInPage(exposed, moved, error) : setPasswordPage(exposed, moved, error),
