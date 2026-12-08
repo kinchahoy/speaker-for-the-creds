@@ -1,5 +1,5 @@
 #!/bin/sh
-# Enrols this agent: the token is made here and never sent, only its hash.
+# Enrolls this agent: the token is made here and never sent, only its hash.
 # Usage: curl -s $SPEAKER_URL/_speaker/enroll.sh | sh -s -- "<label>" "<model · app on machine>"
 set -eu
 [ $# -ge 1 ] || { echo 'usage: sh -s -- "<label>" "<model · app on machine>"' >&2; exit 2; }

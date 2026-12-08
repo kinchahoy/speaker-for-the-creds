@@ -17,7 +17,7 @@ Approve at {{ base }}/admin#{{ anchor }}
 {% when "locked_next" -%}
 Wait until the owner has signed in, then repeat the call
 {% when "enroll_next" -%}
-Enroll again with a new token: read "1. Enrol once per machine" in GET /_speaker/help
+Enroll again with a new token: read "1. Enroll once per machine" in GET /_speaker/help
 {% when "revoked" -%}
 The owner revoked this agent
 {% when "revoked_next" -%}
@@ -104,7 +104,7 @@ needs `{{ item }}`; not granted yet.
 - Call `$SPEAKER_URL/{{ name }}/<path>` with your header file; speaker forwards `<path>` with the real credential.
 - Read (GET, HEAD, OPTIONS{% if readPaths %}, POST to {{ readPaths }}{% endif %}): {{ read }}
 - Everything else (`{{ name }}.full`): {{ write }}
-- Without access, add `Speaker-Wait: 60` (and `Speaker-Reason: <one sentence>`). Speaker asks the owner and answers the call once they decide. Without that header, the call answers at once. `denied` is final.
+- Without access, add `Speaker-Wait: 60` (and `Speaker-Reason: <one sentence>`). Speaker asks the owner and answers the call once they decide. Without that header, the call answers at once. After `denied`, do not retry before `retry_after`, if one is given.
 {% endif -%}
 {% if mcp -%}
 - MCP server (streamable HTTP) at `$SPEAKER_URL/{{ name }}`. Listing tools and read-only tools count as read. Other tool calls need full.
@@ -200,7 +200,7 @@ there is no {{ thing }} {{ name }}
 {% when "proxy_revoked" -%}
 The owner revoked this agent. Stop and tell the owner
 {% when "proxy_unknown_token" -%}
-Unknown token or address. Enroll again (read "1. Enrol once per machine" in GET /_speaker/help)
+Unknown token or address. Enroll again (read "1. Enroll once per machine" in GET /_speaker/help)
 {% when "proxy_access_ended" -%}
 speaker: your access to {{ host }} ended (revoked or expired). Check GET /_speaker/catalog.
 {% when "proxy_unreachable" -%}

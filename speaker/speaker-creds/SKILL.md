@@ -7,7 +7,7 @@ description: "Get timeboxed, owner-approved access through speaker-creds: HTTP A
 
 `speaker-creds` (`$SPEAKER_URL`) holds the owner's keys and proxies requests so real credentials stay off this machine. Keep your bearer token out of output. *(Inside a bottle VM, use `request_capability` and `speaker` instead of this page.)*
 
-## 1. Enrol once per machine
+## 1. Enroll once per machine
 
 **With a POSIX shell:**
 ```sh
@@ -51,8 +51,8 @@ To request non-HTTP items — or several items on one card — `POST $SPEAKER_UR
 
 - **Narrow a service grant** with `[conditions]`: `[METHOD] /path/*/**`, `tool=a,b`, `max=N`, and `body.x` / `query.x` / `arg.x` with `=v1,v2`, `=!` (absent), or `=*` (any). Examples: `notes.full[POST /lists/*/items body.list=shopping max=20]`, `mail.full[tool=search,send arg.to=!]`.
 - **Errors** return JSON `{ error, message, next?, tell_user? }`:
-  - `enroll` (401): missing or expired token (restarts clear grants) — enrol again.
-  - `approval_required` (403): repeat with `Speaker-Wait: 60`, or share `tell_user`.
-  - `denied` (403): refused by owner or outside `[conditions]` (`retry_after` shows cooldown, if any).
+  - `enroll` (401): missing or expired token (restarts clear grants) — enroll again.
+  - `approval_required` (403; 401 for a sandbox host the owner has not approved): repeat with `Speaker-Wait: 60`, or share `tell_user`.
+  - `denied` (403): refused by the owner, not granted, unavailable, revoked, or outside `[conditions]`. `message` says which; wait for `retry_after`, if given, before asking again.
   - Upstream `404` carries `Speaker-Upstream: <service>`, `Speaker-Upstream-Path`, and `Speaker-Note`.
   - `conflict` (409 on browser) / `locked` (503) / `no_key` (503): share `tell_user` so the owner can open, unlock, or configure it.
