@@ -16,6 +16,7 @@ import { RequestError, Server as ProxyServer } from "proxy-chain";
 import type { Sandbox as MicroVm } from "microsandbox";
 import { request, type Dispatcher } from "undici";
 import { z } from "zod";
+import { render } from "../guest/extensions/bottle-pi-interface/prompts.ts";
 import { microsandboxHome, modules, PRIVATE_SUBNETS, type Config } from "./config.ts";
 import { note, type Route } from "./module.ts";
 import { speakerApi } from "./speaker.ts";
@@ -127,8 +128,7 @@ export const egressProxy = (live: Live, route: ReturnType<typeof secretRoute>, s
   const proxy = new ProxyServer({
     prepareRequestFunction: async ({ hostname, connectionId }) => {
       const decision = await egressDecision(live, route, hostname);
-      if (decision === "refuse")
-        throw new RequestError(`${hostname} is not approved for this task. To get access, call request_capability with site:${hostname}.`, 403);
+      if (decision === "refuse") throw new RequestError(render("http-site", { host: hostname }), 403);
       open.set(connectionId, hostname);
       return decision === "speaker" ? { upstreamProxyUrl: `http://agent:${speaker.agentToken}@${speaker.proxy}` } : { dnsLookup: publicLookup };
     },
@@ -203,7 +203,7 @@ type Reply = (res: ServerResponse, status: keyof typeof codes, message: string) 
 /** A door's target: the guest's request path on the door's own host. A request line that names another host (`//host/x`, `http://host/x`) is refused. */
 const behind = (base: string, path = "/") => {
   const target = new URL(path, base);
-  if (target.origin !== new URL(base).origin) throw new Error("this door reaches one host only; send a path that starts with a single /");
+  if (target.origin !== new URL(base).origin) throw new Error(render("http-one-host"));
   return target;
 };
 
@@ -226,7 +226,7 @@ const forward = async (
   const parts: Buffer[] = [];
   let size = 0;
   for await (const part of req) {
-    if ((size += part.length) > 256 * 1024 * 1024) return void (options.fail ?? reply)(res, 413, "a request through this door is at most 256 MiB");
+    if ((size += part.length) > 256 * 1024 * 1024) return void (options.fail ?? reply)(res, 413, render("http-too-big"));
     parts.push(part);
   }
   const sent = Buffer.concat(parts);
@@ -246,7 +246,7 @@ const forward = async (
       throw error;
     })
     .catch((error: Error) => {
-      (options.fail ?? reply)(res, 502, `${target.host} is unreachable: ${error.message}`);
+      (options.fail ?? reply)(res, 502, render("http-unreachable", { host: target.host, why: error.message }));
       if (options.record) note(options.record.live, `${target.origin} is unreachable: ${error.message}`);
     });
   if (!upstream) return;
@@ -282,9 +282,9 @@ export const modelDoor =
   async (req, res) => {
     const path = req.url ?? "/";
     const route = modules(config).sources.reduce<Route | undefined>((found, source) => found ?? source.route(path, speaker), undefined);
-    if (!route) return void modelReply(res, 404, `no model source serves ${path}`);
+    if (!route) return void modelReply(res, 404, render("http-no-model", { path }));
     if ("refuse" in route) return void modelReply(res, 400, route.refuse);
-    if (!countModelRequest(live)) return void modelReply(res, 429, `model request limit ${live.maxModelRequests} reached; the owner can raise it`);
+    if (!countModelRequest(live)) return void modelReply(res, 429, render("http-model-cap", { limit: live.maxModelRequests }));
     await forward(req, res, route.target, { headers: route.headers, revive: route.revive, record: { live, file: modelCalls }, fail: modelReply });
   };
 
@@ -297,12 +297,7 @@ export const speakerDoor =
   async (req, res) => {
     const target = new URL(req.url ?? "/", speaker.url);
     if (!speakerRequestAllowed(new URL(speaker.url), target, req.method ?? "GET", modelServices))
-      return void reply(
-        res,
-        403,
-        "this speaker path is not available to a sandboxed task",
-        "Available: <service>/<path>, /_speaker/catalog, /_speaker/help/<service>, /_speaker/secrets/<name>, /_speaker/requests, POST /_speaker/browser/<site>",
-      );
+      return void reply(res, 403, render("http-speaker-path"), render("http-speaker-path-next"));
     const requests = req.method === "POST" && target.pathname === "/_speaker/requests";
     await forward(req, res, target, {
       headers: { authorization: `Bearer ${speaker.agentToken}` },

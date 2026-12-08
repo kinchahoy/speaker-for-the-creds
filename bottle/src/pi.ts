@@ -1,8 +1,8 @@
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { Liquid } from "liquidjs";
 import { z } from "zod";
+import { render } from "../guest/extensions/bottle-pi-interface/prompts.ts";
 import { piToolNames, type GrantChange } from "../guest/extensions/bottle-pi-interface/reply.ts";
 import { availableModels, modules, type Config } from "./config.ts";
 import { unique } from "./module.ts";
@@ -99,10 +99,6 @@ const modelsJson = (config: Config) => ({
   providers: Object.assign({}, ...modules(config).sources.map((source) => source.providers(config.modelHost))),
 });
 
-const liquid = new Liquid({ strictVariables: true, strictFilters: true, greedy: false });
-const prompts = liquid.parse(readFileSync(new URL("../prompts.md", import.meta.url), "utf8"));
-const render = (part: "system" | "briefing", values: object = {}): string => liquid.renderSync(prompts, { part, ...values }).trim();
-
 export const SYSTEM_PROMPT = render("system");
 
 /**
@@ -155,6 +151,7 @@ export const writeGuestConfig = (
   writeJson(`${directory}/agent-files/extensions/subagent/config.json`, { toolActivation: "dynamic" });
   if (agent.prompt) writeFileSync(`${directory}/prompt.md`, agent.prompt);
   cpSync(`${import.meta.dirname}/../guest/extensions/bottle-pi-interface`, `${directory}/extensions/bottle-pi-interface`, { recursive: true });
+  cpSync(`${import.meta.dirname}/../prompts.md`, `${directory}/prompts.md`);
   writeJson(`${directory}/models.json`, modelsJson(config));
   // enabledModels: Pi's startup choice and Ctrl+P cycling offer only the models this bottle configures.
   // subagents.modelScope: pi-subagents refuses any child model but the agent's own.

@@ -1,21 +1,12 @@
 import { mkdirSync, writeFileSync } from "node:fs";
+import { render } from "./prompts.ts";
 
 /** Token savings that do not change what the agent can do. */
 
 /** Every declared tool's description goes with every model call, so the long ones are declared as one line; TOOL_DOCS keeps each original. */
-const SHORT_DESCRIPTIONS: Record<string, string> = {
-  read: "Read a file or image; offset/limit for long files.",
-  bash: "Run a shell command.",
-  edit: "Replace exact, unique text in one file.",
-  write: "Create or overwrite a file.",
-  cron_create:
-    "Schedule a prompt on a 5-field cron in local time (M H DoM Mon DoW); recurring unless recurring: false. Returns the job id and its real next run.",
-  cron_list: "List scheduled jobs: ids, schedules, next run times, prompts.",
-  cron_delete: "Cancel a scheduled job or a self-paced /loop by id.",
-  schedule_wakeup: "In a self-paced /loop only: as the turn's last and only call, set the next run (delaySeconds, reason), or stop: true to end it.",
-  Monitor:
-    "Run a shell command in the background. Each line it prints reaches you as a message while you work, until it exits, timeout_ms passes or monitor_stop.",
-};
+const SHORT_DESCRIPTIONS: Record<string, string> = Object.fromEntries(
+  ["read", "bash", "edit", "write", "cron_create", "cron_list", "cron_delete", "schedule_wakeup", "Monitor"].map((name) => [name, render(`tool-${name}`)]),
+);
 const TOOL_DOCS = "/work/.tools";
 
 /** The tool loadout with the long descriptions cut to one line; each original is kept in TOOL_DOCS for the agent to read. */

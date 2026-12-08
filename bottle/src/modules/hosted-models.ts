@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { render } from "../../guest/extensions/bottle-pi-interface/prompts.ts";
 import { defineModule, ModelEntry, piModels, unique } from "../module.ts";
 
 /**
@@ -38,7 +39,7 @@ export default defineModule({
           const target = new URL(`/${provider.service}${path.slice(`/hosted/${provider.id}`.length)}`, speaker.url);
           // The agent token goes to speaker's origin only, and only under the provider's service (no `..` out of it).
           if (target.origin !== new URL(speaker.url).origin || !target.pathname.startsWith(`/${provider.service}/`))
-            return { refuse: `a hosted model path stays under /hosted/${provider.id}/` };
+            return { refuse: render("http-hosted-path", { id: provider.id }) };
           return { target, headers: { authorization: `Bearer ${speaker.agentToken}` } };
         },
         grants: (model) => {

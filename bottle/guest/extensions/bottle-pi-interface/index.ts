@@ -19,6 +19,7 @@ import {
   type Known,
 } from "./reply.ts";
 import { leanPrompt, prepareLoadout } from "./lean.ts";
+import { render } from "./prompts.ts";
 import { isWake, wakeContext } from "./wakes.ts";
 
 const control = { url: process.env.BOTTLE_CONTROL!, token: process.env.BOTTLE_TOKEN! };
@@ -166,9 +167,7 @@ export default async function (pi: ExtensionAPI) {
     const { [decision.id ?? ""]: _told, ...pending } = told.pending;
     remember({ pending, held: known(catalog).held });
     const late = applying(catalog);
-    return (
-      reply({ ...decision, granted }, catalog, await notes(granted, signal)) + (late.length ? `\nNot in force yet after 2 minutes: ${late.join(", ")}.` : "")
-    );
+    return reply({ ...decision, granted }, catalog, await notes(granted, signal)) + (late.length ? `\n${render("late", { late })}` : "");
   };
   /** Tells the agent each decision and every other change to its access (the owner's own grants in /admin, revokes, expiries). */
   let following = false;
@@ -191,7 +190,7 @@ export default async function (pi: ExtensionAPI) {
         remember(known(catalog));
         if (lines.length)
           tell(
-            `[speaker] ${lines.join("\n")}\n\n${accessBlock(catalog)}`,
+            `${render("news", { lines: lines.join("\n") })}\n\n${accessBlock(catalog)}`,
             lines.some((line) => !line.startsWith("Ended:")),
           );
       } catch {
@@ -232,13 +231,13 @@ export default async function (pi: ExtensionAPI) {
         const help = await notes(told.held);
         brief += [
           "",
-          ...Object.entries(help).map(([service, text]) => `## Service ${service}\n\n${text}\n`),
-          `## Access now\n\n${accessBlock(catalog)}\n\nYou can ask for:\n${askList(catalog)}`,
+          ...Object.entries(help).map(([service, text]) => `${render("service-notes", { service, text })}\n`),
+          `${render("access-now")}\n\n${accessBlock(catalog)}\n\n${render("ask", { list: askList(catalog) })}`,
         ].join("\n");
       } catch {
-        brief += "\n\nSpeaker did not answer at start. `request_capability` with `want: []` lists what you hold and can ask for.";
+        brief += `\n\n${render("speaker-silent")}`;
       }
-      if (existsSync(PROMPT)) tell(`${brief}\n\n## Owner prompt\n\n${readFileSync(PROMPT, "utf8")}`);
+      if (existsSync(PROMPT)) tell(`${brief}\n\n${render("owner-prompt")}\n\n${readFileSync(PROMPT, "utf8")}`);
       else pi.sendMessage({ customType: "bottle-briefing", content: brief, display: false }, { deliverAs: "nextTurn" });
     }
     // After a restart that changed ext:/mcp: grants, tell the agent once what loaded, what did not and what is gone.
@@ -267,19 +266,19 @@ export default async function (pi: ExtensionAPI) {
       prepareLoadout,
       parameters: Type.Object({
         want: Type.Array(Type.String(), {
-          description: "Exact item names to request (e.g. 'notes.read', 'site:example.com'), or [] to list held and available items.",
+          description: render("param-want"),
         }),
-        reason: Type.Optional(Type.String({ description: "One sentence for the owner." })),
+        reason: Type.Optional(Type.String({ description: render("param-reason") })),
         duration: Type.Optional(Type.Union(["30m", "1h", "2h", "1d", "30d"].map((v) => Type.Literal(v)))),
       }),
       async execute(_id, params, signal) {
         const done = (text: string, details: object = {}) => ({ content: [{ type: "text" as const, text }], details });
         if (!params.want.length) {
           const view = await fetchCatalog(signal);
-          return done(`${accessBlock(view)}\n\nYou can ask for:\n${askList(view)}`);
+          return done(`${accessBlock(view)}\n\n${render("ask", { list: askList(view) })}`);
         }
         // Optional only so `want: []` needs neither; a real request has both.
-        if (!params.reason || !params.duration) return done("Not requested: reason and duration are required when want is not empty.");
+        if (!params.reason || !params.duration) return done(render("not-requested-fields"));
         const key = pendingKey(params.want);
         const waiting = Object.entries(told.pending).find(([, want]) => pendingKey(want) === key);
         if (waiting) return done(filedText(waiting[0], true));
@@ -288,7 +287,9 @@ export default async function (pi: ExtensionAPI) {
           decision = (await call(speaker, "POST", "requests", params, signal, FILE_WAIT_S)) as typeof decision;
         } catch (error) {
           if (error instanceof SpeakerError && error.status === 400)
-            return done(`Not requested: ${error.body.message ?? error.message}\n\nYou can ask for:\n${askList(await fetchCatalog(signal))}`);
+            return done(
+              `${render("not-requested", { why: error.body.message ?? error.message })}\n\n${render("ask", { list: askList(await fetchCatalog(signal)) })}`,
+            );
           throw error;
         }
         if (decision.status !== "pending") return done(await settle(decision, signal), decision);

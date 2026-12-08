@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { render } from "../../guest/extensions/bottle-pi-interface/prompts.ts";
 import { privateIPv4 } from "../config.ts";
 import { StatusError } from "../grants.ts";
 import { defineModule, ModelEntry, piModels, unique } from "../module.ts";
@@ -64,7 +65,7 @@ export const createLocalUpstream = ({ upstream, models, wake }: LocalModelOption
     route: (path: string) => {
       if (path.startsWith("/hosted/")) return undefined;
       const target = new URL(path, base);
-      if (target.origin !== new URL(base).origin) return { refuse: "this door reaches one host only; send a path that starts with a single /" };
+      if (target.origin !== new URL(base).origin) return { refuse: render("http-one-host") };
       return { target, ...(wake && { revive: async () => !(await up()) && ready() }) };
     },
     up,
