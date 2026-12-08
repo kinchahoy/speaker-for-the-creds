@@ -1,8 +1,9 @@
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { Liquid } from "liquidjs";
 import { z } from "zod";
-import { FIXED_GUIDANCE, piToolNames, type GrantChange } from "../guest/extensions/bottle-pi-interface/reply.ts";
+import { piToolNames, type GrantChange } from "../guest/extensions/bottle-pi-interface/reply.ts";
 import { availableModels, modules, type Config } from "./config.ts";
 import { unique } from "./module.ts";
 import type { Guest } from "./sandbox.ts";
@@ -98,41 +99,27 @@ const modelsJson = (config: Config) => ({
   providers: Object.assign({}, ...modules(config).sources.map((source) => source.providers(config.modelHost))),
 });
 
-/** Pi's whole system prompt (SYSTEM.md replaces Pi's default: its own docs, and a tool list the tool declarations repeat),
- * so it goes with every model call. Fixed, so a restart keeps the prompt cache. */
-export const SYSTEM_PROMPT = "You are a coding agent in a disposable VM. Your briefing is the first message (/etc/bottle/briefing.md).";
+const liquid = new Liquid({ strictVariables: true, strictFilters: true, trimTagRight: true, greedy: false });
+const prompts = liquid.parse(readFileSync(new URL("../prompts.md", import.meta.url), "utf8"));
+const render = (part: "system" | "briefing", values: object = {}): string => liquid.renderSync(prompts, { part, ...values }).trim();
+
+export const SYSTEM_PROMPT = render("system");
 
 /**
  * What the agent cannot find out cheaply for itself: where things are, who is there, how access works. Sent once as the
- * session's first message and kept at /etc/bottle/briefing.md. It states facts and leaves the conduct of the task to the agent.
+ * session's first message and kept at /etc/bottle/briefing.md. The wording is in ../prompts.md.
  */
-export const briefing = (agent: { name: string; attended: boolean; prompt?: string; folders?: string[] }, catalog: Catalog, extIds: string[]) => {
-  const notes = extIds.flatMap((id) => {
-    const note = catalog.extensions[id]?.note;
-    return note ? ["", `## Extension ${id}`, "", note] : [];
+export const briefing = (agent: { name: string; attended: boolean; prompt?: string; folders?: string[] }, catalog: Catalog, extIds: string[]) =>
+  render("briefing", {
+    name: agent.name,
+    attended: agent.attended,
+    prompt: Boolean(agent.prompt),
+    space: Boolean(agent.folders?.includes("/space/current")),
+    extensions: extIds.flatMap((id) => {
+      const note = catalog.extensions[id]?.note;
+      return note ? [{ id, note }] : [];
+    }),
   });
-  return [
-    `# Task: ${agent.name}`,
-    "",
-    `You run in a disposable Linux VM. ${agent.attended ? "The owner is at this terminal; `ask_user_question` asks them." : "Unattended run: nobody is at this terminal."}`,
-    "",
-    "- `/work`: scratch workspace, destroyed when the task closes.",
-    "- `/output`: kept for the owner. Record assumptions, blockers, or unfinished work in `/output/NOTES.md`.",
-    ...(agent.prompt ? ["- `/output/DONE`: write a one-line summary here only as your final step — it immediately closes and archives this VM."] : []),
-    "- `/space/<name>`: persistent read-write folders (may be shared across agents); `/input/<name>`: read-only folders.",
-    ...(agent.folders?.includes("/space/current")
-      ? ["- `/space/current`: your persistent folder; `/input/archived-ignore`: read-only history of every agent."]
-      : []),
-    "- `/opt/locally-available-tools.md`: preinstalled CLI, Python (`uv`), Node, and browser tools.",
-    "- `/work/.tools/<name>.md`: full docs for tools with one-line declarations.",
-    "- `subagents_enable`: loads `subagent` (at most 2 children per call, sharing your grants, model, and request cap).",
-    "",
-    "## Access",
-    "",
-    ...FIXED_GUIDANCE.split("\n").map((line) => `- ${line}`),
-    ...notes,
-  ].join("\n");
-};
 
 /** The attended-mode extension. It is presence, not access, so it comes from the launch mode instead of a grant. */
 export const ASK_USER_EXTENSION = {

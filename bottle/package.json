@@ -13,6 +13,7 @@
     "commander": "catalog:",
     "hono": "catalog:",
     "hookable": "^6.1.2",
+    "liquidjs": "latest",
     "microsandbox": "latest",
     "proxy-chain": "latest",
     "undici": "latest",

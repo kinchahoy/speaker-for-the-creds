@@ -16,13 +16,6 @@ export type CatalogView = {
 /** The part of POST /_speaker/requests the reply reads. */
 export type Decision = { status: string; granted?: string[]; applying?: string[]; denied?: string[]; expiresAt?: string | null };
 
-/** Sent once, in the briefing ("Access"). */
-export const FIXED_GUIDANCE = [
-  "`request_capability` asks the owner for capabilities (access grants) you lack and returns at once; decisions and grant changes arrive as `[speaker]` messages.",
-  "`speaker [--all] [-H 'Name: value'] [METHOD] <service>/<path> [body | @file]` calls a granted service (auto-encoding paths).",
-  "Unapproved websites answer 403 at the proxy (`site:<hostname>` opens one). Calling an ungranted service also files a request.",
-].join("\n");
-
 /** Sent with every model call, so it stays short and fixed (the prompt cache survives grant changes). The lists come back when `want` is empty. */
 export const toolDescription =
   "Ask the owner for capabilities (`site:<hostname>`, `<service>.read`, `<service>.full`, `secret:<NAME>`, `browser:<site>`, `folder:<share>[:rw]`, `ssh:<target>`, `ext:<id>`, `mcp:<id>`, `group:<name>`). Returns at once; the decision arrives as `[speaker]`. Pass `want: []` to list held, pending, and available items.";
