@@ -3,7 +3,7 @@ import { type Context, Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
 import { csrf } from 'hono/csrf'
 import { HTTPException } from 'hono/http-exception'
-import { NONCE, secureHeaders } from 'hono/secure-headers'
+import { NONCE, secureHeaders, type SecureHeadersVariables } from 'hono/secure-headers'
 import { streamSSE } from 'hono/streaming'
 import { rateLimiter } from 'hono-rate-limiter'
 import { z } from 'zod'
@@ -34,6 +34,11 @@ const textLines = (text = '') =>
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
+
+// Hono 5.0.0 declares this through a path that does not resolve, so declare it here.
+declare module 'hono' {
+  interface ContextVariableMap extends SecureHeadersVariables {}
+}
 
 export function adminApp(core: Core) {
   const admin = new Hono()

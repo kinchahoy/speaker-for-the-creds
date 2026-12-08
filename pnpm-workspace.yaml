@@ -26,3 +26,7 @@ allowBuilds:
 permissions:
   agent-browser:
     skills: false
+
+# Taken on its release day, past pnpm's one-day hold. Drop this line after 2026-12-09.
+minimumReleaseAgeExclude:
+  - hono@5.0.0
