@@ -109,7 +109,6 @@ export const speakerClient = (config: Config, hostToken: string) => {
     request: async (body: RequestBody) => RequestStatus.parse(await json("POST requests", api.requests.$post({ json: body }))),
   };
 };
-export type Speaker = ReturnType<typeof speakerClient>;
 
 /** Speaker's proxy certificate authority: secret hosts are TLS-terminated there, so the guest and bottle's tunnel must trust it. */
 export const speakerCa = async (config: Config) => {

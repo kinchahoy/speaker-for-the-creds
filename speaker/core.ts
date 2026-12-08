@@ -41,13 +41,13 @@ import { createCa, createProxy, type ProxySecret, Refusal } from './proxy.ts'
 import { addSubscription, removeSubscription, sendPush, vapidKeys } from './push.ts'
 import {
   createStore,
-  generateSshKey,
   openStore,
   type OwnerSecret,
   type PushSubscriptionRecord,
   type Store,
   type Vault,
 } from './store.ts'
+import { newSshKey } from './sshkey.ts'
 
 // A service id: a name, or a scope `name:scope` of a service that holds its own key (checked when it is saved).
 export const serviceIdSchema = z
@@ -451,7 +451,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   }
   // First unlock: speaker's SSH key and the demo service's key.
   async function newVault() {
-    const created: Vault = { services: {}, secrets: {}, ssh: await generateSshKey() }
+    const created: Vault = { services: {}, secrets: {}, ssh: newSshKey('speaker') }
     if (services.demo) created.services.demo = demoSecret
     return created
   }
@@ -721,8 +721,8 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
           }
         : undefined
     },
-    admission(item, agentId) {
-      const why = jump.unavailable(agentId, item)
+    admission(item) {
+      const why = jump.unavailable(item)
       return why === undefined ? { to: 'ask' } : unavailable(why)
     },
     describe: (item) => jump.describe(item),

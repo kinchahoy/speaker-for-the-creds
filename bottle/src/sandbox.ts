@@ -1,17 +1,15 @@
 // One microsandbox VM per agent. The guest has no network device: five vsock doors (egress proxy, model endpoint,
 // speaker's agent API, the control API, and ssh to speaker's jump server) are its only way out, each served here on a
 // unix socket and decided by the live grant view.
-import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import dns from "node:dns";
 import { once } from "node:events";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type RequestListener, type ServerResponse } from "node:http";
 import { BlockList, connect, createServer as createNetServer, isIP, isIPv4, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { promisify } from "node:util";
 import { RequestError, Server as ProxyServer } from "proxy-chain";
 import type { Sandbox as MicroVm } from "microsandbox";
 import { request, type Dispatcher } from "undici";
@@ -21,6 +19,7 @@ import { microsandboxHome, modules, PRIVATE_SUBNETS, type Config } from "./confi
 import { note, type Route } from "./module.ts";
 import { speakerApi } from "./speaker.ts";
 import { coversAny, errorBody } from "../../speaker/items.ts";
+import { newSshKey } from "../../speaker/sshkey.ts";
 import { codes, speakerRequestAllowed, unexpired, type Timed } from "./grants.ts";
 
 /** The live grant view the doors read. Each speaker snapshot replaces these entries; every use checks expiry. */
@@ -180,16 +179,6 @@ const serveSsh = async (path: string, host: string, port: number) => {
     path,
   );
   return Object.assign(server, { closeAllConnections: () => sockets.forEach((socket) => socket.destroy()) });
-};
-
-/** A throwaway SSH key for one agent: the private half goes into the VM, the public half to speaker as the agent's `sshKey`. */
-const newSshKey = async (dir: string) => {
-  const file = `${dir}/ssh_key`;
-  await promisify(execFile)("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "", "-f", file]);
-  const key = { private: readFileSync(file, "utf8"), public: readFileSync(`${file}.pub`, "utf8").trim() };
-  rmSync(file);
-  rmSync(`${file}.pub`);
-  return key;
 };
 
 /** A door's own refusal, in speaker's error shape. */
@@ -432,7 +421,6 @@ export async function boot(
   msbHome();
   const { MiB, Sandbox } = await import("microsandbox");
   const name = `${VM_PREFIX}${randomBytes(4).toString("hex")}`;
-  const dir = paths.work.slice(0, paths.work.lastIndexOf("/"));
   const socketDir = socketFolder();
   const route = secretRoute(live);
   const egress = egressProxy(live, route, {
@@ -440,7 +428,7 @@ export async function boot(
     agentToken: speaker.agentToken,
   });
   // Folders arrive over SSH through speaker (see `folderSync`).
-  const key = await newSshKey(dir);
+  const key = newSshKey();
   const servers = [
     await serveEgress(egress, `${socketDir}/egress.sock`),
     await listen(`${socketDir}/model.sock`, modelDoor(config, live, speaker, paths.modelCalls), modelReply),

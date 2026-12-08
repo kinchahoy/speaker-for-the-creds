@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "liquidjs": "latest",
     "@clack/prompts": "catalog:",
     "@hono/node-server": "catalog:",
     "@modelcontextprotocol/client": "latest",
@@ -12,8 +11,10 @@
     "agent-browser": "latest",
     "hono": "catalog:",
     "hono-rate-limiter": "latest",
+    "htmx-ext-sse": "latest",
     "htmx.org": "latest",
     "idiomorph": "latest",
+    "liquidjs": "latest",
     "lucide-static": "latest",
     "marked": "^18.4.0",
     "reflect-metadata": "latest",

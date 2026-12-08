@@ -11,6 +11,8 @@ import { userInfo } from 'node:os'
 import { join, posix } from 'node:path'
 import type { Context, Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
+import { text } from 'node:stream/consumers'
+import { setTimeout as delay } from 'node:timers/promises'
 import ssh2, {
   type Attributes,
   type Client,
@@ -100,7 +102,6 @@ type ActiveSession = {
 export type SshSetup = {
   port?: number
   publicKey?: string
-  error?: string
   note?: string
   targets: Record<string, Target & { line: string; fingerprint: string }>
   shares: Record<string, Share>
@@ -191,21 +192,18 @@ export async function createJump(env: Env) {
     let client: Client | undefined
     try {
       client = await connectTarget(target)
-      return await new Promise<string>((done, fail) => {
-        const timeout = setTimeout(() => (client?.destroy(), fail(new Error('Timed out'))), 30_000)
-        client!.exec(command, (err, stream) => {
-          if (err) return (clearTimeout(timeout), fail(err))
-          let stdout = '',
-            stderr = ''
-          stream.on('data', (c: Buffer) => (stdout += c.toString('utf8')))
-          stream.stderr.on('data', (c: Buffer) => (stderr += c.toString('utf8')))
-          stream.on('close', (code: number | null) => {
-            clearTimeout(timeout)
-            if (code !== 0) fail(new Error(stderr.trim() || `exit ${code ?? 'unknown'}`))
-            else done(stdout)
-          })
-        })
+      const run = async () => {
+        const stream = await new Promise<ClientChannel>((done, fail) =>
+          client!.exec(command, (err, channel) => (err ? fail(err) : done(channel))),
+        )
+        const [stdout, stderr, [code]] = await Promise.all([text(stream), text(stream.stderr), once(stream, 'close')])
+        if (code !== 0) throw new Error(stderr.trim() || `exit ${code ?? 'unknown'}`)
+        return stdout
+      }
+      const timedOut = delay(30_000, undefined, { ref: false }).then(() => {
+        throw new Error('Timed out')
       })
+      return await Promise.race([run(), timedOut])
     } catch (error) {
       throw new SetupError(
         `Could not run a command as ${target.account}@${target.host}:${target.port}: ${(error as Error).message}`,
@@ -364,7 +362,7 @@ export async function createJump(env: Env) {
     const r = resolveJumpItem(item)
     if (r && !(r.kind === 'ssh' ? r.target : r.share)) return say('unknown_name', r)
   }
-  function unavailable(_agentId: string, item: string) {
+  function unavailable(item: string) {
     const r = resolveJumpItem(item)
     if (!r) return undefined
     if (r.kind === 'ssh') return r.target ? undefined : say('there_is_no', { thing: 'target named', name: r.name })
@@ -375,7 +373,7 @@ export async function createJump(env: Env) {
         : say('share_no_sftp', r)
   }
   const overSsh = (grant: { agentId: string; item: string }) =>
-    Boolean(resolveJumpItem(grant.item)) && unavailable(grant.agentId, grant.item) === undefined
+    Boolean(resolveJumpItem(grant.item)) && unavailable(grant.item) === undefined
   const sshGrants = (agentId?: string) =>
     env.grants().filter((grant) => overSsh(grant) && (agentId === undefined || grant.agentId === agentId))
   function describe(item: string): Description {

@@ -1,16 +1,10 @@
 // The encrypted store: one file holding a random data key, wrapped by a key scrypt derives from the owner's password,
 // and every secret sealed with that data key (AES-256-GCM). A successful unwrap is the password check, so no password
 // hash is stored. Clear values exist only in memory after unlock.
-import { execFile } from 'node:child_process'
 import { createCipheriv, createDecipheriv, randomBytes, scrypt } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { promisify } from 'node:util'
+import { readFile } from 'node:fs/promises'
 import writeFile from 'write-file-atomic'
 import { z } from 'zod'
-
-const run = promisify(execFile)
 
 // A released secret has no hosts and no variable: the agent reads the value itself.
 export type OwnerSecret = { value: string; hosts: string[]; env: string; release: boolean }
@@ -73,24 +67,6 @@ function store(path: string, dataKey: Buffer, vault: Vault, wrap: Wrap): Store {
       wrap = await wrapKey(password, dataKey)
       await save()
     },
-  }
-}
-
-// Speaker's own SSH key, made with OpenSSH's ssh-keygen in a private temporary directory.
-export async function generateSshKey(): Promise<Vault['ssh']> {
-  const dir = await mkdtemp(join(tmpdir(), 'speaker-key-'))
-  try {
-    await run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'speaker', '-f', join(dir, 'key')]).catch(
-      (error: Error) => {
-        throw new Error(`ssh-keygen is required to create speaker's SSH key: ${error.message}`)
-      },
-    )
-    return {
-      private: await readFile(join(dir, 'key'), 'utf8'),
-      public: (await readFile(join(dir, 'key.pub'), 'utf8')).trim(),
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true })
   }
 }
 

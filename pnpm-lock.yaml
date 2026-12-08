@@ -258,9 +258,6 @@ importers:
 
   speaker:
     dependencies:
-      liquidjs:
-        specifier: latest
-        version: 10.31.0
       '@clack/prompts':
         specifier: 'catalog:'
         version: 1.9.0
@@ -285,12 +282,18 @@ importers:
       hono-rate-limiter:
         specifier: latest
         version: 0.5.4(hono@4.13.23)
+      htmx-ext-sse:
+        specifier: latest
+        version: 2.2.4
       htmx.org:
         specifier: latest
         version: 2.0.11
       idiomorph:
         specifier: latest
         version: 0.8.0
+      liquidjs:
+        specifier: latest
+        version: 10.31.0
       lucide-static:
         specifier: latest
         version: 1.87.0
@@ -1004,6 +1007,9 @@ packages:
   hookable@6.1.2:
     resolution: {integrity: sha512-+abwxtiEA52GCVIsQqut3S/uKTbUwYIp4Pe/vv+6py5XiXBCqMZHg6pA6Y5qhgLSEys0/cYuPbO0z1QFj5ZCmg==}
 
+  htmx-ext-sse@2.2.4:
+    resolution: {integrity: sha512-LJmxVhykyflBWgh5PvbRidcyuqMHlgfajmmzumvKctv9puvsufeH6OaejSMZTNTnEI8O2wXXn4ZZtBdpEMqmEQ==}
+
   htmx.org@2.0.11:
     resolution: {integrity: sha512-Thx/WtpeOQqSrqBCw/A1cwGJGg4UrVa3+sW0GmrM3p4gJgO89ecH4qtbnyzDDWFvBTqjnIMCgELTNt636dtamA==}
 
@@ -1683,6 +1689,10 @@ snapshots:
   hono@4.13.23: {}
 
   hookable@6.1.2: {}
+
+  htmx-ext-sse@2.2.4:
+    dependencies:
+      htmx.org: 2.0.11
 
   htmx.org@2.0.11: {}
 

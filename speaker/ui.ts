@@ -216,18 +216,8 @@ document.addEventListener('htmx:beforeSwap', (e) => {
 document.addEventListener('input', tick)
 document.addEventListener('htmx:afterSwap', tick)
 const b64 = (s) => Uint8Array.from(atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
-let sse
-const connectEvents = () => {
-  if (sse || !('EventSource' in window)) return
-  let first = true
-  sse = new EventSource('/admin/events')
-  sse.addEventListener('change', () => {
-    say('Live', false)
-    if (first) { first = false; return }
-    window.dispatchEvent(new CustomEvent('speaker:change'))
-  })
-  sse.onerror = () => say('Offline', true)
-}
+document.addEventListener('htmx:sseOpen', () => say('Live', false))
+document.addEventListener('htmx:sseError', () => say('Offline', true))
 const syncPush = async () => {
   const btn = document.querySelector('[data-push-toggle]')
   const note = document.getElementById('push-status')
@@ -285,7 +275,7 @@ document.addEventListener('click', async (e) => {
     btn.disabled = false
   }
 })
-document.addEventListener('DOMContentLoaded', () => { tick(); reveal(); connectEvents(); syncPush() })
+document.addEventListener('DOMContentLoaded', () => { tick(); reveal(); syncPush() })
 document.addEventListener('htmx:afterSettle', syncPush)
 addEventListener('hashchange', reveal)
 setInterval(tick, 60_000)`
@@ -300,7 +290,7 @@ const htmxConfig = JSON.stringify({
   ],
 })
 const head = (nonce = '') =>
-  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="htmx-config" content="${htmxConfig}"><title>Speaker for the creds</title><link rel="manifest" href="/admin/manifest.json"><link rel="apple-touch-icon" href="/admin/assets/icon.svg"><link rel="stylesheet" href="/admin/assets/pico.css"><style>${raw(css)}</style><script src="/admin/assets/htmx.js"></script><script src="/admin/assets/idiomorph.js"></script><script nonce="${nonce}">${raw(pageScript)}</script></head>`
+  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="htmx-config" content="${htmxConfig}"><title>Speaker for the creds</title><link rel="manifest" href="/admin/manifest.json"><link rel="apple-touch-icon" href="/admin/assets/icon.svg"><link rel="stylesheet" href="/admin/assets/pico.css"><style>${raw(css)}</style><script src="/admin/assets/htmx.js"></script><script src="/admin/assets/idiomorph.js"></script><script src="/admin/assets/sse.js"></script><script nonce="${nonce}">${raw(pageScript)}</script></head>`
 const sections = [
   ['agents', 'Agents', '/admin'],
   ['log', 'Activity', '/admin/log'],
@@ -321,7 +311,7 @@ const filterEmpty = html`<div id="filter-empty" class="panel" hidden><p>No items
 const logo = html`<span class="logo" aria-hidden="true"><svg class="ic"><use href="/admin/assets/icons.svg#i-brand"></use></svg></span>`
 const confirmDialog = html`<dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body"><article><header><h3 id="confirm-title">Confirm</h3></header><p id="confirm-body"></p><footer class="actions"><button type="button" class="secondary" data-no>Keep</button><button type="button" class="deny" id="confirm-yes" data-yes>Confirm</button></footer></article></dialog>`
 export const layout = (nonce: string | undefined, section: Section, body: Html | string, pending = 0) =>
-  html`${head(nonce)}<body hx-boost="true" hx-ext="morph" hx-disabled-elt="find button"><header class="top"><div class="in"><div class="bar">${logo}<h1>Speaker for the <em>creds</em></h1><nav class="tabs" aria-label="Sections">${sections.map(
+  html`${head(nonce)}<body hx-boost="true" hx-ext="morph,sse" sse-connect="/admin/events" hx-disabled-elt="find button"><header class="top"><div class="in"><div class="bar">${logo}<h1>Speaker for the <em>creds</em></h1><nav class="tabs" aria-label="Sections">${sections.map(
     ([id, label, href]) =>
       html`<a href="${href}" ${raw(id === section ? 'aria-current="page"' : '')}>${label}${id === 'agents' ? html`<span class="count" id="nav-count" ${raw(pending ? '' : 'hidden')}>${pending}</span>` : ''}</a>`,
   )}</nav><small id="live-status">Live</small><a href="/admin">Refresh</a></div></div></header><main>${typeof body === 'string' ? raw(body) : body}</main>${confirmDialog}</body></html>`
@@ -640,7 +630,7 @@ export function agents(
         }</div>${filterEmpty}`
       : ''
   return String(
-    html`<section id="agents" hx-get="/admin/panel/agents" hx-trigger="speaker:change from:window, every 30s" hx-target="#agents" hx-swap="morph:outerHTML" hx-sync="body:queue all" data-pending="${cards.length}">${filter}${cards.length ? html`<section id="needs" class="panel region"><h2>Needs attention <small class="count">${cards.length}</small></h2><div class="cards">${cards.map(cardHtml)}</div></section>` : ''}<section id="current" class="panel"><h2>Current agents ${current.length ? html`<small class="count">${current.length}</small>` : ''}</h2>${current.length ? html`<div class="list">${current.map(agentBlock)}</div>` : empty('No agent has current access.')}<p><small>Expiry and revocation block new calls; a response already streaming may finish.</small></p></section>${rest.length ? html`<details id="idle" class="panel"><summary>No current access (${rest.length})</summary><div class="list">${rest.map(agentBlock)}</div></details>` : ''}${
+    html`<section id="agents" hx-get="/admin/panel/agents" hx-trigger="sse:change, every 30s" hx-target="#agents" hx-swap="morph:outerHTML" hx-sync="body:queue all" data-pending="${cards.length}">${filter}${cards.length ? html`<section id="needs" class="panel region"><h2>Needs attention <small class="count">${cards.length}</small></h2><div class="cards">${cards.map(cardHtml)}</div></section>` : ''}<section id="current" class="panel"><h2>Current agents ${current.length ? html`<small class="count">${current.length}</small>` : ''}</h2>${current.length ? html`<div class="list">${current.map(agentBlock)}</div>` : empty('No agent has current access.')}<p><small>Expiry and revocation block new calls; a response already streaming may finish.</small></p></section>${rest.length ? html`<details id="idle" class="panel"><summary>No current access (${rest.length})</summary><div class="list">${rest.map(agentBlock)}</div></details>` : ''}${
       approved.length
         ? html`<details id="hosts" class="panel"><summary>Hosts (${approved.length})${down ? html`<span class="warn">&nbsp;· ${down} not connected</span>` : ''}</summary><div>${approved.map(
             (h) => {

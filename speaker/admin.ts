@@ -120,6 +120,7 @@ self.addEventListener('notificationclick', (e) => {
 })`
   admin.get('/assets/htmx.js', cached('text/javascript', asset('htmx.org/dist/htmx.min.js')))
   admin.get('/assets/idiomorph.js', cached('text/javascript', asset('idiomorph/dist/idiomorph-ext.min.js')))
+  admin.get('/assets/sse.js', cached('text/javascript', asset('htmx-ext-sse/dist/sse.min.js')))
   admin.get('/assets/pico.css', cached('text/css', asset('@picocss/pico/css/pico.indigo.min.css')))
   admin.get('/assets/icons.svg', cached('image/svg+xml', sprite))
   admin.get('/assets/icon.svg', cached('image/svg+xml', appIcon))

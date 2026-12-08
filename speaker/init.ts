@@ -1,5 +1,6 @@
 // `mise run init speaker`: first-time setup. Asks for the owner password and the address others reach this machine at,
 // creates the encrypted store with speaker's own code and writes speaker/.env. Every question has a flag (`--help`).
+import { text } from 'node:stream/consumers'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, writeFile } from 'node:fs/promises'
 import { homedir, networkInterfaces } from 'node:os'
@@ -42,9 +43,7 @@ const lanAddress = () =>
 
 async function ownerPassword(stdin: boolean | undefined, yes: boolean | undefined) {
   if (stdin) {
-    let text = ''
-    for await (const chunk of process.stdin) text += chunk
-    return text.replace(/\r?\n$/, '')
+    return (await text(process.stdin)).replace(/\r?\n$/, '')
   }
   if (yes) fail('--yes needs the owner password', 'pipe it in and pass --password-stdin')
   const first = answered(

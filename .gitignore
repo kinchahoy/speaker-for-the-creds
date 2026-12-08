@@ -17,3 +17,4 @@ herdr/mods/*/jsconfig.json
 # Editor and agent-tool local state (agent worktrees synced from other machines land here too).
 .claude/
 .vscode/
+herdr/mods/speaker/main.js
