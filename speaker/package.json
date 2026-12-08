@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "liquidjs": "latest",
     "@clack/prompts": "catalog:",
     "@hono/node-server": "catalog:",
     "@modelcontextprotocol/client": "latest",

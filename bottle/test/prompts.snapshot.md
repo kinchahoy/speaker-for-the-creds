@@ -4,7 +4,7 @@ You are a coding agent in a disposable VM. Your briefing is the first message (/
 
 # Briefing (setup: example)
 
-You run in a disposable Linux VM. Unattended run: nobody is at this terminal.The folders and tools below are what this setup offers, not hints about the task; most tasks need only a few. The task is the owner prompt.
+You run in a disposable Linux VM. Unattended run: nobody is at this terminal. The folders and tools below are what this setup offers, not hints about the task; most tasks need only a few. The task is the owner prompt.
 
 
 - `/work`: scratch workspace, destroyed when the task closes.
@@ -30,7 +30,7 @@ A note about ext-a.
 
 # Briefing (setup: example)
 
-You run in a disposable Linux VM. The owner is at this terminal; `ask_user_question` asks them.The folders and tools below are what this setup offers, not hints about the task; most tasks need only a few. The task is what the owner asks for.
+You run in a disposable Linux VM. The owner is at this terminal; `ask_user_question` asks them. The folders and tools below are what this setup offers, not hints about the task; most tasks need only a few. The task is what the owner asks for.
 
 
 - `/work`: scratch workspace, destroyed when the task closes.

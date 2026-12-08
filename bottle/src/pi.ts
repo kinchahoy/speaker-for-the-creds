@@ -99,7 +99,7 @@ const modelsJson = (config: Config) => ({
   providers: Object.assign({}, ...modules(config).sources.map((source) => source.providers(config.modelHost))),
 });
 
-const liquid = new Liquid({ strictVariables: true, strictFilters: true, trimTagRight: true, greedy: false });
+const liquid = new Liquid({ strictVariables: true, strictFilters: true, greedy: false });
 const prompts = liquid.parse(readFileSync(new URL("../prompts.md", import.meta.url), "utf8"));
 const render = (part: "system" | "briefing", values: object = {}): string => liquid.renderSync(prompts, { part, ...values }).trim();
 

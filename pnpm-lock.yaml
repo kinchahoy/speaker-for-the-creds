@@ -258,6 +258,9 @@ importers:
 
   speaker:
     dependencies:
+      liquidjs:
+        specifier: latest
+        version: 10.31.0
       '@clack/prompts':
         specifier: 'catalog:'
         version: 1.9.0
