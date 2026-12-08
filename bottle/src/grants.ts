@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { z } from "zod";
-import { durationNames, type ErrorCode } from "../../speaker/items.ts";
+import { durationNames, grantInputSchema, type ErrorCode } from "../../speaker/grants.ts";
+import type { GrantInput } from "../../speaker/kinds/types.ts";
 
 const Limits = z
   .object({
@@ -11,6 +12,8 @@ const Limits = z
     maxRuntimeHours: z.number().positive(),
     /** Spend cap: model requests per agent. */
     maxModelRequests: z.number().int().positive().optional(),
+    /** Spend cap: model tokens per agent. */
+    maxModelTokens: z.number().int().positive().optional(),
   })
   .strict();
 
@@ -27,8 +30,8 @@ export const Template = z
     limits: Limits,
     /** The default model (an id or alias) when the launch names none. */
     model: z.string().min(1).optional(),
-    /** Items and groups the agent asks for at launch (for example `group:developer`, `site:pypi.org`, `notes.read`). */
-    want: z.array(z.string().trim().min(1)).max(50).default([]),
+    /** Capabilities and groups the agent asks for at launch (for example `group:developer`, `site:pypi.org`, `notes.read`, or a structured grant object). */
+    want: z.array(grantInputSchema).max(50).default([]),
     /** How long the first request asks for. */
     duration: z.enum(durationNames).default("2h"),
   })
@@ -59,16 +62,40 @@ export class StatusError extends Error {
   }
 }
 
+const extIdOf = (item: GrantInput) =>
+  typeof item === "string"
+    ? item.startsWith("ext:")
+      ? item.slice(4)
+      : undefined
+    : item.resource === "ext" && typeof item.id === "string"
+      ? item.id
+      : undefined;
+
 /**
  * The extensions a template gives at launch without a card: the owner wrote the template and started it, so that is the
  * decision. Only extensions that bring no sites; anything that opens the network or reaches a service still asks speaker.
  */
 export const givenAtLaunch = (template: Template, extensions: Record<string, { sites: string[] }>) =>
-  template.want.filter((item) => item.startsWith("ext:") && extensions[refOf(item)]?.sites.length === 0).map(refOf);
+  template.want.flatMap((item) => {
+    const id = extIdOf(item);
+    return id && extensions[id]?.sites.length === 0 ? [id] : [];
+  });
 
 /** The agent's first request to speaker, from its template's want list (less what launch gives, plus items the launch itself needs); none if empty. */
-export const launchRequest = (template: Template, agentId: string, extra: string[] = [], given: string[] = []) => {
-  const want = [...new Set([...template.want.filter((item) => !given.includes(refOf(item)) || !item.startsWith("ext:")), ...extra])];
+export const launchRequest = (template: Template, agentId: string, extra: GrantInput[] = [], given: string[] = []) => {
+  const kept = template.want.filter((item) => {
+    const id = extIdOf(item);
+    return !id || !given.includes(id);
+  });
+  const want: GrantInput[] = [];
+  const seen = new Set<string>();
+  for (const item of [...kept, ...extra]) {
+    const k = typeof item === "string" ? `s:${item}` : `o:${JSON.stringify(item)}`;
+    if (!seen.has(k)) {
+      seen.add(k);
+      want.push(item);
+    }
+  }
   return want.length
     ? { agentId, want, reason: `launch template ${template.id}: ${template.label}`, duration: template.duration, template: template.id }
     : undefined;
@@ -78,10 +105,10 @@ export const launchRequest = (template: Template, agentId: string, extra: string
 export type Timed = { expiresAt: string | null };
 export const unexpired = <T extends Timed>(entries: T[]) => entries.filter((entry) => entry.expiresAt === null || Date.parse(entry.expiresAt) > Date.now());
 
-/** What follows an item's kind prefix: `example.com` for `site:example.com`, `docs:rw` for `folder:docs:rw`; a service item is its own ref. */
+/** What follows an item's kind prefix: `example.com` for `site:example.com`; a resource item is its own ref. */
 export const refOf = (item: string) => item.slice(item.indexOf(":") + 1);
 
-/** Speaker owns approvals and the item grammar (speaker/items.ts); bottle adds the stricter shape of a site ref. */
+/** Speaker owns approvals and the grant grammar (speaker/grants.ts); bottle adds the stricter shape of a site ref. */
 const host = z.hostname().refine((value) => value === value.toLowerCase());
 export const siteRef = z.union([
   host,
@@ -90,22 +117,21 @@ export const siteRef = z.union([
     .startsWith("*.")
     .refine((value) => host.safeParse(value.slice(2)).success),
 ]);
-/** A `secret:<NAME>` grant names a secret in speaker and arrives with the hosts the owner bound it to. */
-export const secretHosts = z.array(siteRef).min(1);
+/** An `http` grant with `hosts` arrives with the hosts speaker's proxy terminates. */
+export const proxyHosts = z.array(siteRef).min(1);
 
-/** Guests may use only the agent-facing speaker API and service proxy. */
-/** `modelServices`: the speaker services behind hosted models, reached only through the model door (its cap and model-calls.jsonl). */
+/** Guests may use only the agent-facing speaker API and resource proxy. */
+/** `modelServices`: the speaker resources behind hosted models, reached only through the model door (its cap and model-calls.jsonl). */
 export const speakerRequestAllowed = (speaker: URL, url: URL, method: string, modelServices: string[]) => {
   if (url.origin !== speaker.origin) return false;
   const path = url.pathname;
   if (path.startsWith("/_speaker/"))
     return (
-      (method === "GET" && /^\/_speaker\/(health|catalog|help\/[a-zA-Z0-9_-]+(?::[a-zA-Z0-9_-]+)?)$/.test(path)) ||
+      (method === "GET" && /^\/_speaker\/(health|catalog|help\/[a-zA-Z0-9_-]+)$/.test(path)) ||
       (method === "GET" && /^\/_speaker\/(requests|secrets)\/[a-zA-Z0-9_-]+$/.test(path)) ||
       (method === "POST" && (path === "/_speaker/requests" || /^\/_speaker\/browser\/[a-zA-Z0-9_-]+$/.test(path)))
     );
-  // A service, or a scope of one (`service:scope`); a scope of a hosted model's service is as closed as the service.
-  const service = /^\/([a-zA-Z0-9_-]+)(?::[a-zA-Z0-9_-]+)?(?:\/|$)/.exec(path)?.[1];
+  const service = /^\/([a-zA-Z0-9_-]+)(?:\/|$)/.exec(path)?.[1];
   return service !== undefined && service !== "admin" && !modelServices.includes(service) && !path.startsWith("/_");
 };
 

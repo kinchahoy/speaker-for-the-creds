@@ -3,20 +3,23 @@
 // (idiomorph), so open disclosures and focus stay.
 import { html, raw } from 'hono/html'
 import { marked } from 'marked'
-import { type Group, identityFields, type LogEntry, plural, type Service, type View } from './core.ts'
-import { parseItem } from './items.ts'
-import { type BrowserSite, brokerMissing, lifetimes } from './browser.ts'
+import { type Group, identityFields, type LogEntry, plural, type View } from './core.ts'
+import { formatScopeLabel } from './grants.ts'
+import type { HttpConfig } from './kinds/http.ts'
+import { driverOf } from './kinds/http-auth/index.ts'
+import type { CompiledResource, GrantSpec, ResourceKind, SetupAction } from './kinds/types.ts'
+import { brokerMissing, lifetimes } from './browser.ts'
 import type { SshSetup } from './jump.ts'
+
 type Html = ReturnType<typeof html>
-type Owned = Record<string, { hosts?: string[]; env?: string; release?: true }>
 export type Setup = {
-  services: Record<string, Service>
-  keyed: Set<string>
-  owned: Owned
+  resources: Record<string, Record<string, unknown>>
+  compiled: Record<string, CompiledResource>
+  kinds: Record<string, ResourceKind>
+  presets: Record<string, Record<string, unknown>>
+  secretsOf: (credId: string) => Record<string, string>
   groups: Record<string, Group>
   ssh: SshSetup
-  browsers: Record<string, BrowserSite>
-  // Open sessions: site -> when its lifetime ends (ms).
   live: Record<string, number>
   brokerReady: boolean
   error?: string
@@ -59,7 +62,12 @@ mark,.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:.
 .warn{color:var(--bad)}p.warn{padding:10px 14px;border-radius:.5rem;background:var(--bad-bg);border:1px solid var(--bad-line);font-weight:600}
 input[type=checkbox]{appearance:auto;width:22px;height:22px;margin:0;flex:none;vertical-align:middle}select{appearance:auto;background-image:none}input[type=search]{background-image:none;padding-inline-start:var(--pico-form-element-spacing-horizontal)}
 label{font-size:.88rem;font-weight:600}label:has(input[type=checkbox]){display:flex;align-items:center;gap:10px;min-height:44px;font-weight:400;cursor:pointer}fieldset{margin:0 0 8px;padding:0;display:grid;gap:5px}legend{padding:0;margin-bottom:4px;width:100%}
-fieldset label{padding:7px 10px;border:1px solid transparent;border-radius:.45rem;font-size:.96rem;margin:0}fieldset label:hover{background:var(--surface-2)}fieldset label small{white-space:pre-line}fieldset label span{min-width:0;overflow-wrap:anywhere}fieldset label code{background:none;padding:0;font-weight:650;font-size:.92em;color:var(--pico-color)}fieldset label small{display:block;font-size:.84rem;line-height:1.38;color:var(--pico-muted-color)}fieldset label.tier-notable{background:color-mix(in oklch,var(--t2) 5%,transparent);border-color:color-mix(in oklch,var(--t2) 20%,transparent)}fieldset label.tier-notable:hover{background:color-mix(in oklch,var(--t2) 9%,transparent)}fieldset label.tier-sensitive{background:color-mix(in oklch,var(--t3) 7%,transparent);border-color:color-mix(in oklch,var(--t3) 26%,transparent)}fieldset label.tier-sensitive:hover{background:color-mix(in oklch,var(--t3) 11%,transparent)}
+.pick-row{padding:7px 10px;border:1px solid transparent;border-radius:.45rem;font-size:.94rem}.pick-row:hover{background:var(--surface-2)}.pick-row>label{min-height:36px;padding:0;border:0;margin:0}.pick-row span{min-width:0;overflow-wrap:anywhere}.pick-row code{background:none;padding:0;font-weight:650;font-size:.9em;color:var(--pico-color)}
+.pick-row.tier-notable{background:color-mix(in oklch,var(--t2) 5%,transparent);border-color:color-mix(in oklch,var(--t2) 20%,transparent)}.pick-row.tier-notable:hover{background:color-mix(in oklch,var(--t2) 9%,transparent)}
+.pick-row.tier-sensitive{background:color-mix(in oklch,var(--t3) 7%,transparent);border-color:color-mix(in oklch,var(--t3) 26%,transparent)}.pick-row.tier-sensitive:hover{background:color-mix(in oklch,var(--t3) 11%,transparent)}
+.pick-params{margin:4px 0 2px 32px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:.84rem}.pick-param{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}
+.narrow-input{width:auto;min-width:140px;max-width:240px;min-height:30px;padding:2px 8px;margin:0;font:400 .82rem var(--pico-font-family-monospace)}
+textarea.json-cfg{font:.82rem/1.45 var(--pico-font-family-monospace)}
 button,.action-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:auto;min-height:44px;padding:0 16px;margin:0;font-size:.92rem;font-weight:650;white-space:nowrap;text-decoration:none}button.approve{background:var(--ok-btn);border-color:var(--ok-btn);color:#fff;font-weight:750}button.approve:hover{filter:brightness(.94)}button.secondary,.action-btn{background:var(--surface);color:var(--fg);border:1px solid var(--line)}button.secondary:hover,.action-btn:hover{background:var(--surface-2)}button.deny{background:transparent;color:var(--bad);border:1px solid var(--bad-line)}button.deny:hover{background:var(--bad-bg)}.stub button.deny{color:var(--fg);border-color:var(--line);font-weight:600}.stub button.deny:hover{background:var(--surface-2);border-color:color-mix(in oklch,var(--pico-color) 24%,var(--line))}form.htmx-request{opacity:.55}
 .ib{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:44px;min-height:44px;padding:0 6px;border:0;background:transparent;color:var(--pico-muted-color);font:650 .8rem var(--pico-font-family-monospace);border-radius:.4rem;text-decoration:none}.ib:hover{background:var(--surface-2);color:var(--fg)}.ib.revoke:hover,.ib.del:hover{color:var(--bad)}form:has(>.ib){display:contents}
 .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.stub button{flex:1;min-height:48px;font-size:.98rem}.stub button:first-child{flex:1.6}
@@ -82,6 +90,8 @@ dialog>article{max-width:440px}dialog>article>header,dialog>article>footer{borde
 `
 export const icons: Record<string, [icon: string, hue: number, label?: string]> = {
   brand: ['key-round', 264],
+  http: ['server', 225, 'HTTP / MCP (read)'],
+  'http-rw': ['server-cog', 264, 'HTTP / MCP (read/write)'],
   service: ['server', 225, 'Service (read)'],
   'service-rw': ['server-cog', 264, 'Service (read/write)'],
   secret: ['key-round', 68, 'Secret'],
@@ -106,21 +116,33 @@ export const icons: Record<string, [icon: string, hue: number, label?: string]> 
   add: ['plus', 0],
   check: ['refresh-cw', 0],
 }
-const glyph = (kind: string) => html`<svg class="ic"><use href="/admin/assets/icons.svg#i-${kind}"></use></svg>`
-const ico = (kind: string, label = kinds[kind as keyof typeof kinds] ?? icons[kind]?.[2] ?? kind) =>
+const iconOf = (kind: string) => icons[kind] ?? icons.service
+const glyph = (kind: string) =>
+  html`<svg class="ic"><use href="/admin/assets/icons.svg#i-${icons[kind] ? kind : 'service'}"></use></svg>`
+const ico = (kind: string, label = kinds[kind] ?? iconOf(kind)[2] ?? kind) =>
   html`<span class="k" role="img" aria-label="${label}" title="${label}">${glyph(kind)}</span>`
 const mark = (kind: string, tier?: string, label?: string) =>
-  html`<span class="mark ${tier ? `tier-${tier}` : ''}" style="--h:${icons[kind][1]}" ${raw(label ? `role="img" aria-label="${String(html`${label}`)}" title="${String(html`${label}`)}"` : 'aria-hidden="true"')}>${glyph(kind)}</span>`
+  html`<span class="mark ${tier ? `tier-${tier}` : ''}" style="--h:${iconOf(kind)[1]}" ${raw(label ? `role="img" aria-label="${String(html`${label}`)}" title="${String(html`${label}`)}"` : 'aria-hidden="true"')}>${glyph(kind)}</span>`
 
 const pageScript = `const units = [['d', 86400], ['h', 3600], ['m', 60]]
 Idiomorph.defaults.callbacks.beforeAttributeUpdated = (name) => name !== 'open'
 Idiomorph.defaults.callbacks.beforeNodeMorphed = (node) => !node.getAttribute?.('id')?.startsWith('request-')
+const secretFieldsFor = (cfg) => {
+  if (!cfg || typeof cfg !== 'object') return ['token', 'value']
+  if (cfg.kind === 'secret') return ['value']
+  if (cfg.kind !== 'http') return []
+  return { bearer: ['token'], basic: ['password'], header: ['value'], path: ['segment'], oauth2: ['clientSecret'], github_app: ['privateKeyPem'] }[cfg.auth?.type] ?? []
+}
+const syncAddSecrets = (form) => {
+  if (!form) return
+  let fields = ['token', 'value']
+  try { fields = secretFieldsFor(JSON.parse(form.elements.config.value)) } catch {}
+  form.querySelectorAll('[data-secret-field]').forEach((el) => { el.hidden = !fields.includes(el.dataset.secretField) })
+}
 const syncHeaderField = () => {
-  const sel = document.querySelector('select[name=authType]')
-  const box = document.querySelector('[data-auth-header]')
-  if (sel && box) box.hidden = sel.value !== 'header'
   const root = document.querySelector('[data-root]')
   if (root) root.hidden = document.querySelector('[name=account]')?.value.trim() !== 'root'
+  syncAddSecrets(document.querySelector('form[data-add-resource]'))
 }
 const reveal = () => {
   const target = document.getElementById(decodeURIComponent(location.hash.slice(1)))
@@ -163,7 +185,15 @@ const tick = () => {
 let pendingConfirm = null
 document.addEventListener('change', (e) => {
   if (e.target.matches('[data-all]')) e.target.closest('fieldset').querySelectorAll('input[name=items]').forEach((i) => { i.checked = e.target.checked })
-  if (e.target.matches('select[name=authType],[name=account]')) syncHeaderField()
+  if (e.target.matches('[data-preset-picker]')) {
+    const opt = e.target.selectedOptions[0], form = e.target.closest('form')
+    if (opt && form) {
+      if (opt.value) form.elements.id.value = opt.value
+      if (opt.dataset.config) form.elements.config.value = opt.dataset.config
+      syncAddSecrets(form)
+    }
+  }
+  if (e.target.matches('[name=account]')) syncHeaderField()
   if (e.target.matches('[name=kind],[name=duration],[name=items]')) tick()
 })
 document.addEventListener('click', (e) => {
@@ -213,7 +243,14 @@ document.addEventListener('htmx:beforeSwap', (e) => {
   e.detail.shouldSwap = false
   say(xhr.responseText.trim().slice(0, 100) || 'Request failed', true)
 })
-document.addEventListener('input', tick)
+document.addEventListener('input', (e) => {
+  if (e.target.matches('form[data-add-resource] [name=config]')) syncAddSecrets(e.target.form)
+  if (e.target.matches('input[name^="narrow."]') && e.target.value.trim()) {
+    const cb = e.target.closest('.pick-row')?.querySelector('input[name=items]')
+    if (cb) cb.checked = true
+  }
+  tick()
+})
 document.addEventListener('htmx:afterSwap', tick)
 const b64 = (s) => Uint8Array.from(atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
 document.addEventListener('htmx:sseOpen', () => say('Live', false))
@@ -297,7 +334,8 @@ const sections = [
   ['services', 'Setup', '/admin?section=services'],
 ] as const
 export type Section = (typeof sections)[number][0]
-const kinds = {
+const kinds: Record<string, string> = {
+  http: 'Services',
   service: 'Services',
   site: 'Sites',
   secret: 'Secrets',
@@ -355,20 +393,11 @@ export const setPasswordPage = (exposed: boolean, moved?: string, error?: string
     error,
   )
 const labels: Record<string, string> = {
-  '': 'No: it has its own key',
   permanent: 'Until revoked',
-  none: 'None (keyless)',
-  path: 'Path (the key is a URL segment)',
-  ask: 'Ask the owner',
-  open: 'Open (any agent may read)',
-  never: 'Never',
 }
 const hidden = (name: string, value: string) => html`<input name="${name}" type="hidden" value="${value}">`
 const input = (name: string, label: string, type = 'text', value = '') =>
-  // A credential is masked text, not a password field, so the browser does not offer to save it as a login.
-  type === 'password'
-    ? html`<label>${label}<input name="${name}" type="text" value="${value}" class="masked" autocomplete="off" spellcheck="false" autocapitalize="off" data-1p-ignore data-lpignore="true"></label>`
-    : html`<label>${label}<input name="${name}" type="${type}" value="${value}"></label>`
+  html`<label>${label}<input name="${name}" type="${type}" value="${value}"></label>`
 const select = (name: string, label: string, values: readonly string[], chosen = '') =>
   html`<label>${label}<select name="${name}">${values.map((value) => html`<option value="${value}" ${raw(value === chosen ? 'selected' : '')}>${labels[value] ?? value}</option>`)}</select></label>`
 const area = (name: string, label: string, value = '', rows = 2) =>
@@ -403,12 +432,14 @@ const span = (ms: number) =>
     : ms % 3_600_000 === 0
       ? `${ms / 3_600_000}h`
       : `${Math.round(ms / 60_000)}m`
-const level = (item: string) => {
-  const { base } = parseItem(item)
-  return /\.full$|:rw$/.test(base) ? 'RW' : /\.read$|^folder:/.test(base) ? 'R' : ''
-}
 const addr = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
-const under = (full: string, parent?: string) => (parent && full.startsWith(parent) ? full.slice(parent.length) : full)
+const fmtVal = (v: string | string[]) => (Array.isArray(v) ? v.join(', ') : v)
+const chipLabel = (grant: GrantSpec) =>
+  grant.resource === 'site' && typeof grant.params.host === 'string'
+    ? grant.params.host.replace(/^\*\./, '')
+    : ['ext', 'mcp', 'host'].includes(grant.resource) && typeof grant.params.id === 'string'
+      ? grant.params.id
+      : grant.resource
 
 // The Agents panel: what needs a decision, then each agent with its access beneath it, then the quiet rest. The morph
 // skips request cards, so unticked items, a chosen duration and an open Review stay.
@@ -416,7 +447,7 @@ export function agents(
   { hosts, agents: all, cards, grants, sessions }: View,
   groups: Record<string, Group>,
   connected: Set<string>,
-  services: Record<string, Service>,
+  resources: Record<string, Record<string, unknown>>,
 ) {
   const byId = new Map(all.map((a) => [a.id, a]))
   const title = (a: View['agents'][number]) => (a.title ? html` <small>${a.title}</small>` : '')
@@ -435,66 +466,68 @@ export function agents(
       ? html` <mark>same agent enrolled ${Math.round((a.createdAt - Math.max(...earlier.map((o) => o.createdAt))) / 60_000)} min earlier</mark>`
       : ''
   }
-  const itemIcon = (i: Card['items'][number]): [icon: string, label: string] => {
-    const icon = ['service', 'folder'].includes(i.kind) && level(i.item) === 'RW' ? `${i.kind}-rw` : i.kind
-    return [icon, icons[icon]?.[2] ?? '']
+  const itemIcon = (kind: string, action: string): [icon: string, label: string] => {
+    const icon = (kind === 'http' || kind === 'folder') && action === 'write' ? `${kind}-rw` : kind
+    return [icon, iconOf(icon)[2] ?? '']
   }
   const pick = (i: Card['items'][number]) => {
-    const [icon, label] = itemIcon(i)
+    const [icon, label] = itemIcon(i.kind, i.grant.action)
     const tier = i.tier ?? 'routine'
-    return html`<label class="tier-${tier}"><input type="checkbox" name="items" value="${i.item}" ${raw(i.wider ? '' : 'checked')}>${mark(icon, tier, tier === 'sensitive' ? `${label}, sensitive` : label)}<span><code>${i.item}</code>${tier === 'sensitive' ? html` <small>sensitive</small>` : ''} <small>${i.text}</small>${i.kind === 'browser' ? html` <a href="/admin?section=services#setup-browsers" hx-boost="false">Open it to log in</a>` : ''}${i.warning ? html` <mark title="${i.hint ?? ''}">${i.warning}</mark>` : ''}</span></label>`
+    const showParams = i.params.length > 0 || Boolean(i.escalates)
+    return html`<div class="pick-row tier-${tier}"><label><input type="checkbox" name="items" value="${i.key}" ${raw(i.wider ? '' : 'checked')}>${mark(icon, tier, tier === 'sensitive' ? `${label}, sensitive` : label)}<span><strong>${i.grant.action} ${i.grant.resource}</strong> <small>${i.title}</small>${tier === 'sensitive' ? html` <small>sensitive</small>` : ''}${i.kind === 'browser' ? html` <a href="/admin?section=services#setup-browsers" hx-boost="false">Open it to log in</a>` : ''}${i.warning ? html` <mark title="${i.hint ?? ''}">${i.warning}</mark>` : ''}</span></label>${
+      showParams
+        ? html`<div class="pick-params">${
+            i.escalates ? html`<mark>action: ${i.escalates.fromAction} -> ${i.escalates.toAction}</mark>` : ''
+          }${i.params.map((p) =>
+            p.value !== undefined
+              ? html`<span class="pick-param"><code>${p.name}: ${fmtVal(p.value)}</code>${p.was !== undefined ? html`<mark>was ${fmtVal(p.was)} -> ${fmtVal(p.value)}</mark>` : ''}</span>`
+              : html`<span class="pick-param"><mark>${p.name}: ANY</mark>${p.was !== undefined ? html`<mark>was ${fmtVal(p.was)} -> ANY</mark>` : ''}<input class="narrow-input" type="text" name="narrow.${i.key}.${p.name}" placeholder="${p.example === undefined ? '' : fmtVal(p.example)}" aria-label="Narrow ${p.name} for ${i.key}"></span>`,
+          )}</div>`
+        : ''
+    }</div>`
   }
-  const isPrivate = (kind: string, item: string) =>
-    kind === 'service'
-      ? services[parseItem(item).base.replace(/\.(read|full)$/, '')]?.auth.type !== 'none'
+  const isPrivate = (kind: string, resource: string) =>
+    kind === 'http'
+      ? (resources[resource] as HttpConfig | undefined)?.auth?.type !== 'none'
       : ['folder', 'ssh', 'browser', 'secret'].includes(kind)
-  const isWeb = (kind: string, reach: string[]) => kind === 'site' || (kind === 'ext' && reach.length > 1)
+  const isWeb = (kind: string, reach?: string[]) => kind === 'site' || (kind === 'ext' && (reach?.length ?? 0) > 1)
   const meta = ({ who, type, subject }: Card) =>
     type === 'host'
       ? html`<small class="card-meta" id="host-${subject}">${registered({ source: who.source, registeredAt: who.at as number })}</small>`
       : html`${who.agent !== undefined ? html`<small class="card-meta">${idLine('self', { agent: who.agent })}</small>` : ''}<small class="card-meta">${idLine('known', who)}${twin(byId.get(subject))}</small>`
-  const kindOrder = ['ssh', 'secret', 'browser', 'folder', 'service', 'mcp', 'ext', 'site', 'host'] as const
-  const shortParts = (item: string, kind: string) => {
-    const { base, conditions } = parseItem(item)
-    if (kind === 'service') {
-      const id = base.replace(/\.(read|full)$/, '')
-      const i = id.indexOf(':')
-      return {
-        lbl: i < 0 ? id : id.slice(0, i),
-        sc: i < 0 ? '' : `/${id.slice(i + 1)}`,
-        cond: conditions !== undefined,
-      }
-    }
-    if (kind === 'site') return { lbl: base.slice(5).replace(/^\*\./, ''), sc: '', cond: false }
-    if (kind === 'folder') return { lbl: base.slice(7).replace(/:rw$/, ''), sc: '', cond: false }
-    return { lbl: base.slice(base.indexOf(':') + 1), sc: '', cond: false }
-  }
+  const kindOrder = ['ssh', 'secret', 'browser', 'folder', 'http', 'service', 'mcp', 'ext', 'site', 'host'] as const
   const roIcon = html`<svg class="ic-ro" aria-label="read-only"><use href="/admin/assets/icons.svg#i-ro"></use></svg>`
-  type GridEntry = { item: string; kind: string; id?: string; title?: string; badge?: string }
+  type GridEntry = {
+    label: string
+    kind: string
+    readOnly: boolean
+    scopeLabel?: string
+    id?: string
+    title?: string
+    badge?: string
+  }
   const kindGrid = (entries: GridEntry[], ask = false) => {
     const byKind = new Map<string, GridEntry[]>()
     for (const e of entries) byKind.set(e.kind, [...(byKind.get(e.kind) ?? []), e])
     const tokHtml = (e: GridEntry) => {
-      const ro = level(e.item) === 'R'
-      const { lbl, sc, cond } = shortParts(e.item, e.kind)
-      const body = html`${lbl}${sc ? html`<span class="sc">${sc}</span>` : ''}${cond ? html` <span class="cond">[scoped]</span>` : ''}${ro ? roIcon : ''}${e.badge ? html` <mark>${e.badge}</mark>` : ''}`
+      const body = html`${e.label}${e.scopeLabel ? html` <span class="cond">${e.scopeLabel}</span>` : ''}${e.readOnly ? roIcon : ''}${e.badge ? html` <mark>${e.badge}</mark>` : ''}`
       return e.id
-        ? html`<button type="button" class="tok${ro ? ' ro' : ''}" popovertarget="${e.id}" title="${e.title ?? e.item}">${body}</button>`
-        : html`<span class="tok static${ro ? ' ro' : ''}" title="${e.title ?? e.item}">${body}</span>`
+        ? html`<button type="button" class="tok${e.readOnly ? ' ro' : ''}" popovertarget="${e.id}" title="${e.title ?? e.label}">${body}</button>`
+        : html`<span class="tok static${e.readOnly ? ' ro' : ''}" title="${e.title ?? e.label}">${body}</span>`
     }
     const comma = (list: Html[]) => list.map((el, i) => (i ? html`, ${el}` : el))
+    const order = [...kindOrder, ...[...byKind.keys()].filter((k) => !(kindOrder as readonly string[]).includes(k))]
     const cells: Html[] = []
-    for (const k of kindOrder) {
+    for (const k of order) {
       const list = byKind.get(k) ?? []
       if (!list.length) continue
-      const span = k === 'site' || (k === 'service' && list.length > 1)
+      const span = k === 'site' || ((k === 'http' || k === 'service') && list.length > 1)
       const val =
         k === 'site' && list.length > 4
           ? html`${comma(list.slice(0, 4).map(tokHtml))}<details class="more-sites"><summary>+${list.length - 4}</summary>, ${comma(list.slice(4).map(tokHtml))}</details>`
           : html`${comma(list.map(tokHtml))}`
-      cells.push(
-        html`<div class="kcell${span ? ' span' : ''}"><span class="lk">${k === 'site' ? 'web' : k}</span><span>${val}</span></div>`,
-      )
+      const lk = k === 'site' ? 'web' : k === 'http' ? 'service' : k
+      cells.push(html`<div class="kcell${span ? ' span' : ''}"><span class="lk">${lk}</span><span>${val}</span></div>`)
     }
     if (!cells.length) return ''
     return html`<div class="af"><div class="afr">${ask ? html`<span class="plus">+</span>` : ''}<div class="av"><div class="kgrid">${cells}</div></div></div></div>`
@@ -504,9 +537,9 @@ export function agents(
     const host = r.type === 'host'
     const a = byId.get(r.subject)
     const heldGrants = host ? [] : grants.filter((g) => g.subject === r.subject)
-    const reqPrivate = !host && r.items.some((i) => isPrivate(i.kind, i.item))
-    const reqWeb = !host && r.items.some((i) => isWeb(i.kind, i.reach))
-    const heldPrivate = heldGrants.some((g) => isPrivate(g.kind, g.item))
+    const reqPrivate = !host && r.items.some((i) => isPrivate(i.kind, i.grant.resource))
+    const reqWeb = !host && r.items.some((i) => isWeb(i.kind))
+    const heldPrivate = heldGrants.some((g) => isPrivate(g.kind, g.grant.resource))
     const heldWeb = heldGrants.some((g) => isWeb(g.kind, g.detail.reach))
     const combo =
       reqPrivate && reqWeb
@@ -519,7 +552,14 @@ export function agents(
     const asked = r.want
       .filter((w) => w.startsWith('group:') && Object.hasOwn(groups, w.slice(6)))
       .map((w) => ({ name: w.slice(6), ...groups[w.slice(6)] }))
-      .map((g) => ({ ...g, members: r.items.filter((i) => g.items.includes(i.item)) }))
+      .map((g) => ({
+        ...g,
+        members: r.items.filter((i) =>
+          g.items.some((x) =>
+            typeof x === 'string' ? x === i.key : x.resource === i.grant.resource && x.action === i.grant.action,
+          ),
+        ),
+      }))
       .filter((g) => g.members.length)
     const loose = r.items.filter((i) => !asked.some((g) => g.members.includes(i)))
     const sets = html`${asked.map(
@@ -533,26 +573,30 @@ export function agents(
     const risky =
       !host &&
       (['1d', '30d', 'permanent'].includes(r.duration) || r.items.some((i) => i.tier === 'sensitive' && !i.wider))
-    const noted = r.items.filter((i) => i.warning || i.tier === 'sensitive')
+    const noted = r.items.filter((i) => i.warning || i.tier === 'sensitive' || i.escalates)
+    const openDetails = r.items.some(
+      (i) => i.wider || i.escalates || (i.params.length > 0 && !['site', 'ext', 'mcp', 'host'].includes(i.kind)),
+    )
     const tpl = r.template ?? a?.template
     const grid = kindGrid(
       r.items.map((i) => ({
-        item: i.item,
+        label: chipLabel(i.grant),
         kind: i.kind,
-        title: [i.item, i.text, i.warning].filter(Boolean).join(' · '),
+        readOnly: i.readOnly,
+        scopeLabel: i.scopeLabel,
+        title: [i.item, i.summary, i.warning].filter(Boolean).join(' · '),
       })),
       true,
     )
     return html`<article id="request-${r.id}" data-kind="${[...new Set(r.items.map((i) => i.kind))].join(' ')}"><header><div class="card-head"><span><strong>${a ? a.label : r.who.label}</strong>${tpl ? html` <span class="tbadge" title="Template ${tpl}">${tpl}</span>` : ''} <small title="Chosen by the agent; speaker has not verified it">self-reported</small>${a ? title(a) : ''}${r.as ? html` <small>as <code>${r.as}</code></small>` : ''}</span><small class="dim">${host ? 'wants to register' : html`${a?.sandboxHost ? `${a.sandboxHost} · ` : ''}${local(r.createdAt, 'Requested ')}`}</small></div>${meta(r)}</header>${grid}${noted.map(
       (i) => {
-        const [icon, label] = itemIcon(i)
+        const [icon, label] = itemIcon(i.kind, i.grant.action)
         return html`<p class="alert">${mark(icon, i.tier ?? 'sensitive', label)}<span><code>${i.item}</code>${i.warning ? html` <mark title="${i.hint ?? ''}">${i.warning}</mark>` : ''}</span></p>`
       },
-    )}${combo ? html`<p class="context-note">${glyph('info')}<span>${combo}</span></p>` : ''}${host ? '' : html`<p class="reason">${r.reason ? html`<q>${r.reason}</q>` : html`<small>No reason given</small>`}</p>`}<form method="post" action="/admin/requests/${r.id}/approve">${r.items.map((i) => hidden('shown', i.item))}<details class="sub-details"><summary>Pick items (${r.items.length})</summary>${sets}</details><div class="stub">${duration}<div class="actions"><button class="approve${risky ? ' secondary' : ''}" ${raw(host ? '' : 'data-sync')}>${host ? 'Approve host' : `Approve ${r.duration === 'permanent' ? 'until revoked' : `for ${r.duration}`}`}</button><button class="deny" formaction="/admin/requests/${r.id}/deny">${host ? 'Deny host' : 'Deny'}</button></div></div></form>${r.trigger ? html`<footer><small>Triggered by <code>${r.trigger}</code></small></footer>` : ''}</article>`
+    )}${combo ? html`<p class="context-note">${glyph('info')}<span>${combo}</span></p>` : ''}${host ? '' : html`<p class="reason">${r.reason ? html`<q>${r.reason}</q>` : html`<small>No reason given</small>`}</p>`}<form method="post" action="/admin/requests/${r.id}/approve">${r.items.map((i) => hidden('shown', i.key))}<details class="sub-details" ${raw(openDetails ? 'open' : '')}><summary>Pick items (${r.items.length})</summary>${sets}</details><div class="stub">${duration}<div class="actions"><button class="approve${risky ? ' secondary' : ''}" ${raw(host ? '' : 'data-sync')}>${host ? 'Approve host' : `Approve ${r.duration === 'permanent' ? 'until revoked' : `for ${r.duration}`}`}</button><button class="deny" formaction="/admin/requests/${r.id}/deny">${host ? 'Deny host' : 'Deny'}</button></div></div></form>${r.trigger ? html`<footer><small>Triggered by <code>${r.trigger}</code></small></footer>` : ''}</article>`
   }
 
   const end = (g: { expiresAt: string | null }) => (g.expiresAt ? Date.parse(g.expiresAt) : Number.POSITIVE_INFINITY)
-  const sid = (g: Grant) => parseItem(g.item).base.replace(/\.(read|full)$/, '')
   const agentBlock = (a: View['agents'][number]) => {
     const mine = grants.filter((g) => g.subject === a.id).sort((x, y) => end(x) - end(y))
     const open = sessions.filter((s) => s.agent === a.id)
@@ -568,30 +612,36 @@ export function agents(
     }
     const extendable = (g: Grant) => g.expiresAt !== null && g.grantedMs !== undefined
     const span1 = (g: Grant) => span(g.grantedMs ?? 0)
-    const addrOf = (id: string) => (services[id] ? addr(services[id].baseUrl) : '')
+    const detailOf = (g: Grant) => (g.kind === 'http' ? addr(g.detail.text) : g.detail.text)
     const entries: GridEntry[] = [
       ...mine.map((g) => ({
-        item: g.item,
+        label: chipLabel(g.grant),
         kind: g.kind,
+        readOnly: (g.kind === 'http' || g.kind === 'folder') && g.grant.action === 'read',
+        scopeLabel: formatScopeLabel(g.grant),
         id: `grant-${g.id}`,
-        title: [g.item, g.kind === 'service' ? addrOf(sid(g)) : g.detail.text, g.detail.warning]
-          .filter(Boolean)
-          .join(' · '),
+        title: [g.item, detailOf(g), g.detail.warning].filter(Boolean).join(' · '),
         badge: enforcing[g.enforcement as keyof typeof enforcing]?.[0],
       })),
       ...open.map((s) => ({
-        item: `ssh:${s.what}`,
+        label: s.what,
         kind: 'ssh',
+        readOnly: false,
         id: `ssh-${s.id}`,
         title: `Open SSH session ${s.what}`,
         badge: 'live',
       })),
-      ...held.map((item) => ({ item, kind: 'ext', title: `${item} (launch template)` })),
+      ...held.map((item) => ({
+        label: item.startsWith('ext:') ? item.slice(4) : item,
+        kind: 'ext',
+        readOnly: false,
+        title: `${item} (launch template)`,
+      })),
     ]
     const barFor = (g: Grant) => {
       const id = hidden('id', g.id)
       const gone = `Revoke ${g.item} for ${g.label}? Calls using it are blocked immediately.`
-      const detail = g.kind === 'service' ? addrOf(sid(g)) : g.detail.text
+      const detail = detailOf(g)
       return html`<div class="ibar" id="grant-${g.id}" popover data-item="${g.item}" data-expires="${g.expiresAt ?? ''}"><code>${g.item}</code>${detail ? html`<span class="dim">${detail}</span>` : ''}${state(g)}${g.detail.warning ? html`<mark title="${g.detail.hint ?? ''}">${g.detail.warning}</mark>` : ''}${g.uses ? html`<a href="/admin/log?grant=${encodeURIComponent(g.id)}">${plural(g.uses, 'use', 'uses')}</a>` : ''}<span class="grow"></span><span class="dim">${when(g)}</span>${extendable(g) ? button('/admin/grants/extend', id, `Extend ${span1(g)}`) : ''}${button('/admin/grants/revoke', id, 'Revoke', gone)}<button type="button" class="ib" popovertarget="grant-${g.id}" popovertargetaction="hide" aria-label="Close">×</button></div>`
     }
     const sessBar = (s: (typeof open)[number]) =>
@@ -617,15 +667,14 @@ export function agents(
     ...(sessions.length ? ['ssh'] : []),
     ...(all.some((a) => a.launched?.length) ? ['ext'] : []),
   ])
+  const chipKinds = [...new Set([...Object.keys(kinds), ...present])].filter((k) => present.has(k))
   const filter =
     cards.length + current.length > 1
       ? html`<div class="chips" role="search"><input type="text" id="filter-q" name="q" placeholder="Filter by name or item" aria-label="Search">${
           present.size > 1
-            ? html`<label><input type="radio" name="kind" value="" checked>All</label>${Object.entries(kinds)
-                .filter(([k]) => present.has(k))
-                .map(
-                  ([k, text]) => html`<label><input type="radio" name="kind" value="${k}">${mark(k)}${text}</label>`,
-                )}`
+            ? html`<label><input type="radio" name="kind" value="" checked>All</label>${chipKinds.map(
+                (k) => html`<label><input type="radio" name="kind" value="${k}">${mark(k)}${kinds[k] ?? k}</label>`,
+              )}`
             : ''
         }</div>${filterEmpty}`
       : ''
@@ -650,7 +699,34 @@ export function agents(
 }
 
 const consequence = (text: string) => html`<p><small>${text}</small></p>`
-export function setup({ services, keyed, owned, groups, ssh, browsers, live, brokerReady, error }: Setup) {
+const blankTemplates: Record<string, Record<string, unknown>> = {
+  http: {
+    kind: 'http',
+    title: '',
+    baseUrl: 'https://api.example.com',
+    auth: { type: 'bearer' },
+    readPolicy: 'ask',
+    writePolicy: 'ask',
+  },
+  secret: { kind: 'secret', title: '' },
+  browser: { kind: 'browser', title: '', startUrl: 'https://example.com', domains: ['example.com'] },
+  folder: { kind: 'folder', title: '', target: '', path: '/srv/data' },
+  ssh: { kind: 'ssh', title: '', host: '', port: 22, account: '', hostKey: '', from: '' },
+}
+const commonSecretFields = ['token', 'value', 'password', 'segment', 'clientSecret', 'privateKeyPem'] as const
+
+export function setup({
+  resources,
+  compiled,
+  kinds: kindMap,
+  presets,
+  secretsOf,
+  groups,
+  ssh,
+  live,
+  brokerReady,
+  error,
+}: Setup) {
   const row = (
     kind: string,
     name: Html,
@@ -663,58 +739,76 @@ export function setup({ services, keyed, owned, groups, ssh, browsers, live, bro
   ) =>
     html`<details class="gr${sub ? ' sc' : ''}" name="setup-row"><summary class="rw">${ico(kind)}<span class="nm">${name}</span><span class="clip mc dim" title="${title}">${summary}</span><span class="nm">${badges}</span><span class="acts">${acts}</span></summary><div class="gr-body">${body}</div></details>`
 
-  const serviceForm = (id = '', chosen?: Service, scopeParent = '') => {
-    const prefix = !chosen && scopeParent ? `${scopeParent}:` : ''
-    const formId = chosen ? id : prefix
-    const authType = chosen?.auth.type ?? 'bearer'
-    const hasAdvanced = Boolean(chosen?.readPaths?.length || chosen?.mcp || chosen?.notes)
-    return html`<form method="post" action="/admin/services/save">${input('id', 'Service id (parent:scope for a scope)', 'text', formId)}${input('baseUrl', 'Upstream base URL', 'url', chosen?.baseUrl ?? (scopeParent ? services[scopeParent]?.baseUrl : undefined))}${formId.includes(':') ? hidden('authType', 'bearer') : html`${select('authType', 'Authentication', ['bearer', 'header', 'basic', 'path', 'none'], authType)}<div data-auth-header ${raw(authType === 'header' ? '' : 'hidden')}>${input('headerName', 'Credential header', 'text', chosen?.auth.type === 'header' ? chosen.auth.headerName : '')}</div>${input('secret', 'Credential (blank keeps current)', 'password')}`}${select('read', 'Read rule (GET / HEAD / OPTIONS)', ['ask', 'open', 'never'], chosen?.read ?? 'ask')}${select('write', 'Write rule (all other methods)', ['ask', 'never'], chosen?.write ?? 'ask')}<details class="sub-details" ${raw(hasAdvanced ? 'open' : '')}><summary>Advanced options (read paths, MCP, notes)</summary>${area('readPaths', 'Read-only POST paths, one per line', chosen?.readPaths?.join('\n'))}<label><input type="checkbox" name="mcp" ${raw(chosen?.mcp ? 'checked' : '')}> MCP server: classify tool calls by their read-only hints</label>${area('notes', 'Notes for agents (markdown, optional)', chosen?.notes, 5)}</details>${consequence('Saving ends any grant that now reaches further or is no longer allowed.')}<button>Save service</button></form>`
+  // A credential is masked text, not a password field, so browsers do not offer to save it as a login.
+  const secretField = (name: string, hint = '', wrap = false) => {
+    const label = html`Secret <code>${name}</code>${hint ? html` <small class="dim">${hint}</small>` : ''}`
+    const inner = name.toLowerCase().includes('pem')
+      ? html`<label>${label}<textarea name="secret.${name}" rows="3" class="masked" spellcheck="false" autocomplete="off" data-1p-ignore data-lpignore="true"></textarea></label>`
+      : html`<label>${label}<input name="secret.${name}" type="text" class="masked" autocomplete="off" spellcheck="false" autocapitalize="off" data-1p-ignore data-lpignore="true"></label>`
+    return wrap ? html`<div data-secret-field="${name}">${inner}</div>` : inner
   }
-  const parentOf = (id: string) =>
-    id.includes(':') && Object.hasOwn(services, id.split(':')[0]) ? id.split(':')[0] : undefined
-  const rule = (letter: string, value: string) =>
-    value === 'ask' ? '' : html`<span class="lv ${value === 'open' ? 'w' : ''}">${letter} ${value}</span>`
-  const serviceRow = (id: string, parent?: string) => {
-    const s = services[id]
-    const q = encodeURIComponent(id)
-    const own = s.auth.type !== 'none' && s.auth.secret === id
-    const kids = Object.keys(services).filter((k) => parentOf(k) === id)
-    const delConfirm = `Delete service ${id}? Its credential is erased and its grants and pending requests are removed.${kids.length ? ` ${kids.join(', ')} use${kids.length === 1 ? 's' : ''} its key and will stop working.` : ''}`
-    const delBtn = button('/admin/services/delete', hidden('id', id), `Delete ${id}`, delConfirm, 'del')
-    const logLink = linkBtn(`/admin/log?service=${q}`, 'log', `Activity of ${id}`)
-    return row(
-      'service',
-      html`<strong title="${id}">${parent ? html`<span class="dim">:</span>${id.slice(parent.length + 1)}` : id}</strong>${s.mcp ? html`<span class="badge">MCP</span>` : ''}`,
-      html`<code>${under(addr(s.baseUrl), parent && addr(services[parent].baseUrl))}</code>`,
-      html`${rule('R', s.read)}${rule('W', s.write)}${s.auth.type !== 'none' && !keyed.has(id) ? html`<mark>no key</mark>` : ''}`,
-      html`${logLink}${delBtn}`,
-      html`${serviceForm(id, s)}${own && !id.includes(':') ? html`<details class="sub-details"><summary>Add a scope to ${id}</summary>${serviceForm('', undefined, id)}</details>` : ''}<div class="actions"><a class="action-btn" href="/admin/log?service=${q}">Activity</a>${button('/admin/services/delete', hidden('id', id), 'Delete service', delConfirm)}</div>`,
-      Boolean(parent),
-      s.baseUrl,
-    )
-  }
-  const serviceRows = Object.keys(services)
-    .filter((id) => !parentOf(id))
-    .flatMap((id) => [
-      serviceRow(id),
-      ...Object.keys(services)
-        .filter((k) => parentOf(k) === id)
-        .map((k) => serviceRow(k, id)),
-    ])
+  const actionEl = (a: SetupAction) =>
+    a.method === 'POST'
+      ? button(a.href, '', a.label)
+      : html`<a class="action-btn" href="${a.href}" hx-boost="false">${a.label}</a>`
 
-  const secretForm = (name = '', o?: Owned[string]) =>
-    html`<form method="post" action="/admin/secrets/save">${input('name', 'Name (agents ask for secret:NAME)', 'text', name)}${input('env', 'Environment variable the agent sees', 'text', o?.env)}${area('hosts', 'Allowed hosts, one per line', o?.hosts?.join('\n'))}${consequence('Adding a host ends the grants already given for this secret.')}<label><input type="checkbox" name="release" ${raw(o?.release ? 'checked' : '')}> Released: the agent receives the value, no hosts</label>${input('value', o ? 'Replace value; blank keeps current' : 'Value (never shown again)', 'password')}<button>Save secret</button></form>`
-  const secretRows = Object.entries(owned).map(([name, o]) => {
-    const delConfirm = `Delete secret ${name}? Its value is erased.`
+  const rule = (letter: string, value: unknown) =>
+    !value || value === 'ask'
+      ? ''
+      : html`<span class="lv ${value === 'open' ? 'w' : ''}">${letter} ${String(value)}</span>`
+
+  const resourceRow = ([id, raw]: [string, Record<string, unknown>]) => {
+    const kind = String(raw.kind ?? '')
+    const kindObj = kindMap[kind]
+    const comp = compiled[id]
+    const credId = typeof raw.credential === 'string' ? raw.credential : id
+    const sec = secretsOf(credId)
+    const http = kind === 'http' ? (raw as unknown as HttpConfig) : undefined
+    const driver = http ? driverOf(http.auth) : undefined
+    const secretsSchema = http ? driver?.secretsSchema : kindObj?.secretsSchema
+    const secretKeys = secretsSchema ? Object.keys(secretsSchema.shape) : []
+    const keyed = http ? (driver ? driver.ready(http.auth, sec) : true) : secretKeys.every((k) => Boolean(sec[k]))
+    const actions: SetupAction[] = kindObj?.setupActions?.(id, raw, sec) ?? []
+    const q = encodeURIComponent(id)
+    const delConfirm = `Delete resource ${id}? Its stored credential (if unused elsewhere), grants, and pending requests are removed.`
+    const summaryText =
+      typeof raw.baseUrl === 'string'
+        ? addr(raw.baseUrl)
+        : Array.isArray(raw.hosts)
+          ? raw.hosts.join(', ')
+          : typeof raw.path === 'string'
+            ? `${String(raw.target ?? '')}:${raw.path}`
+            : typeof raw.startUrl === 'string'
+              ? addr(raw.startUrl)
+              : typeof raw.host === 'string'
+                ? `${String(raw.account ?? '')}@${raw.host}`
+                : ''
+    const titleLabel = comp?.title && comp.title !== id ? comp.title : ''
+    const form = html`<form method="post" action="/admin/resources/save">${hidden('id', id)}<label>JSON config<textarea name="config" rows="8" class="json-cfg">${JSON.stringify(raw, null, 2)}</textarea></label>${secretKeys.map((k) => secretField(k, sec[k] ? '(set; blank keeps current)' : '(not set)'))}${consequence('Saving ends any grant that now reaches further or is no longer allowed.')}<button>Save resource</button></form>`
     return row(
-      'secret',
-      html`<strong>${name}</strong>`,
-      o.release ? '' : html`<code>${o.env}</code> → ${(o.hosts ?? []).join(', ')}`,
-      o.release ? html`<mark title="Approving lets the agent read the value itself">released</mark>` : '',
-      button('/admin/secrets/delete', hidden('name', name), `Delete ${name}`, delConfirm, 'del'),
-      html`${secretForm(name, o)}${button('/admin/secrets/delete', hidden('name', name), 'Delete secret', delConfirm)}`,
+      kind,
+      html`<strong title="${titleLabel || id}">${id}</strong><span class="badge">${kind}</span>${raw.mcp ? html`<span class="badge">MCP</span>` : ''}`,
+      html`${titleLabel ? html`${titleLabel} ` : ''}${summaryText ? html`<code>${summaryText}</code>` : ''}`,
+      html`${http ? html`${rule('R', http.readPolicy)}${rule('W', http.writePolicy)}` : ''}${secretKeys.length && !keyed ? html`<mark>no key</mark>` : ''}`,
+      html`${actions.map(actionEl)}${linkBtn(`/admin/log?resource=${q}`, 'log', `Activity of ${id}`)}${button('/admin/resources/delete', hidden('id', id), `Delete ${id}`, delConfirm, 'del')}`,
+      html`${form}<div class="actions">${actions.map(actionEl)}<a class="action-btn" href="/admin/log?resource=${q}">Activity</a>${button('/admin/resources/delete', hidden('id', id), 'Delete resource', delConfirm)}</div>`,
+      false,
+      titleLabel || summaryText,
     )
-  })
+  }
+  const resourceRows = Object.entries(resources)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(resourceRow)
+
+  const addResourceForm = html`<form method="post" action="/admin/resources/save" data-add-resource><label>Preset or template<select data-preset-picker><option value="">Choose a preset or blank kind…</option><optgroup label="Presets">${Object.entries(
+    presets,
+  ).map(
+    ([pid, pcfg]) =>
+      html`<option value="${pid}" data-config="${JSON.stringify(pcfg, null, 2)}">${pid} — ${String(pcfg.title ?? pcfg.kind ?? '')}</option>`,
+  )}</optgroup><optgroup label="Blank templates">${Object.entries(blankTemplates).map(
+    ([k, tcfg]) =>
+      html`<option value="" data-config="${JSON.stringify(tcfg, null, 2)}">Blank ${k} (${kindMap[k]?.title ?? k})</option>`,
+  )}</optgroup></select></label>${input('id', 'Resource id')}<label>JSON config<textarea name="config" rows="8" class="json-cfg">${JSON.stringify(blankTemplates.http, null, 2)}</textarea></label>${commonSecretFields.map((f) => secretField(f, '(blank skips / keeps current)', true))}${consequence('Saving validates the config and updates available resources immediately.')}<button>Save resource</button></form>`
 
   const targets = Object.entries(ssh.targets)
   const shares = Object.entries(ssh.shares)
@@ -768,52 +862,52 @@ export function setup({ services, keyed, owned, groups, ssh, browsers, live, bro
     ]),
     ...shares.filter(([, share]) => !ssh.targets[share.target]).map(shareRow),
   ]
-  const targetForm = html`<form method="post" action="/admin/ssh/targets/add">${input('alias', 'Name (agents ask for ssh:NAME)')}${input('host', 'Host name or address')}${input('account', 'Account (a limited login, not root)')}<label data-root hidden><input type="checkbox" name="confirmRoot"> I understand: root has no limits</label><details class="sub-details"><summary>Advanced</summary>${input('port', 'SSH port', 'number', '22')}${input('from', 'Addresses speaker connects from (blank: detected)')}${input('sftp', 'sftp-server path (blank: probed)')}</details><button>Add target and pin its host key</button></form>`
+  const targetForm = html`<form method="post" action="/admin/ssh/targets/add">${input('alias', 'Name (agents ask for <name>.run)')}${input('host', 'Host name or address')}${input('account', 'Account (a limited login, not root)')}<label data-root hidden><input type="checkbox" name="confirmRoot"> I understand: root has no limits</label><details class="sub-details"><summary>Advanced</summary>${input('port', 'SSH port', 'number', '22')}${input('from', 'Addresses speaker connects from (blank: detected)')}${input('sftp', 'sftp-server path (blank: probed)')}</details><button>Add target and pin its host key</button></form>`
   const sshPanel = html`${ssh.note ? html`<p role="status"><mark>${ssh.note}</mark></p>` : ''}${ssh.publicKey ? keyLine(`from="${targets[0]?.[1].from ?? "<speaker's address>"}",restrict ${ssh.publicKey}`) : ''}${sshRows.length ? html`<div>${sshRows}</div>` : ''}<details><summary>Add a target</summary>${targetForm}</details>${targets.length ? html`<details><summary>Add a share</summary>${shareForm()}</details>` : ''}`
 
+  const fmtGroupItem = (item: Group['items'][number]) => (typeof item === 'string' ? item : JSON.stringify(item))
   const groupForm = (id: string, group: Group) =>
-    html`<form method="post" action="/admin/groups/save">${input('id', 'Group id', 'text', id)}${input('description', 'Description (one line, optional)', 'text', group.description)}${area('items', 'Items, one per line', group.items.join('\n'), 5)}<button>Save group</button></form>`
+    html`<form method="post" action="/admin/groups/save">${input('id', 'Group id', 'text', id)}${input('description', 'Description (one line, optional)', 'text', group.description)}${area('items', 'Items, one per line (shorthand or JSON)', group.items.map(fmtGroupItem).join('\n'), 5)}<button>Save group</button></form>`
   const groupRows = Object.entries(groups).map(([id, group]) => {
     const delConfirm = `Delete group ${id}? Agents can no longer request it. Existing grants stay.`
     return row(
       'group',
       html`<strong>${id}</strong>`,
-      group.description ?? group.items.join(', '),
+      group.description ?? group.items.map(fmtGroupItem).join(', '),
       html`<span class="badge">${plural(group.items.length, 'item', 'items')}</span>`,
       button('/admin/groups/delete', hidden('id', id), `Delete ${id}`, delConfirm, 'del'),
       html`${groupForm(id, group)}${button('/admin/groups/delete', hidden('id', id), 'Delete group', delConfirm)}`,
     )
   })
 
-  const browserForm = (name = '', site?: BrowserSite) =>
-    html`<form method="post" action="/admin/browsers/save">${input('name', 'Name (agents ask for browser:NAME)', 'text', name)}${input('startUrl', 'Start URL (the sign-in page)', 'url', site?.startUrl)}${area('domains', 'Domains it may reach, one per line (example.com, *.example.com)', site?.domains.join('\n'))}${consequence('Saving closes an open session for it; adding a domain ends the grants already given.')}<button>Save browser site</button></form>`
-  const browserRows = Object.entries(browsers).map(([name, site]) => {
+  const browserEntries = Object.entries(resources).filter(([, r]) => r.kind === 'browser')
+  const browserRows = browserEntries.map(([name, raw]) => {
     const q = encodeURIComponent(name)
     const until = live[name]
+    const domains = Array.isArray(raw.domains) ? raw.domains.map(String) : []
     const openForm = html`<form method="post" action="/admin/browser/${q}/open" hx-boost="false" class="actions"><select name="life" aria-label="Lifetime">${Object.keys(lifetimes).map((life) => html`<option>${life}</option>`)}</select><button class="secondary">Open</button></form>`
     const stateActs = until
       ? html`<a class="action-btn" href="/admin/browser/${q}" hx-boost="false">View</a>${button(`/admin/browser/${q}/close`, '', `Close ${name}`, `Close ${name}? Its login ends.`)}`
       : openForm
-    const delConfirm = `Delete browser site ${name}? Its session and grants end.`
     return row(
       'browser',
       html`<strong>${name}</strong>`,
-      html`<code>${site.startUrl}</code> · ${site.domains.join(', ')}`,
+      html`<code>${String(raw.startUrl ?? '')}</code> · ${domains.join(', ')}`,
       html`<span class="${until ? 'ok' : 'dim'}">${until ? html`open, closes ${local(until, 'Closes ')}` : 'closed'}</span>`,
-      html`${stateActs}${button('/admin/browsers/delete', hidden('name', name), `Delete ${name}`, delConfirm, 'del')}`,
-      html`<div class="actions">${stateActs}</div>${browserForm(name, site)}${button('/admin/browsers/delete', hidden('name', name), 'Delete browser site', delConfirm)}`,
+      stateActs,
+      html`<div class="actions">${stateActs}</div><p><small>Edit this site's URL or domains under <a href="#setup-resources">Resources</a>.</small></p>`,
     )
   })
-  const browserPanel = html`${brokerReady ? '' : html`<p class="warn" role="note">${brokerMissing}.</p>`}${browserRows.length ? html`<div>${browserRows}</div>` : empty('No browser sites. A browser site is a website the owner signs in to by hand; agents then use it without seeing the login.')}<details><summary>Add a browser site</summary>${browserForm()}</details>`
+  const browserPanel = html`${brokerReady ? '' : html`<p class="warn" role="note">${brokerMissing}.</p>`}${browserRows.length ? html`<div>${browserRows}</div>` : empty('No browser sites configured. Add a browser resource above to open a live Chromium session.')}`
 
-  const jumpNav = html`<nav class="jump-links" aria-label="Setup sections"><a href="#setup-services">Services</a><a href="#setup-secrets">Secrets</a><a href="#groups">Groups</a><a href="#setup-ssh">SSH</a><a href="#setup-browsers">Browsers</a><a href="/admin#hosts" hx-boost="false">Hosts</a><a href="#setup-password">Owner security</a></nav>`
-  return html`${jumpNav}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<section class="panel" id="setup-services"><h2 title="A service is an upstream API speaker proxies: it adds the credential to each call, so the agent never holds it.">Services <small>rules are ask unless shown</small></h2>${serviceRows.length ? html`<div>${serviceRows}</div>` : empty('No services configured. Add a service to let agents request access to an upstream API.')}<details><summary>Add service</summary>${serviceForm()}</details></section><section class="panel" id="setup-secrets"><h2 title="A secret is a value speaker inserts into an agent's requests, only to the hosts allowed; the agent sees just a variable holding a placeholder.">Secrets</h2>${secretRows.length ? html`<div>${secretRows}</div>` : empty('No secrets yet.')}<details><summary>Add a secret</summary>${secretForm()}</details></section><section class="panel" id="groups"><h2 title="A group is what an agent may ask for; a bottle template names the group to request at launch. Changes apply to new requests; requests already pending keep their items.">Groups</h2>${groupRows.length ? html`<div>${groupRows}</div>` : empty('No groups. A group collects items so an agent can request them with one approval.')}<details><summary>Add group</summary>${groupForm('', { items: [] })}</details><p><small>Deleting a group does not end existing grants.</small></p></section><section class="panel" id="setup-ssh"><h2>SSH targets and shares</h2>${sshPanel}</section><section class="panel" id="setup-browsers"><h2 title="A browser site is a headless Chromium session opened and signed in to by hand; agents with a grant drive it with commands and never see its cookies.">Browser sites</h2>${browserPanel}</section><section class="panel" id="setup-password"><h2>Owner security</h2><p class="actions"><button type="button" class="secondary" data-push-toggle>Enable push on this device</button><button type="button" class="secondary" data-push-test hidden>Send test push</button><small id="push-status"></small></p><details><summary>Change owner password</summary><form method="post" action="/admin/password">${password('current', 'Current password', 'current-password')}${password('password', 'New password', 'new-password')}${password('confirm', 'Repeat the new password', 'new-password')}<button>Change password</button></form></details></section>`
+  const jumpNav = html`<nav class="jump-links" aria-label="Setup sections"><a href="#setup-resources">Resources</a><a href="#groups">Groups</a><a href="#setup-ssh">SSH</a><a href="#setup-browsers">Browsers</a><a href="/admin#hosts" hx-boost="false">Hosts</a><a href="#setup-password">Owner security</a></nav>`
+  return html`${jumpNav}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<section class="panel" id="setup-resources"><h2>Resources <small>${plural(resourceRows.length, 'configured', 'configured')}</small></h2>${resourceRows.length ? html`<div>${resourceRows}</div>` : empty('No resources configured. Add one from a preset or JSON template below.')}<details><summary>Add resource</summary>${addResourceForm}</details></section><section class="panel" id="groups"><h2 title="A group is what an agent may ask for; a bottle template names the group to request at launch. Changes apply to new requests; requests already pending keep their items.">Groups</h2>${groupRows.length ? html`<div>${groupRows}</div>` : empty('No groups. A group collects items so an agent can request them with one approval.')}<details><summary>Add group</summary>${groupForm('', { items: [] })}</details><p><small>Deleting a group does not end existing grants.</small></p></section><section class="panel" id="setup-ssh"><h2>SSH targets and shares</h2>${sshPanel}</section><section class="panel" id="setup-browsers"><h2 title="A browser site is a headless Chromium session opened and signed in to by hand; agents with a grant drive it with commands and never see its cookies.">Browser sites</h2>${browserPanel}</section><section class="panel" id="setup-password"><h2>Owner security</h2><p class="actions"><button type="button" class="secondary" data-push-toggle>Enable push on this device</button><button type="button" class="secondary" data-push-test hidden>Send test push</button><small id="push-status"></small></p><details><summary>Change owner password</summary><form method="post" action="/admin/password">${password('current', 'Current password', 'current-password')}${password('password', 'New password', 'new-password')}${password('confirm', 'Repeat the new password', 'new-password')}<button>Change password</button></form></details></section>`
 }
 
 const s = (value: unknown) => String(value ?? '')
 const arr = (v: unknown) => (Array.isArray(v) ? v.map(s) : [])
 const itemKind = (item: string) =>
-  /^(site|ext|secret|folder|ssh|mcp|browser):/.exec(item)?.[1] ?? (/\.(read|full)$/.test(item) ? 'service' : '')
+  /^(site|ext|secret|folder|ssh|mcp|browser):/.exec(item)?.[1] ?? (/\.(read|write|full)/.test(item) ? 'http' : '')
 const tokens: Record<string, string> = {
   request_created: 'request',
   grant_created: 'grant +',
@@ -825,7 +919,7 @@ const what = (e: LogEntry) => {
     e.event === 'proxy'
       ? e.mcp
         ? 'mcp'
-        : 'service'
+        : 'http'
       : e.event === 'ssh_file'
         ? 'folder'
         : e.event.startsWith('ssh')
@@ -834,10 +928,10 @@ const what = (e: LogEntry) => {
   const same = new Set(items.map(itemKind)).size === 1
   const text =
     e.event === 'proxy'
-      ? `${s(e.service)}${e.mcp ? ` · ${s(e.mcp)}` : ''} ${s(e.method)} ${s(e.path)}`
+      ? `${s(e.resource ?? e.service)}${e.mcp ? ` · ${s(e.mcp)}` : ''} ${s(e.method)} ${s(e.path)}`
       : [
           tokens[e.event] ?? e.event.replaceAll('_', ' '),
-          e.share ?? e.target,
+          e.resource ?? e.share ?? e.target,
           e.op,
           e.path,
           e.command ?? (e.event === 'ssh_session' ? 'sftp' : ''),

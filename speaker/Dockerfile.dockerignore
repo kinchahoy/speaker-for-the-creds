@@ -6,6 +6,8 @@
 !bottle/package.json
 !speaker/package.json
 !speaker/*.ts
+!speaker/kinds
+!speaker/presets.json
 !speaker/config.example.json
 !speaker/messages.md
 !speaker/speaker-creds

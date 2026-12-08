@@ -8,11 +8,35 @@ test("launch prompt", (t) => {
   const agent = { name: "example", attended: false, prompt: "Sing me a song", folders: ["/space/current"] };
   const attended = briefing({ name: "example", attended: true }, catalog, []);
   const view: CatalogView = {
-    services: { notes: { read: { state: "granted" }, full: { state: "ask" }, about: "Notes." } },
-    secrets: { TOKEN: { state: "ask", hosts: ["example.com"] }, KEY: { state: "ask" } },
+    resources: [
+      {
+        id: "notes",
+        kind: "http",
+        actions: ["read", "write"],
+        admissions: { read: "ask", write: "ask" },
+        held: [{ grant: { resource: "notes", action: "read", params: {} } }],
+        about: "Notes.",
+        hasBaseUrl: true,
+      },
+      {
+        id: "TOKEN",
+        kind: "http",
+        actions: ["read", "write"],
+        admissions: { read: "ask", write: "ask" },
+        held: [],
+        hosts: ["example.com"],
+      },
+      {
+        id: "KEY",
+        kind: "secret",
+        actions: ["read"],
+        admissions: { read: "ask" },
+        held: [],
+      },
+    ],
     grants: [{ item: "site:example.com" }],
   };
-  const access = [accessBlock(view), askList(view), reply({ status: "decided", granted: ["site:example.com", "notes.read"], denied: ["notes.full"] }, view)];
+  const access = [accessBlock(view), askList(view), reply({ status: "decided", granted: ["site:example.com", "notes.read"], denied: ["notes.write"] }, view)];
   const text = [SYSTEM_PROMPT, briefing(agent, catalog, ["ext-a"]), attended, ...access].join("\n\n-----\n\n");
   t.assert.fileSnapshot(`${text}\n`, new URL("./prompts.snapshot.md", import.meta.url).pathname, { serializers: [String] });
 });

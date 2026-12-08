@@ -20,7 +20,17 @@ const { checking, setBadge } = herdr as typeof herdr & {
 
 type Color = `#${string}`;
 type Settings = { url?: string; bottle?: string; machine?: string };
-type PendingItem = { item: string; kind?: string; text?: string; warning?: string; risk?: string };
+type PendingItem = {
+  item: string;
+  kind?: string;
+  label?: string;
+  readOnly?: boolean;
+  scopeLabel?: string;
+  diff?: string;
+  text?: string;
+  warning?: string;
+  risk?: string;
+};
 type PendingCard = {
   id: string;
   subject: string;
@@ -38,6 +48,9 @@ type ActiveGrant = {
   kind: string;
   subject: string;
   item: string;
+  label?: string;
+  readOnly?: boolean;
+  scopeLabel?: string;
   expiresAt: string | null;
   grantedMs?: number;
   text?: string;
@@ -70,7 +83,17 @@ type LocalModelState = {
   lockReason?: string;
   models: { id: string; label: string; status: string }[];
 };
-type GridEntry = { item: string; kind?: string; expiresAt?: string | null; text?: string; warning?: string };
+type GridEntry = {
+  item: string;
+  kind?: string;
+  label?: string;
+  readOnly?: boolean;
+  scopeLabel?: string;
+  diff?: string;
+  expiresAt?: string | null;
+  text?: string;
+  warning?: string;
+};
 
 const settings = () => shared("speaker.settings") as Settings | undefined;
 const dismissedIds = () => new Set((shared("speaker.dismissedFailures") as string[] | undefined) ?? []);
@@ -192,28 +215,12 @@ const plain = (text: string) =>
 // bottle run -d can outlast exec's 30 s limit, so it runs in a bottle-space terminal (removed on success; on failure it waits for Enter).
 const startScript = 'bottle "$@" || { echo; echo "bottle run failed; press Enter to close"; read -r _; }';
 
-const kindOrder = ["ssh", "secret", "browser", "folder", "service", "mcp", "ext", "site", "host"] as const;
-const kindLabel = (k: string) => (k === "site" ? "web" : k);
+const kindOrder = ["ssh", "secret", "browser", "folder", "http", "service", "mcp", "ext", "site", "host"] as const;
+const kindLabel = (k: string) => (k === "site" ? "web" : k === "http" ? "service" : k);
 const baseOf = (item: string) => item.replace(/\[.*\]$/s, "");
 const kindOfItem = (item: string) => {
   const m = /^(site|secret|ssh|folder|mcp|ext|group|host|browser):/.exec(baseOf(item));
   return m ? m[1] : "service";
-};
-const isRo = (item: string, kind: string) => {
-  const base = baseOf(item);
-  return kind === "service" ? base.endsWith(".read") : kind === "folder" ? !base.endsWith(":rw") : false;
-};
-const shortParts = (item: string, kind: string) => {
-  const base = baseOf(item);
-  const cond = item.length > base.length;
-  if (kind === "service") {
-    const id = base.replace(/\.(read|full)$/, "");
-    const i = id.indexOf(":");
-    return { lbl: i < 0 ? id : id.slice(0, i), sc: i < 0 ? "" : `/${id.slice(i + 1)}`, cond };
-  }
-  if (kind === "site") return { lbl: base.slice(5).replace(/^\*\./, ""), sc: "", cond: false };
-  if (kind === "folder") return { lbl: base.slice(7).replace(/:rw$/, ""), sc: "", cond: false };
-  return { lbl: base.slice(base.indexOf(":") + 1), sc: "", cond: false };
 };
 const sharedLeft = (grants: ActiveGrant[]) =>
   grants.length && grants.every((g) => g.expiresAt === grants[0].expiresAt) ? left(grants[0].expiresAt) : undefined;
@@ -739,10 +746,11 @@ export default class Speaker extends View {
         .font_medium()
         .text_color(t.muted)
         .child(tplId);
-    const tokEl = (entry: GridEntry, kind: string) => {
-      const ro = isRo(entry.item, kind);
-      const { lbl, sc, cond } = shortParts(entry.item, kind);
-      const tip = [entry.item, entry.expiresAt !== undefined && left(entry.expiresAt), entry.text, entry.warning].filter(Boolean).join(" · ");
+    const tokEl = (entry: GridEntry) => {
+      const ro = Boolean(entry.readOnly);
+      const lbl = entry.label ?? entry.item;
+      const diff = entry.diff && !entry.warning?.includes(entry.diff) ? entry.diff : undefined;
+      const tip = [entry.item, entry.expiresAt !== undefined && left(entry.expiresAt), entry.text, entry.warning, diff].filter(Boolean).join(" · ");
       return h_flex()
         .items_center()
         .px(2)
@@ -752,8 +760,7 @@ export default class Speaker extends View {
             .text_color(ro ? t.muted : t.foreground)
             .child(lbl),
         )
-        .when(Boolean(sc), (el) => el.child(div().text_color(t.muted).child(sc)))
-        .when(cond, (el) => el.child(div().text_size(11).text_color(t.dim).child(" [scoped]")))
+        .when(Boolean(entry.scopeLabel), (el) => el.child(div().text_size(11).text_color(t.dim).child(` ${entry.scopeLabel}`)))
         .when(ro, (el) => el.child(svg("mods/speaker/pencil-off.svg").size(12).ml(3).text_color(t.dim)));
     };
     const kindGrid = (key: string, entries: GridEntry[], ask = false) => {
@@ -762,11 +769,12 @@ export default class Speaker extends View {
         const k = e.kind ?? kindOfItem(e.item);
         byKind.set(k, [...(byKind.get(k) ?? []), e]);
       }
+      const unknownKinds = [...byKind.keys()].filter((k) => !(kindOrder as readonly string[]).includes(k));
       const cells: { span: boolean; el: AnyElement }[] = [];
-      for (const k of kindOrder) {
+      for (const k of [...kindOrder, ...unknownKinds]) {
         const list = byKind.get(k) ?? [];
         if (!list.length) continue;
-        const span = k === "site" || (k === "service" && list.length > 1);
+        const span = k === "site" || ((k === "http" || k === "service") && list.length > 1);
         const collapsible = k === "site" && list.length > 4;
         const expanded = collapsible && this.openWeb.has(key);
         const shown = collapsible && !expanded ? list.slice(0, 4) : list;
@@ -777,7 +785,7 @@ export default class Speaker extends View {
           .flex_wrap()
           .items_center()
           .gap(2)
-          .children(shown.flatMap((e, idx) => [...(idx ? [div().text_color(t.dim).mr(3).child(",")] : []), tokEl(e, k)]))
+          .children(shown.flatMap((e, idx) => [...(idx ? [div().text_color(t.dim).mr(3).child(",")] : []), tokEl(e)]))
           .when(collapsible, (el) =>
             el.child(
               div()
@@ -834,7 +842,7 @@ export default class Speaker extends View {
       const ag = this.agents.find((a) => a.speakerAgentId === r.subject);
       const tplId = r.template || ag?.template;
       const grid = kindGrid(`req-${r.id}`, r.items, true);
-      const alerts = r.items.filter((i) => i.warning || i.risk);
+      const alerts = r.items.filter((i) => i.warning || i.risk || i.diff);
       return v_flex()
         .gap(6)
         .p(11)
@@ -858,7 +866,12 @@ export default class Speaker extends View {
         )
         .child(note([r.who.agent, r.who.via && `via ${r.who.via}`, `from ${r.who.source || "unknown address"}`].filter(Boolean).join(" · ")))
         .when(Boolean(grid), (el) => el.child(grid!))
-        .children(alerts.map((i) => note(`${i.item}: ${[i.risk, i.warning].filter(Boolean).join(" · ")}`, t.blocked)))
+        .children(
+          alerts.map((i) => {
+            const diff = i.diff && !i.warning?.includes(i.diff) ? i.diff : undefined;
+            return note(`${i.item}: ${[i.risk, i.warning, diff].filter(Boolean).join(" · ")}`, t.blocked);
+          }),
+        )
         .when(r.type === "agent", (el) =>
           el.child(
             div()

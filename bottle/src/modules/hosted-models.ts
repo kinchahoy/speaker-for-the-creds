@@ -13,6 +13,8 @@ const Provider = z.object({
   models: z.array(ModelEntry).min(1),
   // How Pi talks to it: OpenAI's chat completions (OpenRouter, OpenAI) or Anthropic's messages API (Claude).
   api: z.enum(["openai-completions", "anthropic-messages"]).default("openai-completions"),
+  // When true, asks for `{ resource, action: "write", model }` (requires a `model` scope on the speaker resource).
+  modelScoped: z.boolean().default(false),
 });
 
 export default defineModule({
@@ -44,8 +46,10 @@ export default defineModule({
         },
         grants: (model) => {
           const provider = providerOf(model);
-          const call = provider?.api === "anthropic-messages" ? "/v1/messages" : "/chat/completions";
-          return provider ? [`${provider.service}.full[POST ${call} body.model=${model.slice(provider.id.length + 1)}]`] : [];
+          if (!provider) return [];
+          return provider.modelScoped
+            ? [{ resource: provider.service, action: "write", model: model.slice(provider.id.length + 1) }]
+            : [`${provider.service}.write`];
         },
         services: providers.map(({ service }) => service),
       },

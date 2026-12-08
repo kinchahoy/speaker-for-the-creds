@@ -10,7 +10,7 @@ import type { Guest } from "./sandbox.ts";
 
 /**
  * An MCP server that runs inside the VM from an image-local command. Remote and hosted MCP servers are not catalog
- * entries: they are speaker services (`<service>.read` / `.full`), reached at `$SPEAKER_URL/<service>`.
+ * entries: they are speaker resources (`<resource>.read` / `.write`), reached at `$SPEAKER_URL/<resource>`.
  */
 const McpEntry = z
   .object({

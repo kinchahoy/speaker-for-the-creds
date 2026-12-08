@@ -1,154 +1,190 @@
 import type { Context } from 'hono'
-import { type Agent, type Core, type Group } from './core.ts'
-import type { Request } from './engine.ts'
-import { kindOf } from './items.ts'
+import type { Agent, Core } from './core.ts'
+import type { Approval, Request } from './engine.ts'
+import { parseGrantInput } from './grants.ts'
+import type { HttpConfig } from './kinds/http.ts'
+import type { CompiledResource, GrantInput, GrantSpec } from './kinds/types.ts'
 import { say } from './messages.ts'
 
 // What an agent sees of its own standing: GET /_speaker/catalog, as JSON.
 
-// Per secret grant, everything the agent needs to use it through the proxy (the value is never shown).
-const secretsView = (core: Core, c: Context, agent: Agent) => {
-  const { config, baseOf, ownerSecrets, secretGrants } = core
-  const base = baseOf(c),
-    ca = '${XDG_STATE_HOME:-$HOME/.local/state}/speaker/ca.pem'
-  // The gh/git hint only makes sense for a secret that GitHub hosts accept.
-  const gitHint = (hosts: string[]) =>
-    hosts.some((host) => /(^|\.)github\.com$/.test(host)) ? { git: say('git_hint') } : {}
-  const granted = new Map(secretGrants(agent.id).map((secret) => [secret.name, secret]))
-  return Object.fromEntries(
-    Object.entries(ownerSecrets()).map(([name, { hosts, env, release }]) => {
-      const grant = granted.get(name)
-      if (release)
-        return [
-          name,
-          grant
-            ? { release, state: 'granted', until: grant.until, read: say('secret_read', { base, name }) }
-            : { release, state: 'ask' },
-        ]
-      if (!grant) return [name, { hosts, env, state: 'ask' }]
-      const { placeholder, until } = grant
-      return [
-        name,
-        {
-          hosts,
-          state: 'granted',
-          until,
-          environment: {
-            [env]: placeholder,
+const aboutText = (raw?: Record<string, unknown>) =>
+  typeof raw?.notes === 'string'
+    ? raw.notes
+        .replace(/^#.*$/gm, '')
+        .trim()
+        .split(/(?<=\.)\s|\n/)[0]
+        ?.slice(0, 160)
+    : undefined
+
+export const visibleHttpResources = (core: Core, agent: Agent) => {
+  if (!core.allowedKinds(agent).includes('http')) return []
+  const mine = core.engine.grants(agent.id)
+  return [...core.compiled.values()].filter((compiled) => {
+    if (compiled.kind !== 'http') return false
+    const raw = core.resources()[compiled.id]
+    if (typeof raw?.baseUrl !== 'string') return false
+    const held = mine.some((g) => g.grant.resource === compiled.id)
+    if (held) return true
+    return compiled.actions.some((a) => ['ask', 'open'].includes(compiled.admission(a, core.kindEnv).to))
+  })
+}
+
+function resourceUsage(
+  core: Core,
+  agent: Agent,
+  compiled: CompiledResource,
+  heldGrants: Approval[],
+  raw: Record<string, unknown> | undefined,
+  base: string,
+  jumpCommands: ReturnType<Core['jump']['commands']>,
+) {
+  if (compiled.kind === 'http' && raw) {
+    const cfg = raw as unknown as HttpConfig
+    const firstPlaceholder = heldGrants.find((g) => g.proxyPlaceholder)?.proxyPlaceholder
+    const proxyGrants = cfg.env
+      ? heldGrants
+          .filter((g) => g.proxyPlaceholder)
+          .map((g) => ({ key: g.key, env: { [cfg.env!]: g.proxyPlaceholder! } }))
+      : []
+    return {
+      ...(cfg.baseUrl ? { url: `${base}/${compiled.id}`, help: `${base}/_speaker/help/${compiled.id}` } : {}),
+      ...(cfg.env && firstPlaceholder
+        ? {
+            env: { [cfg.env]: firstPlaceholder },
             ...(agent.host
               ? {}
               : {
-                  HTTPS_PROXY: `http://agent:<token>@${new URL(base).hostname}:${config.PROXY_PORT}`,
-                  SSL_CERT_FILE: ca,
+                  command: `\${XDG_STATE_HOME:-$HOME/.local/state}/speaker/with-proxy ${cfg.env}=${firstPlaceholder} <command>`,
                 }),
-          },
-          ...(agent.host
-            ? {}
-            : {
-                certificate: say('certificate', { base, ca }),
-              }),
-          ...gitHint(hosts),
-        },
-      ]
-    }),
-  )
+          }
+        : {}),
+      ...(proxyGrants.length > 1 ? { grants: proxyGrants } : {}),
+    }
+  }
+  if (compiled.kind === 'secret') return { url: `${base}/_speaker/secrets/${compiled.id}` }
+  if (compiled.kind === 'browser')
+    return {
+      url: `${base}/_speaker/browser/${compiled.id}`,
+      use: say('browser_use', { base, site: compiled.id }),
+    }
+  if (compiled.kind === 'ssh' || compiled.kind === 'folder') {
+    const jump = jumpCommands.filter((j) => j.grant.resource === compiled.id)
+    return jump.length ? { commands: jump.flatMap((j) => j.commands), knownHosts: jump[0].knownHosts } : undefined
+  }
+  return undefined
 }
 
-// The services an agent sees: those with a key, unless open and not held. Their names are all it can learn of a service.
-export const visibleServices = ({ services, credentialOf, coverFor }: Core, agent: Agent) =>
-  Object.entries(services).filter(
-    ([id, service]) => credentialOf(id) !== undefined && (service.read !== 'open' || coverFor(agent.id, id, false)),
-  )
-
-// Everything an agent may ask for and where it stands. Open services, targets and shares are never listed.
-export function catalogView(
-  core: Core,
-  c: Context,
-  agent: Agent,
-  offeredGroups: [string, Group][],
-  outcome: (request: Request) => object,
-) {
-  const { services, engine, connections, jump, coverFor, enforcementOf, baseOf } = core
+export function catalogView(core: Core, c: Context, agent: Agent, outcome: (request: Request) => object) {
+  const { engine, connections, jump, baseOf, enforcementOf } = core
   const mine = engine.grants(agent.id)
+  const allowed = new Set(core.allowedKinds(agent))
+  const base = baseOf(c)
+  const rawResources = core.resources()
+  const compiledMap = core.compiledResources()
   const requests = [...engine.requests.values()].filter((request) => request.subject === agent.id)
-  const held = (grant?: { expiresAt: string | null }) =>
-    grant ? { state: 'granted', until: grant.expiresAt } : { state: 'ask' }
-  const state = (id: string, write: boolean) =>
-    (write ? services[id].write : services[id].read) === 'never'
-      ? { state: 'never' }
-      : held(coverFor(agent.id, id, write))
-  const listed = visibleServices(core, agent)
-  const secrets = secretsView(core, c, agent)
-  const groupsView = Object.fromEntries(
-    offeredGroups.map(([name, group]) => {
-      // Targets and shares are never named to agents, not even inside a group: only a count shows.
-      const hidden = (kind: string) => group.items.filter((item) => kindOf(item) === kind).length
-      const ssh = hidden('ssh'),
-        folders = hidden('folder')
+  const ssh = jump.commands(agent.id, new URL(base).hostname.replace(/^\[|\]$/g, ''))
+
+  const resources = [...core.compiled.values()].flatMap((compiled) => {
+    if (core.kinds[compiled.kind]?.singleton || !allowed.has(compiled.kind)) return []
+    const heldGrants = mine.filter((g) => g.grant.resource === compiled.id)
+    if (!compiled.listed && !heldGrants.length) return []
+    const admissions = Object.fromEntries(compiled.actions.map((a) => [a, compiled.admission(a, core.kindEnv).to]))
+    if (!heldGrants.length && Object.values(admissions).every((to) => to === 'never' || to === 'unavailable')) return []
+
+    const raw = Object.hasOwn(rawResources, compiled.id) ? rawResources[compiled.id] : undefined
+    const cfg = compiled.kind === 'http' ? (raw as unknown as HttpConfig | undefined) : undefined
+    const about = aboutText(raw)
+    const howToUse = heldGrants.length ? resourceUsage(core, agent, compiled, heldGrants, raw, base, ssh) : undefined
+    return [
+      {
+        id: compiled.id,
+        kind: compiled.kind,
+        title: compiled.title,
+        actions: compiled.actions,
+        admissions,
+        params: compiled.params,
+        held: heldGrants.map((g) => ({
+          id: g.id,
+          key: g.key,
+          grant: g.grant,
+          expiresAt: g.expiresAt,
+          ...(g.remaining !== undefined ? { remaining: g.remaining } : {}),
+          ...(g.proxyPlaceholder ? { proxyPlaceholder: g.proxyPlaceholder } : {}),
+          ...(enforcementOf(g) === 'enforced' ? {} : { applying: true }),
+        })),
+        ...(about ? { about } : {}),
+        ...(cfg?.mcp ? { mcp: true } : {}),
+        ...(cfg?.baseUrl ? { hasBaseUrl: true } : {}),
+        ...(cfg?.hosts?.length ? { hosts: cfg.hosts } : {}),
+        ...(cfg?.env ? { env: cfg.env } : {}),
+        ...(compiled.kind === 'browser' ? { open: core.browser.live(compiled.id) } : {}),
+        ...(howToUse && Object.keys(howToUse).length ? { howToUse } : {}),
+      },
+    ]
+  })
+
+  const groups = Object.fromEntries(
+    Object.entries(core.groups).flatMap(([name, group]) => {
+      const parsed: { item: GrantInput; specs: GrantSpec[] }[] = []
+      for (const item of group.items) {
+        try {
+          const specs = parseGrantInput(item, compiledMap, core.groups)
+          if (!specs.every((s) => allowed.has(compiledMap[s.resource]?.kind ?? ''))) return []
+          parsed.push({ item, specs })
+        } catch {
+          return []
+        }
+      }
+      const hidden = (k: string) =>
+        parsed.filter((p) => p.specs.some((s) => compiledMap[s.resource]?.kind === k)).length
+      const sshCount = hidden('ssh')
+      const folders = hidden('folder')
       return [
-        name,
-        ssh || folders
-          ? {
-              ...group,
-              items: group.items.filter((item) => !['ssh', 'folder'].includes(kindOf(item) ?? '')),
-              also: say('also', { ssh, folders }),
-            }
-          : group,
+        [
+          name,
+          sshCount || folders
+            ? {
+                ...group,
+                items: parsed
+                  .filter((p) => !p.specs.some((s) => ['ssh', 'folder'].includes(compiledMap[s.resource]?.kind ?? '')))
+                  .map((p) => p.item),
+                also: say('also', { ssh: sshCount, folders }),
+              }
+            : group,
+        ],
       ]
     }),
   )
-  // The host's in-VM MCP servers and Pi extensions, each with this agent's state.
+
   const reported = connections.get(agent.host ?? '')?.catalog
   const offered = (kind: 'ext' | 'mcp', list: { id: string }[] = []) =>
     Object.fromEntries(
-      list.map(({ id, ...rest }) => [id, { ...rest, ...held(mine.find((g) => g.item === `${kind}:${id}`)) }]),
+      list.map(({ id, ...rest }) => {
+        const grant = mine.find((g) => g.grant.resource === kind && g.grant.params.id === id)
+        return [id, { ...rest, ...(grant ? { state: 'granted', until: grant.expiresAt } : { state: 'ask' }) }]
+      }),
     )
+
   return {
     agent: {
       kind: agent.host ? 'sandboxed' : 'direct',
       status: mine.length ? 'active' : requests.some((r) => engine.statusOf(r) === 'pending') ? 'pending' : 'idle',
     },
-    services: Object.fromEntries(
-      listed.map(([id, service]) => [
-        id,
-        {
-          read: state(id, false),
-          full: state(id, true),
-          ...(service.mcp ? { mcp: true } : {}),
-          // What the service is for: the first sentence of its notes, so the list says what to ask for without the full help.
-          ...(service.notes
-            ? {
-                about: service.notes
-                  .replace(/^#.*$/gm, '')
-                  .trim()
-                  .split(/(?<=\.)\s|\n/)[0]!
-                  .slice(0, 160),
-              }
-            : {}),
-        },
-      ]),
-    ),
+    resources,
     grants: mine.map((grant) => ({
+      id: grant.id,
       item: grant.item,
+      key: grant.key,
+      grant: grant.grant,
       expiresAt: grant.expiresAt,
+      ...(grant.remaining !== undefined ? { remaining: grant.remaining } : {}),
+      ...(grant.proxyPlaceholder ? { proxyPlaceholder: grant.proxyPlaceholder } : {}),
       ...(enforcementOf(grant) === 'enforced' ? {} : { applying: true }),
     })),
-    secrets,
     ...(agent.host ? { extensions: offered('ext', reported?.extensions), mcp: offered('mcp', reported?.mcps) } : {}),
-    // Complete command lines for the agent's SSH and folder grants.
-    ssh: jump.commands(agent.id, new URL(baseOf(c)).hostname.replace(/^\[|\]$/g, '')),
-    groups: groupsView,
-    // Logged-in browser sites: open says whether the owner has a session running now.
-    browsers: Object.fromEntries(
-      Object.keys(core.ownerConfig.browsers).map((site) => [
-        site,
-        {
-          ...held(mine.find((g) => g.item === `browser:${site}`)),
-          open: core.browser.live(site),
-          use: say('browser_use', { base: baseOf(c), site }),
-        },
-      ]),
-    ),
+    ssh,
+    groups,
     requests: requests.map((request) => ({ ...outcome(request), want: request.want, reason: request.reason })),
   }
 }
@@ -158,21 +194,31 @@ export function catalogView(
  * once what it may ask for here and how. `GET /_speaker/catalog?format=text`.
  */
 export function offerText(view: ReturnType<typeof catalogView>, base: string) {
-  type State = { state: string }
-  const holds = (...states: State[]) => states.some((s) => s.state === 'granted')
-  const services = Object.entries(view.services)
-    .filter(([, s]) => s.read.state !== 'never' || s.full.state !== 'never')
-    .map(([id, s]) => ({ id, about: s.about, mcp: s.mcp, held: holds(s.read, s.full) }))
-  const secrets = (Object.entries(view.secrets) as [string, State & { release?: boolean; hosts?: string[] }][]).map(
-    ([name, s]) => ({ name, hosts: s.hosts, release: s.release, held: holds(s) }),
-  )
+  const apis: { id: string; about: string; held: boolean }[] = []
+  const mcps: { id: string; about: string; held: boolean }[] = []
+  const tokens: { id: string; env: string; hosts: string[]; held: boolean }[] = []
+  const plain: { id: string; about: string; held: boolean }[] = []
+  const browsers: { id: string; open: boolean; held: boolean }[] = []
+  for (const r of view.resources) {
+    const held = r.held.length > 0
+    const about = r.about ?? ''
+    if (r.kind === 'http') {
+      if (r.mcp) mcps.push({ id: r.id, about, held })
+      else if (r.hasBaseUrl) apis.push({ id: r.id, about, held })
+      if (r.hosts?.length) tokens.push({ id: r.id, env: r.env ?? '', hosts: r.hosts, held })
+    } else if (r.kind === 'secret') {
+      plain.push({ id: r.id, about, held })
+    } else if (r.kind === 'browser') {
+      browsers.push({ id: r.id, open: Boolean(r.open), held })
+    }
+  }
   return say('offer', {
     base,
-    apis: services.filter((s) => !s.mcp),
-    mcps: services.filter((s) => s.mcp),
-    tokens: secrets.filter((s) => !s.release),
-    plain: secrets.filter((s) => s.release),
-    browsers: Object.entries(view.browsers).map(([site, s]) => ({ site, open: s.open, held: holds(s) })),
-    groups: Object.entries(view.groups).map(([name, g]) => ({ name, description: g.description })),
+    apis,
+    mcps,
+    tokens,
+    plain,
+    browsers,
+    groups: Object.entries(view.groups).map(([name, g]) => ({ name, description: g.description ?? '' })),
   })
 }

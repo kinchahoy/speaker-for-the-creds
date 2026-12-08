@@ -7,9 +7,10 @@
 import { upgradeWebSocket } from '@hono/node-server'
 import type { Context, Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
+import { isDeepStrictEqual } from 'node:util'
 import WebSocket from 'ws'
 import { z } from 'zod'
-import { coversAny } from './items.ts'
+import { coversAny } from './grants.ts'
 import { type BrowserState, browserTable, transition } from './lifecycle.ts'
 import { say } from './messages.ts'
 
@@ -17,12 +18,12 @@ export type BrowserSite = { startUrl: string; domains: string[] }
 type Env = {
   broker?: { url: string; token: string }
   publicOrigin: string
-  sites: () => Record<string, BrowserSite>
+  resources: () => Record<string, Record<string, unknown>>
   /** Whether an agent holds `browser:<site>` or has asked for it (a pending request). */
   wanted: (site: string) => boolean
   audit: (event: string, fields?: Record<string, unknown>) => void
 }
-type Session = { state: BrowserState; until: number; used: number; port?: number; setup: string }
+type Session = { state: BrowserState; until: number; used: number; port?: number; setup: BrowserSite }
 
 export const brokerMissing =
   'Browser sites are not set up: set BROWSER_BROKER_URL and BROWSER_BROKER_TOKEN and start browser-broker.ts as the browser user'
@@ -85,6 +86,13 @@ export const parseJson = (text: string): unknown => {
 
 export function createBrowser(env: Env) {
   const sessions = new Map<string, Session>()
+  const sites = (): Record<string, BrowserSite> => {
+    const out: Record<string, BrowserSite> = {}
+    for (const [id, raw] of Object.entries(env.resources())) {
+      if (raw?.kind === 'browser') out[id] = raw as BrowserSite
+    }
+    return out
+  }
   const live = (site: string) => sessions.get(site)?.state === 'live'
   async function run(args: string[], screenshot = false) {
     if (!env.broker) throw new HTTPException(503, { message: brokerMissing })
@@ -107,14 +115,14 @@ export function createBrowser(env: Env) {
     if (command === 'get' && !['url', 'title', 'text'].includes(rest[0])) return say('browser_get_args')
     if (command === 'open' || command === 'goto') {
       const url = URL.canParse(rest[0]) ? new URL(rest[0]) : undefined
-      const domains = env.sites()[site].domains
+      const domains = sites()[site].domains
       if (rest.length !== 1 || !url || !['http:', 'https:'].includes(url.protocol) || !coversAny(domains, url.hostname))
         return say('browser_open_args', { command, domains })
     }
     return undefined
   }
   async function open(site: string, life: number) {
-    const setup = Object.hasOwn(env.sites(), site) ? env.sites()[site] : undefined
+    const setup = Object.hasOwn(sites(), site) ? sites()[site] : undefined
     if (!setup) throw new HTTPException(404, { message: `There is no browser site ${site}` })
     if (!env.wanted(site))
       throw new HTTPException(409, {
@@ -125,7 +133,7 @@ export function createBrowser(env: Env) {
       state: transition('browser', browserTable, sessions.get(site)?.state ?? 'off', 'open'),
       until: Date.now() + life,
       used: Date.now(),
-      setup: JSON.stringify(setup),
+      setup: structuredClone(setup),
     }
     sessions.set(site, session)
     try {
@@ -177,7 +185,7 @@ export function createBrowser(env: Env) {
       else if (session.until <= Date.now()) void closeQuietly(site, 'expired')
       else if (Date.now() - session.used > idleLimit) void closeQuietly(site, 'idle')
       else if (!env.wanted(site)) void closeQuietly(site, 'no agent holds or asks for it')
-      else if (JSON.stringify(env.sites()[site]) !== session.setup) void closeQuietly(site, 'setup changed')
+      else if (!isDeepStrictEqual(sites()[site], session.setup)) void closeQuietly(site, 'setup changed')
   }
 
   function routes(admin: Hono, fields: (c: Context) => Promise<Record<string, unknown>>) {

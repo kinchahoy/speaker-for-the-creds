@@ -2,42 +2,49 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { hc as honoClient } from "hono/client";
 import { z } from "zod";
-import { durationNames } from "../../speaker/items.ts";
+import { durationNames } from "../../speaker/grants.ts";
+import type { GrantInput } from "../../speaker/kinds/types.ts";
 import { type Table, transition } from "../../speaker/lifecycle.ts";
 import type { SpeakerApi } from "../../speaker/api.ts";
 import type { Config } from "./config.ts";
 import type { Catalog } from "./pi.ts";
 
-/** A grant as speaker sends it: an item (`site:x`, `folder:s:rw`, `ext:id`, `obsidian.read`) for one agent. */
+const GrantSpec = z.object({
+  resource: z.string(),
+  action: z.string(),
+  params: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
+  max: z.number().int().positive().optional(),
+});
+
+/** A grant as speaker sends it: a canonical key (`site:x`, `docs.write`, `ext:id`, `obsidian.read`) for one agent. */
 const Grant = z.object({
   id: z.string(),
   agentId: z.string(),
   item: z.string(),
+  grant: GrantSpec.optional(),
   expiresAt: z.string().nullable(),
-  /** A secret grant names the hosts the owner bound it to (never the value). */
-  hosts: z.array(z.string().toLowerCase()).optional(),
+  /** An `http` grant names the hosts speaker's proxy terminates (never the credentials). */
+  proxyHosts: z.array(z.string().toLowerCase()).optional(),
+  /** A `folder` grant names its share, whether it is writable, and optional subpath. */
+  share: z.string().optional(),
+  writable: z.boolean().optional(),
+  subpath: z.string().optional(),
 });
 export type Grant = z.infer<typeof Grant>;
 
 const RequestStatus = z.object({ id: z.string(), status: z.enum(["pending", "decided", "expired"]) });
-/** A secret the owner set up in speaker: its name, the hosts it may go to, and the variable the agent sets. */
-const SecretInfo = z.object({ name: z.string(), hosts: z.array(z.string()), env: z.string() });
-export type SecretInfo = z.infer<typeof SecretInfo>;
 const Snapshot = z.object({
   type: z.literal("snapshot"),
   grants: z.array(Grant),
-  secrets: z.array(SecretInfo).default([]),
   requests: z.array(RequestStatus.extend({ agentId: z.string(), what: z.string(), reason: z.string() })),
 });
 export type Snapshot = {
   grants: Grant[];
   requests: z.infer<typeof Snapshot>["requests"];
-  /** The secrets an agent may ask for; unchanged by a dropped connection. */
-  secrets?: SecretInfo[];
 };
 const SpeakerAgent = z.object({ id: z.string(), token: z.string() }).transform(({ id, token }) => ({ id, agentToken: token }));
 /** `template`: identifies the launch template on the card. */
-export type RequestBody = { agentId: string; want: string[]; reason: string; duration: (typeof durationNames)[number]; sshKey?: string; template?: string };
+export type RequestBody = { agentId: string; want: GrantInput[]; reason: string; duration: (typeof durationNames)[number]; sshKey?: string; template?: string };
 
 /** `bottle register` writes the sandbox host token that speaker's owner approved. */
 export const readHostToken = (config: Config) => {
@@ -186,8 +193,8 @@ export const watchGrants = (
     socket.onmessage = (event) => {
       heardAt = Date.now();
       dropped = false;
-      const { grants, requests, secrets } = Snapshot.parse(JSON.parse(String(event.data)));
-      onSnapshot({ grants, requests, secrets });
+      const { grants, requests } = Snapshot.parse(JSON.parse(String(event.data)));
+      onSnapshot({ grants, requests });
     };
     socket.onerror = (event) => {
       lastError = (event as ErrorEvent).message || "connection failed";

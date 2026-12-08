@@ -47,7 +47,7 @@ GET /_speaker/catalog
 {% when "not_available" -%}
 {{ item }} is not available to this agent
 {% when "need_ssh_key" -%}
-ssh: and folder: items need "sshKey": one throwaway public key of yours (ssh-ed25519 …)
+SSH and folder grants need "sshKey": one throwaway public key of yours (ssh-ed25519 …)
 {% when "need_ssh_key_next" -%}
 Send "sshKey"; read "2. Call or ask" in GET /_speaker/help
 {% when "pending_next" -%}
@@ -66,6 +66,10 @@ The owner denied {{ item }}
 {{ item }} needs the owner's approval
 {% when "needs_approval_next" -%}
 Repeat this call with Speaker-Wait: 60 (and Speaker-Reason: <one sentence>)
+{% when "approval_required_next" -%}
+Ask via POST /_speaker/requests, or retry with Speaker-Reason: <one sentence> and Speaker-Wait: 60
+{% when "policy_refused" -%}
+{{ failed }} is blocked by resource policy
 {% when "rate_limited" -%}
 Too many enrollments from this network
 {% when "rate_limited_next" -%}
@@ -101,13 +105,18 @@ needs `{{ item }}`; not granted yet.
 # {{ name }}
 
 {% if direct -%}
+{% if hasBaseUrl -%}
 - Call `$SPEAKER_URL/{{ name }}/<path>` with your header file; speaker forwards `<path>` with the real credential.
-- Read (GET, HEAD, OPTIONS{% if readPaths %}, POST to {{ readPaths }}{% endif %}): {{ read }}
-- Everything else (`{{ name }}.full`): {{ write }}
-- Without access, add `Speaker-Wait: 60` (and `Speaker-Reason: <one sentence>`). Speaker asks the owner and answers the call once they decide. Without that header, the call answers at once. After `denied`, do not retry before `retry_after`, if one is given.
+{% endif -%}
+{% if hosts -%}
+- Proxy hosts (`{{ hosts }}`): run CLI tools via `~/.local/state/speaker/with-proxy {{ env }}=<placeholder> <cmd>` (get `<placeholder>` from `GET /_speaker/catalog`).
+{% endif -%}
+- Read (GET, HEAD, OPTIONS{% if readPaths %}, {{ readPaths }}{% endif %}): {{ read }}
+- Everything else (`{{ name }}.write`): {{ write }}
+- Without access, ask via `POST $SPEAKER_URL/_speaker/requests` or add `Speaker-Reason: <one sentence>` and `Speaker-Wait: 60`. After `denied`, do not retry before `retry_after`, if one is given.
 {% endif -%}
 {% if mcp -%}
-- MCP server (streamable HTTP) at `$SPEAKER_URL/{{ name }}`. Listing tools and read-only tools count as read. Other tool calls need full.
+- MCP server (streamable HTTP) at `$SPEAKER_URL/{{ name }}`. Listing tools and read-only tools count as read. Other tool calls need write.
 {% endif -%}
 {% if notes %}
 {{ notes }}{% else %}- No notes for this service. Use the upstream API documentation for paths.{% endif %}
@@ -116,7 +125,7 @@ Unknown route
 {% when "secrets_next" -%}
 Read "2. Call or ask" in GET /_speaker/help
 {% when "secret_not_granted" -%}
-Not granted: ask for secret:{{ name }} first
+Not granted: ask for {{ name }}.read first
 {% when "no_browser_site" -%}
 There is no browser site {{ site }}
 {% when "browser_refs_next" -%}
@@ -210,7 +219,7 @@ speaker's proxy takes HTTPS CONNECT only
 {% when "proxy_credentials" -%}
 speaker: proxy credentials needed. Use http://agent:<your speaker token>@<speaker>:<proxy port>
 {% when "proxy_no_grant" -%}
-speaker: no secret grant covers {{ host }}. Ask for secret:<NAME> via POST /_speaker/requests (see GET /_speaker/catalog).
+speaker: no grant covers {{ host }}. Ask for <resource>.read/.write or site:{{ host }} via POST /_speaker/requests (see GET /_speaker/catalog).
 {% when "proxy_failed" -%}
 speaker: proxy failed: {{ why }}
 {% when "sftp_closed" -%}
@@ -235,6 +244,8 @@ A folder grant allows sftp only: use sftp, scp or sshfs
 You have no SSH grant for "{{ word }}"
 {% when "ssh_no_interactive" -%}
 Give a command to run: interactive sessions are not available
+{% when "ssh_argv_denied" -%}
+Command is not allowed by this SSH grant
 {% when "ssh_ended" -%}
 speaker: the session ended: {{ why }}. Check GET /_speaker/catalog
 {% when "ssh_error" -%}
@@ -255,6 +266,8 @@ This grant is read-only
 The share itself cannot be changed
 {% when "sftp_outside" -%}
 Outside the share
+{% when "sftp_excluded" -%}
+Excluded path
 {% when "sftp_no_symlink" -%}
 SFTP symlink is not supported
 {% when "sftp_no_extension" -%}
@@ -314,37 +327,37 @@ POST {{ base }}/_speaker/browser/{{ site }} {"args":["snapshot","-i"]}
 {% when "offer" -%}
 {% # The catalog as plain lines (?format=text, printed by enroll.sh). -%}
 {% if apis.size > 0 -%}
-APIs: ask for <name>.read (or .full to change things) by calling {{ base }}/<name>/<path> with Speaker-Wait: 60.
+APIs: ask for <name>.read (or .write to change things) via POST {{ base }}/_speaker/requests, or call {{ base }}/<name>/<path> with Speaker-Reason: <one sentence> and Speaker-Wait: 60.
 {% for x in apis -%}
 - {{ x.id }}{% if x.about %}: {{ x.about }}{% endif %}{% if x.held %} (you hold it){% endif %}
 {% endfor -%}
 
 {% endif -%}
 {% if mcps.size > 0 -%}
-MCP servers: ask for <name>.read (or .full) via POST {{ base }}/_speaker/requests with {"want":["<name>.read"],"reason":"..."}, then point your MCP client at {{ base }}/<name> with your Authorization header.
+MCP servers: ask for <name>.read (or .write) via POST {{ base }}/_speaker/requests with {"want":["<name>.read"],"reason":"..."}, then point your MCP client at {{ base }}/<name> with your Authorization header.
 {% for x in mcps -%}
 - {{ x.id }}{% if x.about %}: {{ x.about }}{% endif %}{% if x.held %} (you hold it){% endif %}
 {% endfor -%}
 
 {% endif -%}
 {% if tokens.size > 0 -%}
-CLI tokens (e.g. gh, git): ask for secret:<NAME> via POST {{ base }}/_speaker/requests with {"want":["secret:<NAME>"],"reason":"..."}; speaker swaps the real token in via HTTPS_PROXY.
+CLI tokens (HTTPS_PROXY): ask for <name>.read (or .write) via POST {{ base }}/_speaker/requests; run with ~/.local/state/speaker/with-proxy <ENV>=<placeholder> <cmd>.
 {% for x in tokens -%}
-- {{ x.name }}, for {{ x.hosts | join: ", " }}{% if x.held %} (you hold it){% endif %}
+- {{ x.id }}{% if x.env %} ({{ x.env }}){% endif %}, for {{ x.hosts | join: ", " }}{% if x.held %} (you hold it){% endif %}
 {% endfor -%}
 
 {% endif -%}
 {% if plain.size > 0 -%}
-Plain secrets (read once granted): ask for secret:<NAME> via POST {{ base }}/_speaker/requests with {"want":["secret:<NAME>"],"reason":"..."}.
+Plain secrets (read once granted): ask for <name>.read via POST {{ base }}/_speaker/requests with {"want":["<name>.read"],"reason":"..."}.
 {% for x in plain -%}
-- {{ x.name }}{% if x.held %} (you hold it){% endif %}
+- {{ x.id }}{% if x.about %}: {{ x.about }}{% endif %}{% if x.held %} (you hold it){% endif %}
 {% endfor -%}
 
 {% endif -%}
 {% if browsers.size > 0 -%}
-Signed-in websites: ask for browser:<site> via POST {{ base }}/_speaker/requests with {"want":["browser:<site>"],"reason":"..."}.
+Signed-in websites: ask for <site>.use via POST {{ base }}/_speaker/requests with {"want":["<site>.use"],"reason":"..."}.
 {% for x in browsers -%}
-- {{ x.site }}{% unless x.open %} (not open now){% endunless %}{% if x.held %} (you hold it){% endif %}
+- {{ x.id }}{% unless x.open %} (not open now){% endunless %}{% if x.held %} (you hold it){% endif %}
 {% endfor -%}
 
 {% endif -%}
@@ -355,5 +368,5 @@ Groups (several items on one card): ask for group:<name> via POST {{ base }}/_sp
 {% endfor -%}
 
 {% endif -%}
-Unlisted: ssh:<target> and folder:<share>[:rw] — ask via POST {{ base }}/_speaker/requests with the exact name your task gives.
+Unlisted: <target>.run (ssh) and <share>.read/.write (folder) — ask via POST {{ base }}/_speaker/requests with the exact name your task gives.
 {% endcase -%}

@@ -18,21 +18,24 @@ import { render } from "../guest/extensions/bottle-pi-interface/prompts.ts";
 import { microsandboxHome, modules, PRIVATE_SUBNETS, type Config } from "./config.ts";
 import { note, type Route } from "./module.ts";
 import { speakerApi } from "./speaker.ts";
-import { coversAny, errorBody } from "../../speaker/items.ts";
+import { coversAny, errorBody } from "../../speaker/grants.ts";
 import { newSshKey } from "../../speaker/sshkey.ts";
 import { codes, speakerRequestAllowed, unexpired, type Timed } from "./grants.ts";
 
 /** The live grant view the doors read. Each speaker snapshot replaces these entries; every use checks expiry. */
 export type Live = {
   hosts: (Timed & { host: string })[];
-  /** Granted `secret:` items and the hosts speaker bound them to. Requests to these hosts go through speaker's proxy. */
-  secretHosts: (Timed & { name: string; hosts: string[] })[];
+  /** Granted `http` resources and the hosts speaker's proxy terminates. Requests to these hosts go through speaker's proxy. */
+  proxyHosts: (Timed & { name: string; hosts: string[] })[];
   /** Folder grants by share, mounted over SSH (read-only under /input, read-write under /space) through speaker. */
   shares: Map<string, Timed & { writable: boolean }>;
   events: { at: string; text: string }[];
   /** Spend cap: model requests allowed so far, the owner's limit, and whether the refusal was recorded. */
   modelRequests: number;
   maxModelRequests?: number;
+  /** Spend cap: total model tokens recorded so far, and the owner's limit. */
+  modelTokens: number;
+  maxModelTokens?: number;
   modelCapNoted: boolean;
 };
 
@@ -56,10 +59,10 @@ export const countModelRequest = (live: Live) => {
   return false;
 };
 
-/** Whether requests to `host` go through speaker's proxy, which holds a granted secret's value and swaps the agent's placeholder in. */
-export const secretRoute = (live: Pick<Live, "secretHosts">) => (host: string) =>
+/** Whether requests to `host` go through speaker's proxy, which holds a granted resource's credential and swaps the agent's placeholder in. */
+export const proxyRoute = (live: Pick<Live, "proxyHosts">) => (host: string) =>
   coversAny(
-    unexpired(live.secretHosts).flatMap((entry) => entry.hosts),
+    unexpired(live.proxyHosts).flatMap((entry) => entry.hosts),
     host,
   );
 
@@ -95,8 +98,8 @@ const msbHome = () => {
 /** A private folder for one VM's door sockets, in the short per-user runtime dir so the socket paths fit any stateRoot. */
 const socketFolder = () => mkdtempSync(join(process.env.XDG_RUNTIME_DIR || tmpdir(), "bottle-"));
 
-/** What the guest's HTTP proxy does with a host: refuse it, route it through speaker's proxy (a secret host), or go direct. */
-export const egressDecision = async (live: Live, route: ReturnType<typeof secretRoute>, host: string) => {
+/** What the guest's HTTP proxy does with a host: refuse it, route it through speaker's proxy, or go direct. */
+export const egressDecision = async (live: Live, route: ReturnType<typeof proxyRoute>, host: string) => {
   if (isIP(host) && (!isIPv4(host) || isInternalIp(host))) {
     note(live, `blocked a request to ${host}`);
     return "refuse" as const;
@@ -120,8 +123,8 @@ const publicLookup = ((hostname: string, options: dns.LookupOptions, callback: (
     callback(error ?? (addresses.some(isInternalIp) ? new Error(`${hostname} resolves to an internal address`) : null), address, family);
   })) as unknown as typeof dns.lookup;
 
-/** The guest's only route to the internet: allowed hosts go direct, secret hosts go through speaker's proxy, the rest get 403. */
-export const egressProxy = (live: Live, route: ReturnType<typeof secretRoute>, speaker: { proxy: string; agentToken: string }) => {
+/** The guest's only route to the internet: allowed hosts go direct, proxy hosts go through speaker's proxy, the rest get 403. */
+export const egressProxy = (live: Live, route: ReturnType<typeof proxyRoute>, speaker: { proxy: string; agentToken: string }) => {
   // Open connections by host. A CONNECT tunnel is checked once, so `sweep` closes any whose host lost its grant.
   const open = new Map<number, string>();
   const proxy = new ProxyServer({
@@ -134,7 +137,7 @@ export const egressProxy = (live: Live, route: ReturnType<typeof secretRoute>, s
   });
   proxy.on("connectionClosed", ({ connectionId }: { connectionId: number }) => open.delete(connectionId));
   const sweep = () => {
-    const allowed = [...unexpired(live.hosts).map((entry) => entry.host), ...unexpired(live.secretHosts).flatMap((entry) => entry.hosts)];
+    const allowed = [...unexpired(live.hosts).map((entry) => entry.host), ...unexpired(live.proxyHosts).flatMap((entry) => entry.hosts)];
     for (const [id, host] of open)
       if (!coversAny(allowed, host)) {
         open.delete(id);
@@ -196,6 +199,42 @@ const behind = (base: string, path = "/") => {
   return target;
 };
 
+/** Extracts `usage.total_tokens` (or `input_tokens + output_tokens`) from a JSON reply or the final SSE `data:` chunk carrying `"usage"`. */
+const extractTotalTokens = (replyText: string): number => {
+  const trimmed = replyText.trim();
+  if (!trimmed) return 0;
+  const fromObject = (obj: unknown): number => {
+    if (!obj || typeof obj !== "object") return 0;
+    const usage = (obj as { usage?: { total_tokens?: unknown; input_tokens?: unknown; output_tokens?: unknown } }).usage;
+    if (!usage || typeof usage !== "object") return 0;
+    if (typeof usage.total_tokens === "number" && Number.isFinite(usage.total_tokens) && usage.total_tokens > 0) return usage.total_tokens;
+    const input = typeof usage.input_tokens === "number" && Number.isFinite(usage.input_tokens) ? usage.input_tokens : 0;
+    const output = typeof usage.output_tokens === "number" && Number.isFinite(usage.output_tokens) ? usage.output_tokens : 0;
+    return input + output > 0 ? input + output : 0;
+  };
+  if (trimmed.startsWith("{")) {
+    try {
+      return fromObject(JSON.parse(trimmed));
+    } catch {
+      return 0;
+    }
+  }
+  const lines = trimmed.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (!line.startsWith("data:") || !line.includes('"usage"')) continue;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === "[DONE]") continue;
+    try {
+      const tokens = fromObject(JSON.parse(payload));
+      if (tokens > 0) return tokens;
+    } catch {
+      // ignore malformed SSE chunk
+    }
+  }
+  return 0;
+};
+
 /** Sends a guest request on to `target` and streams the answer back; with `record`, also appends one line to its `model-calls.jsonl`. */
 const forward = async (
   req: IncomingMessage,
@@ -253,19 +292,21 @@ const forward = async (
   // The raw bodies, each cut at a cap: a streamed reply stays as its event stream.
   if (options.record) {
     const request = body.subarray(0, 8 * 1024 * 1024);
+    const replyText = Buffer.concat(chunks).toString();
+    options.record.live.modelTokens += extractTotalTokens(replyText);
     const line = {
       at: new Date().toISOString(),
       status: upstream.statusCode,
       durationMs: Date.now() - started,
       request: request.toString(),
-      reply: Buffer.concat(chunks).toString(),
+      reply: replyText,
       truncated: body.length > request.length || total > limit,
     };
     appendFileSync(options.record.file, `${JSON.stringify(line)}\n`);
   }
 };
 
-/** The model endpoint: each call goes to the model source whose path it is (see src/modules/), counted against the agent's cap. */
+/** The model endpoint: each call goes to the model source whose path it is (see src/modules/), counted against the agent's caps. */
 export const modelDoor =
   (config: Config, live: Live, speaker: { url: string; agentToken: string }, modelCalls: string): RequestListener =>
   async (req, res) => {
@@ -273,6 +314,11 @@ export const modelDoor =
     const route = modules(config).sources.reduce<Route | undefined>((found, source) => found ?? source.route(path, speaker), undefined);
     if (!route) return void modelReply(res, 404, render("http-no-model", { path }));
     if ("refuse" in route) return void modelReply(res, 400, route.refuse);
+    if (live.maxModelTokens !== undefined && live.modelTokens >= live.maxModelTokens) {
+      if (!live.modelCapNoted) note(live, `model token limit ${live.maxModelTokens} reached; the owner can raise it`);
+      live.modelCapNoted = true;
+      return void modelReply(res, 429, render("http-model-token-cap", { limit: live.maxModelTokens }));
+    }
     if (!countModelRequest(live)) return void modelReply(res, 429, render("http-model-cap", { limit: live.maxModelRequests }));
     await forward(req, res, route.target, { headers: route.headers, revive: route.revive, record: { live, file: modelCalls }, fail: modelReply });
   };
@@ -348,9 +394,16 @@ export const folderSync = (
   };
 };
 
-/** The part of speaker's `/catalog` that folder mounts read: each `ssh:`/`folder:` grant's commands. */
+/** The part of speaker's `/catalog` that folder mounts read: each `ssh`/`folder` grant's commands. */
 const Catalog = z.object({
-  ssh: z.array(z.object({ item: z.string(), commands: z.array(z.string()), knownHosts: z.object({ line: z.string() }) })),
+  ssh: z.array(
+    z.object({
+      item: z.string(),
+      grant: z.object({ resource: z.string(), action: z.string() }).optional(),
+      commands: z.array(z.string()),
+      knownHosts: z.object({ line: z.string() }),
+    }),
+  ),
 });
 
 /** The guest side of `folderSync`: mounts, unmounts and lists `/input/<share>` (read-only) and `/space/<share>` (read-write) with `sshfs` over the SSH door. */
@@ -364,8 +417,12 @@ const guestFolders = (vm: MicroVm, config: Config, agentToken: string) => {
     mount: async (share: string, writable: boolean) => {
       const response = await speakerApi(config, agentToken).catalog.$get();
       if (!response.ok) throw new Error(`speaker GET catalog returned ${response.status}`);
-      const item = `folder:${share}${writable ? ":rw" : ""}`;
-      const grant = Catalog.parse(await response.json()).ssh.find((entry) => entry.item === item);
+      const item = `${share}.${writable ? "write" : "read"}`;
+      const grant = Catalog.parse(await response.json()).ssh.find((entry) =>
+        entry.grant
+          ? entry.grant.resource === share && (entry.grant.action === "write") === writable
+          : entry.item === item || entry.item.startsWith(`${item}[`),
+      );
       const command = grant?.commands[0];
       if (!grant || !command?.startsWith("sshfs ")) throw new Error(`speaker has no sshfs command for ${item} yet`);
       const sshfs = command
@@ -422,7 +479,7 @@ export async function boot(
   const { MiB, Sandbox } = await import("microsandbox");
   const name = `${VM_PREFIX}${randomBytes(4).toString("hex")}`;
   const socketDir = socketFolder();
-  const route = secretRoute(live);
+  const route = proxyRoute(live);
   const egress = egressProxy(live, route, {
     proxy: `${new URL(config.speaker.url).hostname}:${config.speaker.proxyPort}`,
     agentToken: speaker.agentToken,

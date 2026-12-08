@@ -71,7 +71,7 @@ export const upstream = async (t: TestContext) => {
 /** A speaker the owner has set up, which can be stopped and started again on the same port and data folder (it then comes back locked). */
 export async function startSpeaker(t: TestContext) {
   const dataDir = await mkdtemp(join(tmpdir(), "bottle-speaker-"));
-  await writeFile(join(dataDir, "config.json"), JSON.stringify({ services: {}, groups: {} }));
+  await writeFile(join(dataDir, "config.json"), JSON.stringify({ resources: {}, groups: {} }));
   const at = await freePort();
   const url = `http://127.0.0.1:${at}`;
   let running: { app: Awaited<ReturnType<typeof createApp>>; server: Server; wss: InstanceType<Ws["WebSocketServer"]> } | undefined;
@@ -155,13 +155,31 @@ export async function startSpeaker(t: TestContext) {
 export async function startBottle(t: TestContext, extraModules?: Partial<Config["modules"]>) {
   const speaker = await startSpeaker(t);
   const up = await upstream(t);
-  const save = (id: string, path: string, secret?: string) =>
-    speaker.form("/services/save", { id, baseUrl: `${up.url}${path}`, authType: "bearer", read: "ask", write: "ask", ...(secret ? { secret } : {}) });
+  const save = (id: string, path: string, secret?: string, extra: Record<string, unknown> = {}) =>
+    speaker.form("/resources/save", {
+      id,
+      config: JSON.stringify({
+        kind: "http",
+        baseUrl: `${up.url}${path}`,
+        auth: { type: "bearer" },
+        readPolicy: "ask",
+        writePolicy: "ask",
+        ...extra,
+      }),
+      ...(secret ? { "secret.token": secret } : {}),
+    });
   await save("plain", "/plain", "plain-key");
-  await save("svc", "/svc", "svc-key");
-  await save("svc:narrow", "/svc/narrow");
-  await save("llm", "/llm", "llm-key");
-  await speaker.form("/secrets/save", { name: "RELEASED", value: "released-value", release: "on" });
+  await save("svc", "/svc", "svc-key", {
+    scopes: { area: { type: "atom", allow: ["/{area}/**"] } },
+  });
+  await save("llm", "/llm", "llm-key", {
+    scopes: { model: { type: "slug", allow: ["POST /chat/completions", "body.model={model}"] } },
+  });
+  await speaker.form("/resources/save", {
+    id: "RELEASED",
+    config: JSON.stringify({ kind: "secret" }),
+    "secret.value": "released-value",
+  });
   const hostToken = await speaker.host();
 
   const root = await mkdtemp(join(tmpdir(), "bottle-agents-"));
@@ -178,7 +196,7 @@ export async function startBottle(t: TestContext, extraModules?: Partial<Config[
     speaker: { url: speaker.url, proxyPort: 1, sshPort: 2 },
     modelHost: "model.internal",
     modules: {
-      "hosted-models": { providers: [{ id: "hosted", service: "llm", api: "openai-completions", models: [{ id: "m", label: "M" }] }] },
+      "hosted-models": { providers: [{ id: "hosted", service: "llm", api: "openai-completions", modelScoped: true, models: [{ id: "m", label: "M" }] }] },
       ...extraModules,
     },
   } as unknown as Config;
@@ -188,7 +206,7 @@ export async function startBottle(t: TestContext, extraModules?: Partial<Config[
     label: "Work on things",
     limits,
     model: "hosted/m",
-    want: ["plain.read", "svc:narrow.read", "site:example.com", "ext:notes", "secret:RELEASED"],
+    want: ["plain.read", { resource: "svc", action: "read", area: "narrow" }, "site:example.com", "ext:notes", "RELEASED.read"],
     duration: "1h",
   };
   const catalog = Catalog.parse({

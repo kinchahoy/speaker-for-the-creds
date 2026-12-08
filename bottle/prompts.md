@@ -65,9 +65,9 @@ In a self-paced /loop only: as the turn's last and only call, set the next run (
 Run a shell command in the background. Each line it prints reaches you as a message while you work, until it exits, timeout_ms passes or monitor_stop.
 {% # Keep it short and fixed, so the prompt cache survives grant changes. -%}
 {% when "tool-request_capability" -%}
-Ask the owner for capabilities (`site:<hostname>`, `<service>.read`, `<service>.full`, `secret:<NAME>`, `browser:<site>`, `folder:<share>[:rw]`, `ssh:<target>`, `ext:<id>`, `mcp:<id>`, `group:<name>`). Returns at once; the decision arrives as `[speaker]`. Pass `want: []` to list held, pending, and available items.
+Ask the owner for capabilities (`site:<hostname>`, `<resource>.read`, `<resource>.write`, `<target>.run`, `<browser>.use`, `ext:<id>`, `mcp:<id>`, `group:<name>`, or `{ "resource": "<id>", "action": "<action>", ... }`). Returns at once; the decision arrives as `[speaker]`. Pass `want: []` to list held, pending, and available items.
 {% when "param-want" -%}
-Exact item names to request (e.g. 'notes.read', 'site:example.com'), or [] to list held and available items.
+Exact capability shorthands or grant objects to request (e.g. 'notes.read', 'site:example.com'), or [] to list held and available items.
 {% when "param-reason" -%}
 One sentence for the owner.
 {% # The access block: what the agent holds and how to use each. -%}
@@ -99,8 +99,8 @@ You can ask for:
 a website the owner signed in to
 {% when "ask-always" -%}
 site:<hostname>: HTTPS/HTTP access to a host (or *.domain)
-folder:<share> or folder:<share>:rw: mount a named shared folder at /input/<share> or /space/<share>
-ssh:<target>: run commands on a named SSH host
+<share>.read or <share>.write: mount a named shared folder at /input/<share> or /space/<share>
+<target>.run: run commands on a named SSH host
 {% # request_capability's replies and the later [speaker] messages. -%}
 {% when "filed" -%}
 {% if already %}Already waiting for the owner{% else %}Filed{% endif %} as request {{ id }}. The decision arrives as a `[speaker]` message.
@@ -119,7 +119,7 @@ Granted: {{ item }}{% if until != "" %} until {{ until }} UTC{% endif %}
 {% when "granted-secret" -%}
 {{ head }}. Run commands as {{ name }}={{ value }} <command> (speaker swaps in the real token for {{ hosts | join: " and " }}).{% if git != "" %} {{ git }}{% endif %}
 {% when "granted-folder" -%}
-Granted: folder:{{ share }}, read-{% if rw %}write{% else %}only{% endif %}{% if until != "" %} until {{ until }} UTC{% endif %}, at /{% if rw %}space{% else %}input{% endif %}/{{ share }}.
+Granted: {{ share }}.{% if rw %}write{% else %}read{% endif %}, read-{% if rw %}write{% else %}only{% endif %}{% if until != "" %} until {{ until }} UTC{% endif %}, at /{% if rw %}space{% else %}input{% endif %}/{{ share }}.
 {% when "granted-ssh" -%}
 {{ head }}. Run commands with: {% if command != "" %}{{ command }}{% else %}(speaker gave no command line){% endif %}
 {% when "granted-restart" -%}
@@ -170,6 +170,8 @@ Available: <service>/<path>, /_speaker/catalog, /_speaker/help/<service>, /_spea
 no model source serves {{ path }}
 {% when "http-model-cap" -%}
 model request limit {{ limit }} reached; the owner can raise it
+{% when "http-model-token-cap" -%}
+model token limit {{ limit }} reached; the owner can raise it
 {% when "http-hosted-path" -%}
 a hosted model path stays under /hosted/{{ id }}/
 {% endcase -%}

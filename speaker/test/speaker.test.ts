@@ -6,64 +6,92 @@ import { createServer as httpsServer } from 'node:https'
 import { connect, getCACertificates, setDefaultCACertificates } from 'node:tls'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, symlink, readFile, rm, writeFile } from 'node:fs/promises'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import WebSocket from 'ws'
-import { failing, parseScope, type Call, type Scope } from '../items.ts'
+import { canonicalGrantKey, grantCovers, parseGrantInput } from '../grants.ts'
+import { httpConfigSchema, httpKind, matchHttpCall, type HttpCall } from '../kinds/http.ts'
+import { folderKind, sshKind } from '../kinds/jump.ts'
+import { siteKind } from '../kinds/host-kinds.ts'
+import type { Approval, CompiledResource, GrantSpec } from '../kinds/types.ts'
+import { createCa, createProxy } from '../proxy.ts'
 import { type Fixture, freePort, ownerPassword, sha, start } from './fixture.ts'
 
 const KEY = 'secret-only-the-upstream-should-see'
+const presets = JSON.parse(readFileSync(new URL('../presets.json', import.meta.url), 'utf8')) as Record<
+  string,
+  Record<string, unknown>
+>
 const body = async (response: Response) => (await response.json()) as Record<string, any>
 const error = async (response: Response) => (await body(response)).error
 const notes = async (t: TestContext) => {
   const f = await start(t)
-  assert.equal((await f.saveService('notes', { secret: KEY })).status, 303)
+  assert.equal((await f.saveHttp('notes', {}, KEY)).status, 303)
   return f
 }
 // The agent asks for items, the owner approves exactly those, and the agent holds them.
-const grant = async (f: Fixture, a: Awaited<ReturnType<Fixture['enrol']>>, ...want: string[]) =>
+const grant = async (f: Fixture, a: Awaited<ReturnType<Fixture['enrol']>>, ...want: Parameters<typeof a.ask>[0]) =>
   f.decide(await a.ask(want), 'approve')
 
-test('an approved agent reaches the upstream with the real key, never sees it, and a write needs .full', async (t) => {
+test('an approved agent reaches the upstream with the real key, never sees it, and a write needs .write', async (t) => {
   const f = await notes(t)
   const a = await f.enrol()
-  const first = await a.as('/notes/things?q=1', {}, { 'speaker-agent': 'notes-reader-3fa2c1' })
-  assert.equal([first.status, await error(first)].join(), '403,approval_required')
+  // Without Speaker-Reason, an ungranted call returns approval_required without creating a card.
+  const noReason = await a.as('/notes/things?q=1')
+  assert.equal([noReason.status, await error(noReason)].join(), '403,approval_required')
+  assert.equal((await f.cards()).length, 0)
+
+  // With Speaker-Reason, the inline call creates a pending card carrying Speaker-Agent (never forwarded upstream).
+  const first = await a.as(
+    '/notes/things?q=1',
+    {},
+    { 'speaker-agent': 'notes-reader-3fa2c1', 'speaker-reason': 'list notes' },
+  )
+  assert.equal(first.status, 403)
+  const firstBody = await body(first)
+  assert.equal(firstBody.error, 'approval_required')
   assert.equal(f.seen.length, 0)
-  // The name the agent gave itself is on the card, and never reaches the upstream.
   assert.equal((await f.cards())[0].as, 'notes-reader-3fa2c1')
   assert.ok((await (await f.call('/_speaker/health')).json()).startedAt)
-  await f.decide((await body(await a.as('/notes/x'))).request, 'approve', ['notes.read'])
+  await f.decide(firstBody.request, 'approve', ['notes.read'])
+
   const read = await a.as('/notes/things?q=1')
   assert.equal(read.status, 200)
   assert.deepEqual([f.seen[0].url, f.seen[0].headers.authorization], ['/base/things?q=1', `Bearer ${KEY}`])
   assert.equal(f.seen[0].headers['speaker-agent'], undefined)
+  assert.equal(f.seen[0].headers['speaker-reason'], undefined)
   assert.ok(![...read.headers.values(), await read.text(), JSON.stringify(await a.catalog())].join().includes(KEY))
-  const write = () => a.as('/notes/x', { method: 'PUT', body: '{}' })
-  const writeDenied = await body(await write())
-  assert.equal(writeDenied.error, 'approval_required')
-  assert.match(writeDenied.tell_user, /^Approve at http:\/\/127\.0\.0\.1:\d+\/admin#request-/)
-  // Speaker-Wait accepts a trailing "s" (e.g. "5s") and holds until approved.
-  const waiting = a.as('/notes/x', { method: 'PUT', body: '{}' }, { 'speaker-wait': '5s' })
+
+  const writeNoReason = await a.as('/notes/x', { method: 'PUT', body: '{}' })
+  assert.equal(await error(writeNoReason), 'approval_required')
+  // Speaker-Wait accepts a trailing "s" (e.g. "5s") and holds until approved when Speaker-Reason is provided.
+  const waiting = a.as(
+    '/notes/x',
+    { method: 'PUT', body: '{}' },
+    { 'speaker-reason': 'update note', 'speaker-wait': '5s' },
+  )
   await sleep(50)
-  await f.decide((await f.cards()).find((c) => c.items.some((i) => i.item === 'notes.full'))!.id, 'approve')
+  const writeCard = (await f.cards()).find((c) => c.items.some((i) => i.item === 'notes.write'))!
+  assert.ok(writeCard)
+  await f.decide(writeCard.id, 'approve')
   assert.equal((await waiting).status, 200)
-  // What enrolling prints: only non-empty sections, the service with what it is for, and the unlisted footer.
+
+  // What enrolling prints: only non-empty sections, the resource with what it is for, and the unlisted footer.
   const offer = await (await a.as('/_speaker/catalog?format=text')).text()
   assert.match(offer, /^APIs: ask for <name>\.read/)
   assert.match(offer, /^- notes.*\(you hold it\)$/m)
-  assert.match(offer, /^Unlisted: ssh:<target> and folder:<share>\[:rw\]/m)
+  assert.match(offer, /^Unlisted: <target>\.run \(ssh\) and <share>\.read\/\.write \(folder\)/m)
   assert.doesNotMatch(offer, /none offered here|Signed-in websites/)
 })
 
 test('an unknown service names only what the agent holds, and an upstream 404 says which path was tried, without the key', async (t) => {
   const f = await notes(t)
-  assert.equal((await f.saveService('notes', { secret: KEY, notes: 'Use /v1' })).status, 303)
-  assert.equal((await f.saveService('vault', { secret: KEY })).status, 303)
+  assert.equal((await f.saveHttp('notes', { notes: 'Use /v1' }, KEY)).status, 303)
+  assert.equal((await f.saveHttp('vault', {}, KEY)).status, 303)
   const a = await f.enrol()
   await grant(f, a, 'notes.read')
   const unknown = await body(await a.as('/zzz/x'))
@@ -105,7 +133,7 @@ test('revoking a grant, expiry, and revoking the agent each stop calls at once',
   assert.equal(await reads(), 403)
   t.mock.timers.reset()
 
-  await grant(f, a, 'notes.full')
+  await grant(f, a, 'notes.write')
   assert.equal(await reads(), 200)
   assert.equal((await f.form(`/agents/${a.id}/revoke`, {})).status, 303)
   assert.deepEqual(await f.grants(), [])
@@ -113,50 +141,69 @@ test('revoking a grant, expiry, and revoking the agent each stop calls at once',
   assert.equal([gone.status, await error(gone)].join(), '403,denied')
 })
 
-test('a scope uses its parent key inside its address, and fails closed when the parent moves or goes', async (t) => {
+test('a credential-sharing resource uses its parent credential inside its baseUrl, and refuses path climbing', async (t) => {
   const f = await start(t)
-  const save = (id: string, baseUrl: string, more: Record<string, string> = {}) =>
-    f.saveService(id, { baseUrl, read: 'never', write: 'never', ...more })
-  assert.equal((await save('whole', `${f.upstreamUrl}/base`, { secret: 'whole-key' })).status, 303)
-  assert.equal((await save('whole:part', `${f.upstreamUrl}/base/sub/one`, { read: 'open' })).status, 303)
+  assert.equal(
+    (
+      await f.saveHttp(
+        'whole',
+        { baseUrl: `${f.upstreamUrl}/base`, readPolicy: 'never', writePolicy: 'never' },
+        'whole-key',
+      )
+    ).status,
+    303,
+  )
+  assert.equal(
+    (
+      await f.saveHttp('whole-part', {
+        credential: 'whole',
+        baseUrl: `${f.upstreamUrl}/base/sub/one`,
+        readPolicy: 'open',
+        writePolicy: 'never',
+      })
+    ).status,
+    303,
+  )
   const a = await f.enrol()
-  // The parent alone is closed to agents; the scope is one address, with the parent's key.
+  // The parent alone is closed to agents; the sub-resource is open for reads using the parent's credential.
   assert.equal((await a.as('/whole/sub/one')).status, 403)
-  assert.equal((await a.as('/whole:part')).status, 200)
+  assert.equal((await a.as('/whole-part')).status, 200)
   assert.deepEqual([f.seen[0].url, f.seen[0].headers.authorization], ['/base/sub/one', 'Bearer whole-key'])
-  assert.equal((await a.as('/whole:part/x?q=1')).status, 200)
+  assert.equal((await a.as('/whole-part/x?q=1')).status, 200)
   assert.equal(f.seen[1].url, '/base/sub/one/x?q=1')
-  // It cannot be pointed outside the parent's address, nor climb out of its own.
-  // A refused form comes back as the Setup page with the reason, and nothing is saved.
-  const refused = /[?&]error=/
-  assert.match((await save('whole:out', `${f.upstreamUrl}/based`)).headers.get('location') ?? '', refused)
-  assert.match((await save('whole:away', 'http://127.0.0.1:1/base')).headers.get('location') ?? '', refused)
-  const climb = await a.as('/whole:part/%2e%2e/%2e%2e/secret')
+  // Invalid resource config redirects back to setup with ?error= and saves nothing.
+  const bad = await f.saveResource('bad-url', {
+    kind: 'http',
+    baseUrl: 'ftp://127.0.0.1/base',
+    auth: { type: 'bearer' },
+  })
+  assert.match(bad.headers.get('location') ?? '', /[?&]error=/)
+  // Encoded dot segments cannot climb out of the sub-resource path.
+  const climb = await a.as('/whole-part/%2e%2e/%2e%2e/secret')
   assert.ok(climb.status >= 400 && f.seen.length === 2, `climbing out answered ${climb.status}`)
-  await save('whole', `${f.upstreamUrl}/elsewhere`)
-  assert.equal((await a.as('/whole:part')).status, 503)
-  await save('whole', `${f.upstreamUrl}/base`, { secret: 'whole-key' })
-  assert.equal((await a.as('/whole:part')).status, 200)
-  assert.equal((await f.form('/services/delete', { id: 'whole' })).status, 303)
-  assert.notEqual((await a.as('/whole:part')).status, 200)
+  // Deleting whole keeps the shared credential while whole-part references it; deleting whole-part drops it.
+  assert.equal((await f.form('/resources/delete', { id: 'whole' })).status, 303)
+  assert.equal((await a.as('/whole-part')).status, 200)
+  assert.equal((await f.form('/resources/delete', { id: 'whole-part' })).status, 303)
+  assert.notEqual((await a.as('/whole-part')).status, 200)
 })
 
 test('a released secret is readable only while granted; an inserted one never; no value is logged or listed', async (t) => {
   const f = await start(t)
   const wifi = 'correct-horse-battery-staple'
   const inserted = 'inserted-secret-value'
-  await f.form('/secrets/save', { name: 'wifi', value: wifi, release: 'on' })
-  await f.form('/secrets/save', { name: 'GH_TOKEN', value: inserted, hosts: 'github.com', env: 'GH_TOKEN' })
+  await f.saveResource('wifi', { kind: 'secret' }, { value: wifi })
+  await f.saveHttp('GH_TOKEN', { baseUrl: undefined, hosts: ['github.com'], env: 'GH_TOKEN' }, inserted)
   const a = await f.enrol()
   const read = async (name = 'wifi') => a.as(`/_speaker/secrets/${name}`)
   assert.equal((await read()).status, 403)
-  await grant(f, a, 'secret:wifi')
+  await grant(f, a, 'wifi.read')
   const ok = await read()
   assert.equal([ok.status, await ok.text()].join(), `200,${wifi}`)
   assert.equal((await read('GH_TOKEN')).status, 404)
   const seen = JSON.stringify([await a.catalog(), await f.audit(), await f.api('/active'), await f.api('/pending')])
   for (const value of [wifi, inserted]) assert.ok(!seen.includes(value))
-  await f.revoke('secret:wifi')
+  await f.revoke('wifi.read')
   assert.equal((await read()).status, 403)
 })
 
@@ -186,7 +233,7 @@ async function sandbox(t: TestContext, f: Fixture, kinds = ['site']) {
   const agent = (await body(made)) as { id: string; token: string }
   const as = (path: string, init: RequestInit = {}) =>
     f.call(path, { ...init, headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' } })
-  const ask = (want: string[]) =>
+  const ask = (want: Parameters<Awaited<ReturnType<Fixture['enrol']>>['ask']>[0]) =>
     f.call('/_speaker/requests', f.json({ agentId: agent.id, want, reason: 'test', duration: '1h' }, bearer))
   return { ws, snapshots, until, agent, as, ask }
 }
@@ -214,9 +261,8 @@ test('a sandbox host: one card for site, extension and service; approval deliver
       .sort(),
     items,
   )
-  const extCard = card.items.find((i) => i.item === 'ext:web') as { item: string; text?: string; reach?: string[] }
-  assert.match(extCard.text ?? '', /a\.example/)
-  assert.deepEqual(extCard.reach, ['ext:web', 'a.example'])
+  const extCard = card.items.find((i) => i.item === 'ext:web')!
+  assert.match(extCard.summary, /a\.example/)
   await f.decide(card.id, 'approve')
   const delivered = () => h.snapshots.findLast((s) => s.grants.length)
   await h.until(delivered)
@@ -226,13 +272,15 @@ test('a sandbox host: one card for site, extension and service; approval deliver
       .sort(),
     items,
   )
+  const activeGrants = await f.grants()
   assert.deepEqual(
-    (await f.grants())
+    activeGrants
       .map((g) => g.item)
       .filter((i) => !i.startsWith('host:'))
       .sort(),
     items,
   )
+  assert.deepEqual(activeGrants.find((g) => g.item === 'ext:web')?.reach, ['ext:web', 'a.example'])
   // Widening an extension's declared sites in a later state update revokes its grant via reach invalidation.
   sendState(['a.example', 'c.example'], [], { [h.agent.id]: 'researching' })
   await h.until(() => !h.snapshots.at(-1)?.grants.some((g) => g.item === 'ext:web'))
@@ -286,10 +334,10 @@ test(
   { skip: noSshd },
   async (t) => {
     const { f, a, user, line, sh } = await jump(t)
-    await grant(f, a, 'ssh:box')
-    const ssh = async () => sh(await line('ssh:box', 'ssh', { '<command>': 'echo ran-as $(id -un)' }))
+    await grant(f, a, 'box.run')
+    const ssh = async () => sh(await line('box.run', 'ssh', { '<command>': 'echo ran-as $(id -un)' }))
     assert.equal((await ssh()).stdout.trim(), `ran-as ${user}`)
-    await f.revoke('ssh:box')
+    await f.revoke('box.run')
     await assert.rejects(ssh())
   },
 )
@@ -309,7 +357,7 @@ test(
     await symlink('../outside.txt', join(world, 'pics', 'escape'))
     await writeFile(join(dir, 'up.txt'), 'upload\n')
     assert.deepEqual((await a.catalog()).ssh, [], 'nothing before the grant')
-    await grant(f, a, 'folder:pics', 'folder:docs:rw')
+    await grant(f, a, 'pics.read', 'docs.write')
     // One sftp session running `commands`; the exit code and what landed on disk are the outcome.
     const sftp = async (item: string, ...commands: string[]) => {
       await writeFile(join(dir, 'batch'), `${commands.join('\n')}\n`)
@@ -320,48 +368,47 @@ test(
       )
     }
     const got = (name: string) => join(dir, name)
-    assert.equal(await sftp('folder:pics', `get /pics/hello.txt ${got('a')}`, `ls /pics`), 0)
+    assert.equal(await sftp('pics.read', `get /pics/hello.txt ${got('a')}`, `ls /pics`), 0)
     assert.equal(await readFile(got('a'), 'utf8'), 'hello from pics\n')
     for (const [name, remote] of [
       ['dotdot', '/pics/../outside.txt'],
       ['absolute', join(world, 'outside.txt')],
       ['symlink', '/pics/escape'],
     ])
-      assert.notEqual(await sftp('folder:pics', `get ${remote} ${got(name)}`), 0, name)
+      assert.notEqual(await sftp('pics.read', `get ${remote} ${got(name)}`), 0, name)
     for (const name of ['dotdot', 'absolute', 'symlink']) assert.equal(existsSync(got(name)), false, name)
-    assert.notEqual(await sftp('folder:pics', `put ${got('up.txt')} /pics/new.txt`), 0)
+    assert.notEqual(await sftp('pics.read', `put ${got('up.txt')} /pics/new.txt`), 0)
     assert.equal(existsSync(join(world, 'pics', 'new.txt')), false)
-    assert.equal(await sftp('folder:docs:rw', `put ${got('up.txt')} /docs/new.txt`), 0)
+    assert.equal(await sftp('docs.write', `put ${got('up.txt')} /docs/new.txt`), 0)
     assert.equal(await readFile(join(world, 'docs', 'new.txt'), 'utf8'), 'upload\n')
-    assert.notEqual(await sftp('folder:docs:rw', `put ${got('up.txt')} /docs/../pics/hijack.txt`), 0)
+    assert.notEqual(await sftp('docs.write', `put ${got('up.txt')} /docs/../pics/hijack.txt`), 0)
     assert.equal(existsSync(join(world, 'pics', 'hijack.txt')), false)
-    await f.revoke('folder:pics')
+    await f.revoke('pics.read')
     assert.deepEqual(
       (await a.catalog()).ssh.map((e: { item: string }) => e.item),
-      ['folder:docs:rw'],
+      ['docs.write'],
     )
   },
 )
 
 test('a card that widens what the agent holds is marked as wider; a first request is not', async (t) => {
   const f = await start(t)
-  await f.saveService('a', { secret: 'a-key' })
-  await f.saveService('a:b', { baseUrl: `${f.upstreamUrl}/base/sub` })
+  await f.saveHttp('a', { scopes: { folder: { type: 'slug', allow: ['/sub/{folder}/**'] } } }, 'a-key')
   const a = await f.enrol()
-  const first = (await body(await a.as('/a/x'))).request
+  const first = await a.ask([{ resource: 'a', action: 'read', folder: 'one' }])
   const [plain] = await f.cards()
   assert.deepEqual(
-    plain.items.map((i) => [i.item, !!i.wider]),
-    [['a.read', false]],
+    plain.items.map((i) => [i.item, i.wider]),
+    [['a.read[folder=one]', false]],
   )
   await f.decide(first, 'deny')
-  await grant(f, a, 'a:b.full')
-  const wide = (await body(await a.as('/a/x', { method: 'POST', body: '{}' }))).request
+  await grant(f, a, { resource: 'a', action: 'write', folder: 'one' })
+  const wide = await a.ask(['a.write'])
   const [card] = await f.cards()
   assert.equal(card.id, wide)
   assert.deepEqual(
-    card.items.map((i) => [i.item, !!i.wider]),
-    [['a.full', true]],
+    card.items.map((i) => [i.item, i.wider]),
+    [['a.write', true]],
   )
 })
 
@@ -404,15 +451,18 @@ test('owner routes refuse another origin and accept the same origin, also behind
   const f = await start(t)
   const input = {
     id: 'obsidian',
-    baseUrl: 'https://notes.example.com/api',
-    authType: 'bearer',
-    secret: 'k',
-    read: 'ask',
-    write: 'never',
+    config: JSON.stringify({
+      kind: 'http',
+      baseUrl: 'https://notes.example.com/api',
+      auth: { type: 'bearer' },
+      readPolicy: 'ask',
+      writePolicy: 'never',
+    }),
+    'secret.token': 'k',
   }
   const cookie = f.cookie()
   const attempt = (origin: string | undefined, asJson: boolean, more: Record<string, string> = {}) =>
-    f.call('/admin/services/save', {
+    f.call('/admin/resources/save', {
       method: 'POST',
       headers: {
         cookie,
@@ -468,7 +518,7 @@ test('every decision and proxied call is logged with who, what and the result, a
   await f.decide(await a.ask(['notes.read']), 'approve')
   await a.as('/notes/x')
   await a.as('/notes/x', { method: 'PUT', body: '{}' })
-  const denied = await a.ask(['notes.full'])
+  const denied = await a.ask(['notes.write'])
   await f.decide(denied, 'deny')
   await f.revoke('notes.read')
   const log = await f.audit()
@@ -488,7 +538,7 @@ test('every decision and proxied call is logged with who, what and the result, a
     }),
   )
   assert.ok(
-    log.some((e) => e.request === denied && JSON.stringify(e.denied) === '["notes.full"]'),
+    log.some((e) => e.request === denied && JSON.stringify(e.denied) === '["notes.write"]'),
     'the denial is recorded',
   )
   assert.ok(
@@ -506,7 +556,17 @@ test('a wrong owner password is refused, and repeated failures are cut off even 
 })
 
 // CONNECT through speaker's proxy as the agent, then speak TLS (trusting speaker's certificate) to the target.
-async function viaProxy(f: Fixture, token: string, host: string, port: number, authorization: string) {
+async function viaProxy(
+  f: Fixture,
+  token: string,
+  host: string,
+  port: number,
+  authorization: string,
+  method = 'GET',
+  path = '/',
+  bodyText?: string,
+  extraHeaders: Record<string, string> = {},
+) {
   const ca = await (await f.call('/_speaker/proxy/ca.pem')).text()
   const connecting = httpRequest({
     port: f.proxyPort,
@@ -518,7 +578,13 @@ async function viaProxy(f: Fixture, token: string, host: string, port: number, a
   const [answer, socket] = await once(connecting, 'connect')
   if (answer.statusCode !== 200) return answer.statusCode as number
   const tls = connect({ socket, servername: host, ca })
-  const sent = httpRequest({ createConnection: () => tls, host, port, headers: { authorization } }).end()
+  const headers: Record<string, string> = { ...extraHeaders, authorization }
+  if (bodyText !== undefined) {
+    headers['content-type'] = 'application/json'
+    headers['content-length'] = String(Buffer.byteLength(bodyText))
+  }
+  const sent = httpRequest({ createConnection: () => tls, host, port, method, path, headers })
+  sent.end(bodyText)
   const [response] = await once(sent, 'response')
   tls.destroy()
   return response.statusCode as number
@@ -563,17 +629,21 @@ test('the proxy swaps an inserted secret’s placeholder for the real value, for
 
   const f = await start(t)
   const real = 'ghp_real_token_only_the_upstream_should_see'
-  await f.form('/secrets/save', { name: 'GH', value: real, hosts: 'localhost', env: 'GH_TOKEN' })
+  assert.equal(
+    (await f.saveHttp('GH', { baseUrl: undefined, hosts: ['localhost'], env: 'GH_TOKEN' }, real)).status,
+    303,
+  )
   const a = await f.enrol()
-  const proxied = (host: string) => viaProxy(f, a.token, host, port, `Bearer ${placeholder}`)
+  const proxied = (host: string, method = 'GET') => viaProxy(f, a.token, host, port, `Bearer ${placeholder}`, method)
   let placeholder = ''
   assert.equal(await viaProxy(f, a.token, 'localhost', port, 'x'), 403, 'no grant, no tunnel')
-  await grant(f, a, 'secret:GH')
-  placeholder = (await a.catalog()).secrets.GH.environment.GH_TOKEN
+  await grant(f, a, 'GH.read')
+  placeholder = (await a.catalog()).resources.find((r: { id: string }) => r.id === 'GH').howToUse.env.GH_TOKEN
   assert.ok(!placeholder.includes(real))
   assert.equal(await proxied('localhost'), 200)
   assert.deepEqual(received, [`Bearer ${real}`])
-  assert.equal(await proxied('example.org'), 403, 'a host the secret does not cover gets no tunnel')
+  assert.equal(await proxied('localhost', 'POST'), 403, 'write method refused under .read grant')
+  assert.equal(await proxied('example.org'), 403, 'a host the resource does not cover gets no tunnel')
   assert.deepEqual(received, [`Bearer ${real}`])
 })
 
@@ -629,18 +699,25 @@ test('a browser site: the owner signs in through the live view, then a granted a
   })
   await once(broker.stdout, 'data')
   const f = await start(t, { env: { BROWSER_BROKER_URL: `http://127.0.0.1:${port}`, BROWSER_BROKER_TOKEN: token } })
-  assert.equal((await f.form('/browsers/save', { name: 'shop', startUrl, domains: '127.0.0.1' })).status, 303)
+  assert.equal((await f.saveResource('shop', { kind: 'browser', startUrl, domains: ['127.0.0.1'] })).status, 303)
   // No browser runs without need: it opens only once an agent asks for the site.
   assert.match((await f.form('/browser/shop/open', { life: '1h' })).headers.get('location') ?? '', /[?&]error=/)
   const a = await f.enrol()
-  const command = (args: string[], name = 'shop') => a.as(`/_speaker/browser/${name}`, f.json({ args }))
-  assert.equal(await error(await command(['snapshot', '-i'])), 'approval_required')
+  const command = (args: string[], name = 'shop', more: Record<string, string> = {}) =>
+    a.as(`/_speaker/browser/${name}`, f.json({ args }), more)
+  assert.equal(
+    await error(await command(['snapshot', '-i'], 'shop', { 'speaker-reason': 'check shop' })),
+    'approval_required',
+  )
   // A failed open (nothing listens at the start URL) leaves the site closed, and it can be tried again.
   assert.equal(
-    (await f.form('/browsers/save', { name: 'dead', startUrl: 'http://127.0.0.1:1/', domains: '127.0.0.1' })).status,
+    (await f.saveResource('dead', { kind: 'browser', startUrl: 'http://127.0.0.1:1/', domains: ['127.0.0.1'] })).status,
     303,
   )
-  assert.equal(await error(await command(['snapshot', '-i'], 'dead')), 'approval_required')
+  assert.equal(
+    await error(await command(['snapshot', '-i'], 'dead', { 'speaker-reason': 'check dead' })),
+    'approval_required',
+  )
   for (let i = 0; i < 2; i++) {
     assert.match((await f.form('/browser/dead/open', { life: '1h' })).headers.get('location') ?? '', /[?&]error=/)
     assert.equal((await f.form('/browser/dead/close', {})).status, 409)
@@ -682,7 +759,7 @@ test('a browser site: the owner signs in through the live view, then a granted a
   ws.close()
 
   // The owner approves; the agent's commands run, and their arguments never reach the log.
-  await grant(f, a, 'browser:shop')
+  await grant(f, a, 'shop.use')
   const snapshot = await command(['snapshot'])
   assert.match(await snapshot.text(), /Welcome carol/)
   assert.match(await (await command(['get', 'url'])).text(), /\/home$/)
@@ -696,14 +773,14 @@ test('a browser site: the owner signs in through the live view, then a granted a
   ])
     assert.equal((await command(args)).status, 400, args.join(' '))
   assert.equal((await command(['snapshot'], 'nowhere')).status, 404)
-  assert.deepEqual((await a.catalog()).browsers.shop.open, true)
+  assert.deepEqual((await a.catalog()).resources.find((r: { id: string }) => r.id === 'shop').open, true)
 
   assert.equal((await f.form('/browser/shop/close', {})).status, 303)
   assert.equal((await command(['snapshot'])).status, 409)
   // Once no agent holds or asks for the site, an open browser closes by itself.
   assert.equal((await f.form('/browser/shop/open', { life: '1h' })).status, 303)
   for (const card of await f.cards()) await f.decide(card.id, 'deny')
-  await f.revoke('browser:shop')
+  await f.revoke('shop.use')
   assert.equal((await command(['snapshot'])).status, 403)
   assert.ok((await f.audit()).some((e) => e.event === 'browser_closed' && e.why === 'no agent holds or asks for it'))
   const logged = (await f.audit()).filter((e) => e.event === 'browser_command')
@@ -775,7 +852,7 @@ test('real-time SSE events, PWA assets, and Web Push subscriptions work end-to-e
   )
 })
 
-test('an MCP service classifies readOnlyHint tools as .read and write/destructive tools as .full', async (t) => {
+test('an MCP service classifies readOnlyHint tools as .read and write/destructive tools as .write', async (t) => {
   const mcpServer = createServer(async (req, res) => {
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(chunk as Buffer)
@@ -814,10 +891,13 @@ test('an MCP service classifies readOnlyHint tools as .read and write/destructiv
   const f = await start(t)
   assert.equal(
     (
-      await f.saveService('mcpbox', {
+      await f.saveResource('mcpbox', {
+        kind: 'http',
         baseUrl: `http://127.0.0.1:${port}/mcp`,
-        authType: 'none',
-        mcp: 'on',
+        auth: { type: 'none' },
+        mcp: true,
+        readPolicy: 'ask',
+        writePolicy: 'ask',
       })
     ).status,
     303,
@@ -829,50 +909,47 @@ test('an MCP service classifies readOnlyHint tools as .read and write/destructiv
   assert.equal((await callTool('search')).status, 200)
   const blocked = await callTool('delete_note')
   assert.equal([blocked.status, await error(blocked)].join(), '403,approval_required')
-  await grant(f, a, 'mcpbox.full')
+  await grant(f, a, 'mcpbox.write')
   assert.equal((await callTool('delete_note')).status, 200)
 })
 
 test('approval cards reflect 3-tier defaults, config overrides, clean icons, and private + web context notes', async (t) => {
   const f = await notes(t)
   assert.equal(
-    (await f.saveService('homeassistant', { baseUrl: 'https://homeassistant.example.com/api', secret: KEY })).status,
+    (await f.saveHttp('homeassistant', { baseUrl: 'https://homeassistant.example.com/api' }, KEY)).status,
     303,
   )
-  await f.form('/secrets/save', { name: 'GH', value: 'tok', hosts: 'github.com', env: 'GH_TOKEN' })
+  await f.saveResource('GH', { kind: 'secret' }, { value: 'tok' })
   const h = await sandbox(t, f, ['site'])
   assert.equal(
     (
       await h.ask([
         'notes.read',
-        'notes.full',
-        'homeassistant:todo.full',
-        'homeassistant.full',
-        'secret:GH',
+        'notes.write',
+        'homeassistant-todo.write',
+        'homeassistant.write',
+        'GH.read',
         'site:*.com',
       ])
     ).status,
     202,
   )
-  const [card] = (await f.api('/pending')).pending as {
-    id: string
-    items: { item: string; tier?: string }[]
-  }[]
+  const [card] = await f.cards()
   assert.deepEqual(Object.fromEntries(card.items.map((i) => [i.item, i.tier])), {
     'notes.read': 'routine',
-    'notes.full': 'notable',
-    'homeassistant:todo.full': 'routine',
-    'homeassistant.full': 'sensitive',
-    'secret:GH': 'sensitive',
+    'notes.write': 'notable',
+    'homeassistant-todo.write': 'routine',
+    'homeassistant.write': 'sensitive',
+    'GH.read': 'sensitive',
     'site:*.com': 'notable',
   })
   const adminHtml = async () => (await f.call('/admin', { headers: { cookie: f.cookie() } })).text()
   const html1 = await adminHtml()
-  assert.match(html1, /class="tier-routine"[\s\S]*?#i-service"[\s\S]*?notes\.read/)
-  assert.match(html1, /class="tier-notable"[\s\S]*?#i-service-rw"[\s\S]*?notes\.full/)
-  assert.match(html1, /class="tier-routine"[\s\S]*?#i-service-rw"[\s\S]*?homeassistant:todo\.full/)
-  assert.match(html1, /class="tier-sensitive"[\s\S]*?#i-service-rw"[\s\S]*?homeassistant\.full/)
-  assert.match(html1, /class="tier-sensitive"[\s\S]*?#i-secret"[\s\S]*?secret:GH/)
+  assert.match(html1, /class="mark tier-routine"[\s\S]*?#i-http"[\s\S]*?read notes/)
+  assert.match(html1, /class="mark tier-notable"[\s\S]*?#i-http-rw"[\s\S]*?write notes/)
+  assert.match(html1, /class="mark tier-routine"[\s\S]*?#i-http-rw"[\s\S]*?write homeassistant-todo/)
+  assert.match(html1, /class="mark tier-sensitive"[\s\S]*?#i-http-rw"[\s\S]*?write homeassistant/)
+  assert.match(html1, /class="mark tier-sensitive"[\s\S]*?#i-secret"[\s\S]*?read GH/)
   assert.match(html1, /Combines private access with web egress\./)
   assert.doesNotMatch(html1, /badge-warn/)
 
@@ -884,114 +961,700 @@ test('approval cards reflect 3-tier defaults, config overrides, clean icons, and
   assert.equal((await h.ask(['notes.read'])).status, 202)
   assert.match(await adminHtml(), /class="context-note"[\s\S]*?Agent already holds web egress\./)
   const svg = await (await f.call('/admin/assets/icons.svg', { headers: { cookie: f.cookie() } })).text()
-  for (const id of ['i-service-rw', 'i-folder-rw', 'i-info']) assert.ok(svg.includes(`id="${id}"`), id)
+  for (const id of ['i-http-rw', 'i-service-rw', 'i-folder-rw', 'i-info']) assert.ok(svg.includes(`id="${id}"`), id)
 })
 
-test('the condition checker: where, fields, MCP tools and arguments, limits, and what a scope refuses to parse', () => {
-  const parse = (text: string) => parseScope(text) as Scope
-  const json = (value: unknown) => ({ json: value })
-  const mail = parse('tool=search,send arg.labels=2026Job arg.to=!')
-  const rpc = (name: string, args: unknown, method = 'tools/call'): Call => ({
-    method: 'POST',
-    path: '/',
-    mcp: true,
-    body: json({ jsonrpc: '2.0', id: 1, method, params: { name, arguments: args } }),
+test('http.ts: gitlab nested slug + /api/v4 non-collision, %2F literal vs wildcard rejection, targets closure, git: macro, ambientRead, and hints', () => {
+  const gitlab = httpConfigSchema.parse(presets.gitlab)
+  const github = httpConfigSchema.parse(presets.github)
+  const slack = httpConfigSchema.parse(presets.slack)
+  const todo = httpConfigSchema.parse(presets['homeassistant-todo'])
+
+  // 1. gitlab.com nested slug + /api/v4 non-collision & resolved project_id
+  const gitlabApproval = {
+    id: 'g-gitlab',
+    kind: 'http',
+    subject: 'a1',
+    grant: { resource: 'gitlab', action: 'read', params: { project: 'group/sub/repo' } },
+    key: 'gitlab.read[project=group/sub/repo]',
+    state: 'granted',
+    requestId: 'r1',
+    expiresAt: null,
+    reach: ['gitlab.com'],
+    resolved: { project_id: '42' },
+    uses: 0,
+    lastUsedAt: null,
+  } satisfies Approval
+  assert.equal(
+    matchHttpCall(gitlab, gitlabApproval, {
+      method: 'GET',
+      host: 'gitlab.com',
+      path: '/api/v4/projects/group%2Fsub%2Frepo/issues',
+    }).ok,
+    true,
+  )
+  assert.equal(
+    matchHttpCall(gitlab, gitlabApproval, {
+      method: 'GET',
+      host: 'gitlab.com',
+      path: '/api/v4/projects/group%2fsub%2frepo/issues',
+    }).ok,
+    true,
+  )
+  assert.equal(
+    matchHttpCall(gitlab, gitlabApproval, {
+      method: 'GET',
+      host: 'gitlab.com',
+      path: '/api/v4/projects/42/merge_requests',
+    }).ok,
+    true,
+  )
+  for (const badPath of [
+    '/api/v4/projects/group/sub/repo/issues',
+    '/api/v4/projects/group%2Fsub%2Frepo/a%2Fb',
+    '/api/v4/projects/group%2Fother/issues',
+    '/api/v4/projects/99/issues',
+    '/api/v4/projects',
+    '/api/v4/users',
+    '/group/sub/repo/raw/main/README.md',
+  ]) {
+    assert.equal(
+      matchHttpCall(gitlab, gitlabApproval, { method: 'GET', host: 'gitlab.com', path: badPath }).ok,
+      false,
+      `gitlab should reject ${badPath}`,
+    )
+  }
+  // A project slug cannot collide with /api/v4 REST endpoints even if named api/v4.
+  const apiSlugGrant: GrantSpec = { resource: 'gitlab', action: 'read', params: { project: 'api/v4' } }
+  assert.equal(
+    matchHttpCall(gitlab, apiSlugGrant, { method: 'GET', host: 'gitlab.com', path: '/api/v4/projects' }).ok,
+    false,
+  )
+
+  // 2. %2F literal vs wildcard rejection (*, **, non-urlencoded {slot})
+  const wildCfg = httpConfigSchema.parse({
+    baseUrl: 'https://api.example.com',
+    auth: { type: 'bearer' },
+    scopes: {
+      repo: { type: 'slug', allow: ['/repos/{repo}/**', '/single/*/items'] },
+    },
   })
-  const rows: [string, Scope, Call, string | undefined][] = [
-    ['path allowed', parse('GET /a/*/c'), { method: 'GET', path: '/a/b/c' }, undefined],
-    ['wrong method', parse('GET /a/*/c'), { method: 'POST', path: '/a/b/c' }, 'POST /a/b/c is not an allowed path'],
-    ['** matches the rest', parse('/a/**'), { method: 'PUT', path: '/a/b/c/d' }, undefined],
-    ['encoded slash', parse('/a/**'), { method: 'GET', path: '/a/b%2Fc' }, 'path has encoded / \\ or .'],
-    ['query one of', parse('query.q=x,y'), { method: 'GET', path: '/', query: { q: 'y' } }, undefined],
-    ['query missing', parse('query.q=x,y'), { method: 'GET', path: '/', query: {} }, 'query.q must be one of x, y'],
-    [
-      'body absent',
-      parse('body.cc=!'),
-      { method: 'POST', path: '/', body: json({ cc: 'x' }) },
-      'body.cc must be absent',
-    ],
-    ['body anything', parse('body.cc=*'), { method: 'POST', path: '/', body: json({}) }, undefined],
-    ['array all listed', parse('body.t=a,b'), { method: 'POST', path: '/', body: json({ t: ['a', 'b'] }) }, undefined],
-    [
-      'array one unlisted',
-      parse('body.t=a,b'),
-      { method: 'POST', path: '/', body: json({ t: ['a', 'c'] }) },
-      'body.t must be one of a, b',
-    ],
-    ['empty array', parse('body.t=a'), { method: 'POST', path: '/', body: json({ t: [] }) }, 'body.t must be one of a'],
-    [
-      'object refused',
-      parse('body.t=a'),
-      { method: 'POST', path: '/', body: json({ t: { a: 1 } }) },
-      'body.t must be one of a',
-    ],
-    ['dotted path', parse('body.a.b=x'), { method: 'POST', path: '/', body: json({ a: { b: 'x' } }) }, undefined],
-    ['inherited key is absent', parse('body.toString=*'), { method: 'POST', path: '/', body: json({}) }, undefined],
-    ['body not JSON', parse('body.a=1'), { method: 'POST', path: '/', body: json(undefined) }, 'body must be JSON'],
-    ['GET has no body to check', parse('body.a=1'), { method: 'GET', path: '/' }, undefined],
-    ['tool and args pass', mail, rpc('search', { labels: '2026Job' }), undefined],
-    ['tool= on a non-MCP call', mail, { method: 'GET', path: '/' }, 'tool= and arg. need an MCP call'],
-    ['other tool', mail, rpc('delete', {}), 'tool must be one of search, send'],
-    ['arg wrong', mail, rpc('search', { labels: 'Other' }), 'arg.labels must be one of 2026Job'],
-    ['arg must be absent', mail, rpc('send', { labels: '2026Job', to: 'x' }), 'arg.to must be absent'],
-    [
-      'other MCP method',
-      mail,
-      rpc('x', {}, 'sampling/createMessage'),
-      'MCP method sampling/createMessage is not allowed',
-    ],
-    ['housekeeping passes', mail, rpc('x', {}, 'tools/list'), undefined],
-    [
-      'batch: one bad message',
-      mail,
-      {
-        ...rpc('x', {}),
-        body: json([rpc('search', { labels: '2026Job' }).body?.json, rpc('delete', {}).body?.json]),
-      },
-      'tool must be one of search, send',
-    ],
-    ['max reached', parse('max=2'), { method: 'GET', path: '/', uses: 2 }, 'max=2 calls reached'],
-  ]
-  for (const [name, scope, call, want] of rows) assert.equal(failing(scope, call), want, name)
-  for (const bad of ['', 'GET', 'nonsense', '/a/**/b', 'max=x', 'body.a', 'host=a.com', 'body.n<=5'])
-    assert.equal(typeof parseScope(bad), 'string', `refuses ${JSON.stringify(bad)}`)
+  const wildGrant: GrantSpec = { resource: 'x', action: 'read', params: { repo: 'owner/name' } }
+  assert.equal(matchHttpCall(wildCfg, wildGrant, { method: 'GET', path: '/repos/owner/name/issues' }).ok, true)
+  assert.equal(matchHttpCall(wildCfg, wildGrant, { method: 'GET', path: '/repos/owner%2Fname/issues' }).ok, false)
+  assert.equal(matchHttpCall(wildCfg, wildGrant, { method: 'GET', path: '/repos/owner/name/a%2Fb' }).ok, false)
+  assert.equal(matchHttpCall(wildCfg, wildGrant, { method: 'GET', path: '/single/a%2Fb/items' }).ok, false)
+
+  // 3. targets sibling auto-closure
+  const todoGrant: GrantSpec = { resource: 'homeassistant-todo', action: 'write', params: { list: 'todo.shopping' } }
+  assert.equal(
+    matchHttpCall(todo, todoGrant, {
+      method: 'POST',
+      path: '/add_item',
+      body: { json: { entity_id: 'todo.shopping' } },
+    }).ok,
+    true,
+  )
+  for (const sibling of ['area_id', 'device_id', 'label_id']) {
+    assert.equal(
+      matchHttpCall(todo, todoGrant, {
+        method: 'POST',
+        path: '/add_item',
+        body: { json: { entity_id: 'todo.shopping', [sibling]: 'extra' } },
+      }).ok,
+      false,
+      `sibling ${sibling} must be absent`,
+    )
+  }
+  const slackGrant: GrantSpec = { resource: 'slack', action: 'write', params: { channel: 'C01234567' } }
+  assert.equal(
+    matchHttpCall(slack, slackGrant, {
+      method: 'POST',
+      path: '/chat.postMessage',
+      body: { json: { channel: 'C01234567', text: 'hi' } },
+    }).ok,
+    true,
+  )
+  assert.equal(
+    matchHttpCall(slack, slackGrant, {
+      method: 'POST',
+      path: '/chat.postMessage',
+      query: { channel: 'C999' },
+      body: { json: { channel: 'C01234567', text: 'hi' } },
+    }).ok,
+    false,
+  )
+
+  // 4. git: macro read vs write (including .git suffix and wrong-repo rejection)
+  const ghRead: GrantSpec = { resource: 'github', action: 'read', params: { repo: 'owner/name' } }
+  const ghWrite: GrantSpec = { resource: 'github', action: 'write', params: { repo: 'owner/name' } }
+  for (const call of [
+    { method: 'GET', host: 'github.com', path: '/owner/name/info/refs', query: { service: 'git-upload-pack' } },
+    { method: 'GET', host: 'github.com', path: '/owner/name.git/info/refs', query: { service: 'git-upload-pack' } },
+    { method: 'POST', host: 'github.com', path: '/owner/name/git-upload-pack' },
+  ] satisfies HttpCall[]) {
+    const res = matchHttpCall(github, ghRead, call)
+    assert.deepEqual([res.ok, res.action], [true, 'read'])
+  }
+  const pushWithRead = matchHttpCall(github, ghRead, {
+    method: 'POST',
+    host: 'github.com',
+    path: '/owner/name/git-receive-pack',
+  })
+  assert.deepEqual([pushWithRead.ok, pushWithRead.ok ? undefined : pushWithRead.reason], [false, 'action'])
+  const pushRefsWithRead = matchHttpCall(github, ghRead, {
+    method: 'GET',
+    host: 'github.com',
+    path: '/owner/name/info/refs',
+    query: { service: 'git-receive-pack' },
+  })
+  assert.deepEqual([pushRefsWithRead.ok, pushRefsWithRead.ok ? undefined : pushRefsWithRead.reason], [false, 'action'])
+  assert.equal(
+    matchHttpCall(github, ghWrite, {
+      method: 'POST',
+      host: 'github.com',
+      path: '/owner/name.git/git-receive-pack',
+    }).ok,
+    true,
+  )
+  assert.equal(
+    matchHttpCall(github, ghWrite, {
+      method: 'POST',
+      host: 'github.com',
+      path: '/other/repo/git-receive-pack',
+    }).ok,
+    false,
+  )
+
+  // 5. ambientRead: passes outside scope and without budget check when a grant exists, never without a grant
+  assert.deepEqual(matchHttpCall(github, undefined, { method: 'GET', host: 'api.github.com', path: '/user' }), {
+    ok: false,
+    reason: 'no_grant',
+    action: 'read',
+    failed: 'GET api.github.com/user',
+  })
+  const exhaustedRead: Approval = {
+    id: 'g-gh',
+    kind: 'http',
+    subject: 'a1',
+    grant: { resource: 'github', action: 'read', params: { repo: 'owner/name' }, max: 1 },
+    key: 'github.read[repo=owner/name,max=1]',
+    state: 'granted',
+    requestId: 'r2',
+    expiresAt: null,
+    reach: ['github.com', 'api.github.com'],
+    remaining: 0,
+    uses: 1,
+    lastUsedAt: null,
+  }
+  assert.deepEqual(matchHttpCall(github, exhaustedRead, { method: 'GET', host: 'api.github.com', path: '/user' }), {
+    ok: true,
+    action: 'read',
+    ambient: true,
+  })
+  assert.deepEqual(
+    matchHttpCall(github, exhaustedRead, { method: 'GET', host: 'api.github.com', path: '/repos/owner/name' }).ok,
+    false,
+  )
+
+  // 6. hints: interpolated scope refusal hints
+  const ghHint = matchHttpCall(github, ghWrite, {
+    method: 'POST',
+    host: 'api.github.com',
+    path: '/graphql',
+  })
+  assert.equal(ghHint.ok, false)
+  if (!ghHint.ok) assert.match(ghHint.hint ?? '', /gh api repos\/owner\/name\/\.\.\./)
+  const glHint = matchHttpCall(
+    gitlab,
+    { ...gitlabApproval, grant: { ...gitlabApproval.grant, action: 'write' } },
+    {
+      method: 'POST',
+      host: 'gitlab.com',
+      path: '/api/graphql',
+    },
+  )
+  assert.equal(glHint.ok, false)
+  if (!glHint.ok) assert.match(glHint.hint ?? '', /projects\/group%2Fsub%2Frepo\//)
+
+  // Path hygiene & compile validation
+  const hygiene = matchHttpCall(github, ghRead, {
+    method: 'GET',
+    host: 'api.github.com',
+    path: '/repos/owner/name/%2e%2e',
+  })
+  assert.equal(hygiene.ok, false)
+  if (!hygiene.ok) assert.equal(hygiene.reason, 'path_hygiene')
+  assert.throws(() =>
+    httpKind.compile(
+      'bad',
+      httpConfigSchema.parse({
+        baseUrl: 'https://x.test',
+        auth: { type: 'none' },
+        scopes: { s: { allow: ['/{missing}/**'] } },
+      }),
+      {},
+    ),
+  )
 })
 
-test('scoped grants: two scoped items, calls inside and outside, the refusal names the condition, max= counts, revoking one narrows again', async (t) => {
-  const f = await notes(t)
+test('scoped grants: two scoped items, calls inside and outside, refusal names condition, max= counts, revoking one narrows again', async (t) => {
+  const f = await start(t)
+  assert.equal(
+    (
+      await f.saveHttp(
+        'notes',
+        {
+          scopes: {
+            kind: { type: 'set', allow: ['POST /things', 'body.kind={kind}'] },
+            folder: { type: 'slug', allow: ['GET /things/{folder}/**'] },
+          },
+        },
+        KEY,
+      )
+    ).status,
+    303,
+  )
   const a = await f.enrol()
   const post = (kind: string) => a.as('/notes/things', f.json({ kind }))
-  // A condition that does not fit the service is refused before any card is shown.
-  const refused = await a.as('/_speaker/requests', f.json({ want: ['notes.read[host=a.com]'], reason: 'test' }))
+  // Unknown scope parameter is refused before any card is shown.
+  const refused = await a.as(
+    '/_speaker/requests',
+    f.json({ want: [{ resource: 'notes', action: 'read', host: 'a.com' }], reason: 'test' }),
+  )
   assert.equal(refused.status, 400)
   assert.equal((await f.cards()).length, 0)
-  await grant(f, a, 'notes.full[POST /things body.kind=a,b max=2]', 'notes.read[GET /things/**]')
+
+  await grant(
+    f,
+    a,
+    { resource: 'notes', action: 'write', kind: ['a', 'b'], max: 2 },
+    { resource: 'notes', action: 'read', folder: '7' },
+  )
   assert.equal((await post('a')).status, 200)
   assert.equal((await a.as('/notes/things/7/x?y=1')).status, 200)
   const outside = await post('z')
   assert.equal(outside.status, 403)
   const message = await body(outside)
-  assert.equal(message.message, 'outside notes.full[POST /things body.kind=a,b max=2]: body.kind must be one of a, b')
-  assert.match(message.next, /POST \/_speaker\/requests/)
+  assert.equal(message.error, 'denied')
+  assert.equal(message.need, 'notes.write')
+  assert.equal(message.failed, 'POST 127.0.0.1/things')
   // A Content-Encoding header does not get an unchecked body past its conditions.
   const encoded = await a.as('/notes/things', f.json({ kind: 'z' }), { 'content-encoding': 'identity' })
   assert.equal(encoded.status, 403)
   assert.equal((await post('b')).status, 200)
-  assert.equal(
-    (await body(await post('a'))).message,
-    'outside notes.full[POST /things body.kind=a,b max=2]: max=2 calls reached',
-  )
+  const exhausted = await body(await post('a'))
+  assert.equal(exhausted.error, 'denied')
+  assert.equal(exhausted.held.max, 2)
   assert.equal((await a.as('/notes/other')).status, 403)
-  await f.revoke('notes.read[GET /things/**]')
-  assert.equal((await a.as('/notes/things/7')).status, 403)
+  await f.revoke('notes.read[folder=7]')
+  assert.equal((await a.as('/notes/things/7/x')).status, 403)
   assert.equal(f.seen.length, 3)
+})
+
+test('inline phone narrowing on /admin/requests/:id/approve and escalation diff cards (was ... -> ANY)', async (t) => {
+  const f = await start(t)
+  assert.equal(
+    (
+      await f.saveHttp(
+        'notes',
+        {
+          scopes: {
+            folder: { type: 'slug', example: 'projects', allow: ['/vault/{folder}/**'] },
+            tags: { type: 'set', example: ['work', 'personal'], allow: ['GET /vault/**', 'query.tag={tags}'] },
+          },
+        },
+        KEY,
+      )
+    ).status,
+    303,
+  )
+  const a = await f.enrol()
+  const reqId = await a.ask(['notes.read'])
+  const adminHtml = async () => (await f.call('/admin', { headers: { cookie: f.cookie() } })).text()
+  const html1 = await adminHtml()
+  assert.match(html1, /<mark>folder: ANY<\/mark>/)
+  assert.match(html1, /name="narrow\.notes\.read\.folder"/)
+  assert.match(html1, /name="narrow\.notes\.read\.tags"/)
+
+  // Invalid narrowing input is rejected cleanly without granting.
+  const badNarrow = await f.form(`/requests/${reqId}/approve`, {
+    duration: '1h',
+    items: ['notes.read'],
+    shown: ['notes.read'],
+    'narrow.notes.read.folder': '../escape',
+  })
+  assert.match(badNarrow.headers.get('location') ?? '', /[?&]error=/)
+  assert.equal((await f.grants()).length, 0)
+
+  // Approve with inline narrowing on both params (`slug` and comma/space-separated `set`).
+  await f.decide(reqId, 'approve', ['notes.read'], {
+    'narrow.notes.read.folder': 'projects/work',
+    'narrow.notes.read.tags': 'urgent, inbox',
+  })
+  const [held] = await f.grants()
+  assert.equal(held.key, 'notes.read[folder=projects/work,tags=inbox,urgent]')
+  assert.deepEqual(held.grant.params, { folder: 'projects/work', tags: ['urgent', 'inbox'] })
+  assert.equal((await a.as('/notes/vault/projects/work/a.md?tag=urgent')).status, 200)
+  assert.equal((await a.as('/notes/vault/personal/b.md?tag=urgent')).status, 403)
+  assert.equal((await a.as('/notes/vault/projects/work/a.md?tag=other')).status, 403)
+
+  // Asking for unscoped notes.write while holding narrowed notes.read produces an escalation diff card (`was ... -> ANY`).
+  await a.ask(['notes.write'])
+  const [escCard] = await f.cards()
+  const escItem = escCard.items[0]
+  assert.equal(escItem.wider, true)
+  assert.deepEqual(escItem.escalates, { fromAction: 'read', toAction: 'write' })
+  assert.equal(escItem.diff, 'action: read -> write; folder: projects/work -> ANY; tags: urgent, inbox -> ANY')
+  assert.equal(
+    escItem.warning,
+    'wider than held (action: read -> write; folder: projects/work -> ANY; tags: urgent, inbox -> ANY)',
+  )
+  const escHtml = await adminHtml()
+  assert.match(escHtml, /<mark>action: read -> write<\/mark>/)
+  assert.match(escHtml, /<mark>was projects\/work -> ANY<\/mark>/)
+  assert.match(escHtml, /<mark>was urgent, inbox -> ANY<\/mark>/)
+})
+
+test('grants.ts grantCovers() covers actions, parameter algebra, ANY wildcards, and max budgets', () => {
+  const res: CompiledResource = httpKind.compile(
+    'svc',
+    httpConfigSchema.parse({
+      baseUrl: 'https://svc.example.com',
+      auth: { type: 'bearer' },
+      scopes: {
+        env: { type: 'atom', allow: ['/{env}/**'] },
+        path: { type: 'slug', allow: ['/{path}/**'] },
+        tags: { type: 'set', allow: ['GET /**', 'query.tag={tags}'] },
+      },
+    }),
+    {},
+  )
+  const app = (grant: GrantSpec, remaining?: number): Approval => ({
+    id: 'a1',
+    kind: 'http',
+    subject: 'agent1',
+    grant,
+    key: canonicalGrantKey(grant, res.params),
+    state: 'granted',
+    requestId: 'r1',
+    expiresAt: null,
+    reach: [],
+    ...(remaining !== undefined ? { remaining } : {}),
+    uses: 0,
+    lastUsedAt: null,
+  })
+
+  // Action hierarchy: write covers read; read does not cover write.
+  assert.equal(
+    grantCovers(res, app({ resource: 'svc', action: 'write', params: {} }), {
+      resource: 'svc',
+      action: 'read',
+      params: {},
+    }),
+    true,
+  )
+  assert.equal(
+    grantCovers(res, app({ resource: 'svc', action: 'read', params: {} }), {
+      resource: 'svc',
+      action: 'write',
+      params: {},
+    }),
+    false,
+  )
+
+  // ANY (undefined param) covers scoped value, but scoped value does not cover ANY or a different value.
+  assert.equal(
+    grantCovers(res, app({ resource: 'svc', action: 'read', params: {} }), {
+      resource: 'svc',
+      action: 'read',
+      params: { env: 'prod' },
+    }),
+    true,
+  )
+  assert.equal(
+    grantCovers(res, app({ resource: 'svc', action: 'read', params: { env: 'prod' } }), {
+      resource: 'svc',
+      action: 'read',
+      params: {},
+    }),
+    false,
+  )
+  assert.equal(
+    grantCovers(res, app({ resource: 'svc', action: 'read', params: { env: 'prod' } }), {
+      resource: 'svc',
+      action: 'read',
+      params: { env: 'dev' },
+    }),
+    false,
+  )
+
+  // Set (include) covers subsets; exclude set covers supersets; argv '*' wildcard matches any arg at that index; host *.example.com covers sub.example.com only.
+  assert.equal(
+    grantCovers(res, app({ resource: 'svc', action: 'read', params: { tags: ['a', 'b'] } }), {
+      resource: 'svc',
+      action: 'read',
+      params: { tags: ['a'] },
+    }),
+    true,
+  )
+  assert.equal(
+    grantCovers(res, app({ resource: 'svc', action: 'read', params: { tags: ['a'] } }), {
+      resource: 'svc',
+      action: 'read',
+      params: { tags: ['a', 'b'] },
+    }),
+    false,
+  )
+  const folderRes = folderKind.compile(
+    'docs',
+    { target: 'box', path: '/srv/docs', exclude: ['.env*'] },
+    {
+      box: {
+        kind: 'ssh',
+        host: '127.0.0.1',
+        account: 'u',
+        hostKey: 'ssh-ed25519 AAAA',
+        from: '127.0.0.1',
+        sftp: '/usr/lib/sftp-server',
+      },
+    },
+  )
+  assert.equal(
+    grantCovers(folderRes, app({ resource: 'docs', action: 'write', params: { subpath: 'a', exclude: ['.env*'] } }), {
+      resource: 'docs',
+      action: 'read',
+      params: { subpath: 'a/b', exclude: ['.env*', 'secrets/**'] },
+    }),
+    true,
+  )
+  assert.equal(
+    grantCovers(folderRes, app({ resource: 'docs', action: 'read', params: { exclude: ['.env*', 'extra'] } }), {
+      resource: 'docs',
+      action: 'read',
+      params: { exclude: ['.env*'] },
+    }),
+    false,
+  )
+  const sshRes = sshKind.compile(
+    'box',
+    {
+      host: '127.0.0.1',
+      port: 22,
+      account: 'u',
+      hostKey: 'ssh-ed25519 AAAA',
+      from: '127.0.0.1',
+      sudo: false,
+      home: '',
+    },
+    {},
+  )
+  assert.equal(
+    grantCovers(sshRes, app({ resource: 'box', action: 'run', params: { argv: ['journalctl', '-u', '*'] } }), {
+      resource: 'box',
+      action: 'run',
+      params: { argv: ['journalctl', '-u', 'caddy'] },
+    }),
+    true,
+  )
+  assert.equal(
+    grantCovers(sshRes, app({ resource: 'box', action: 'run', params: { argv: ['journalctl', '-u', '*'] } }), {
+      resource: 'box',
+      action: 'run',
+      params: { argv: ['journalctl', '-u', 'caddy', '-f'] },
+    }),
+    false,
+  )
+  const siteRes = siteKind.compile('site', {}, {})
+  assert.equal(
+    grantCovers(siteRes, app({ resource: 'site', action: 'connect', params: { host: '*.example.com' } }), {
+      resource: 'site',
+      action: 'connect',
+      params: { host: 'api.example.com' },
+    }),
+    true,
+  )
+  assert.equal(
+    grantCovers(siteRes, app({ resource: 'site', action: 'connect', params: { host: '*.example.com' } }), {
+      resource: 'site',
+      action: 'connect',
+      params: { host: 'example.com' },
+    }),
+    false,
+  )
+
+  // Budget: remaining covers <= child.max, never covers unbounded child.
+  assert.equal(
+    grantCovers(res, app({ resource: 'svc', action: 'read', params: {} }, 3), {
+      resource: 'svc',
+      action: 'read',
+      params: {},
+      max: 2,
+    }),
+    true,
+  )
+  assert.equal(
+    grantCovers(res, app({ resource: 'svc', action: 'read', params: {} }, 1), {
+      resource: 'svc',
+      action: 'read',
+      params: {},
+      max: 2,
+    }),
+    false,
+  )
+  assert.equal(
+    grantCovers(res, app({ resource: 'svc', action: 'read', params: {} }, 5), {
+      resource: 'svc',
+      action: 'read',
+      params: {},
+    }),
+    false,
+  )
+
+  // parseGrantInput validates shorthand, objects, and groups.
+  const compiled = { svc: res }
+  assert.equal(parseGrantInput('svc.read', compiled)[0].action, 'read')
+  assert.throws(() => parseGrantInput('svc.unknown', compiled))
+})
+
+test('proxy.ts: site: pass-through coexistence with http grants blocks placeholders, disallowed methods, and private IPs', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'speaker-proxy-coexist-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const pem = (name: string) => join(dir, name)
+  await run('openssl', [
+    'req',
+    '-x509',
+    '-newkey',
+    'ec',
+    '-pkeyopt',
+    'ec_paramgen_curve:P-256',
+    '-nodes',
+    '-days',
+    '1',
+    '-subj',
+    '/CN=localhost',
+    '-addext',
+    'subjectAltName=DNS:localhost',
+    '-keyout',
+    pem('key'),
+    '-out',
+    pem('cert'),
+  ])
+  const identity = { key: await readFile(pem('key')), cert: await readFile(pem('cert')) }
+  setDefaultCACertificates([...getCACertificates('default'), identity.cert.toString()])
+  const seenAuth: (string | undefined)[] = []
+  const seenOverrideHeaders: string[][] = []
+  const upstream = httpsServer(identity, (req, res) => {
+    seenAuth.push(req.headers.authorization)
+    seenOverrideHeaders.push(
+      ['x-http-method-override', 'x-http-method', 'x-method-override'].filter((h) => h in req.headers),
+    )
+    res.end('ok')
+  }).listen(0)
+  t.after(() => {
+    upstream.closeAllConnections()
+    upstream.close()
+  })
+  await once(upstream, 'listening')
+  const port = (upstream.address() as { port: number }).port
+
+  const f = await start(t)
+  const real = 'ghp_real_coexistence_secret'
+  assert.equal(
+    (await f.saveHttp('GH', { baseUrl: undefined, hosts: ['localhost'], env: 'GH_TOKEN' }, real)).status,
+    303,
+  )
+  const h = await sandbox(t, f, ['site'])
+  assert.equal((await h.ask(['GH.read', 'site:localhost'])).status, 202)
+  await f.decide((await f.cards())[0].id, 'approve')
+  const cat = (await (await h.as('/_speaker/catalog')).json()) as {
+    resources: { id: string; howToUse?: { env?: Record<string, string> } }[]
+  }
+  const placeholder = cat.resources.find((r) => r.id === 'GH')?.howToUse?.env?.GH_TOKEN ?? ''
+  assert.ok(placeholder.startsWith('spk_'))
+
+  // Helper connecting to proxy using the sandboxed agent's token.
+  const callProxy = (auth: string, method = 'GET', extraHeaders: Record<string, string> = {}) =>
+    viaProxy(f, h.agent.token, 'localhost', port, auth, method, '/', undefined, extraHeaders)
+  // Valid placeholder hits the http grant and swaps in the real secret, stripping method-override headers.
+  assert.equal(
+    await callProxy(`Bearer ${placeholder}`, 'GET', {
+      'x-http-method-override': 'DELETE',
+      'x-http-method': 'DELETE',
+      'x-method-override': 'DELETE',
+    }),
+    200,
+  )
+  assert.deepEqual(seenAuth, [`Bearer ${real}`])
+  assert.deepEqual(seenOverrideHeaders, [[]])
+  // Direct reverse proxy (api.ts) strips the same method-override and hop-by-hop headers.
+  assert.equal((await f.saveHttp('API', {}, real)).status, 303)
+  const reqApiRes = await h.ask(['API.read'])
+  assert.equal(reqApiRes.status, 202)
+  const reqApi = ((await reqApiRes.json()) as { id: string }).id
+  await f.decide(reqApi, 'approve')
+  const apiRes = await h.as('/API/items', {
+    headers: {
+      'x-http-method-override': 'DELETE',
+      'x-http-method': 'DELETE',
+      'x-method-override': 'DELETE',
+      'proxy-connection': 'keep-alive',
+    },
+  })
+  assert.equal(apiRes.status, 200)
+  const lastUpstream = f.seen.at(-1)!
+  for (const hdr of ['x-http-method-override', 'x-http-method', 'x-method-override', 'proxy-connection']) {
+    assert.equal(hdr in lastUpstream.headers, false, `${hdr} stripped`)
+  }
+  // Disallowed method for GH.read is refused and does NOT fall through to site:localhost.
+  assert.equal(await callProxy(`Bearer ${placeholder}`, 'POST'), 403)
+  // Any stale/unknown speaker placeholder (spk_...) is refused and never forwarded via site:localhost.
+  assert.equal(await callProxy('Bearer spk_00000000000000000000000000000000', 'GET'), 403)
+  // Unauthenticated / third-party header reaching site:localhost is blocked by private IP SSRF protection (127.0.0.1).
+  assert.equal(await callProxy('Bearer user-supplied-token', 'GET'), 403)
+  assert.deepEqual(seenAuth, [`Bearer ${real}`])
+
+  // Also test proxy.ts unit behavior directly: an unauthenticated CONNECT to an unmatched host is refused when allowsSite is false.
+  const ca = await createCa()
+  const logs: string[] = []
+  const unitProxy = createProxy({
+    authenticate: () => ({ agent: 'a1' }),
+    grants: () => [],
+    allowsSite: (_agent, host) => host === 'public.example',
+    ca: async () => ca,
+    log: (ev) => logs.push(ev),
+  })
+  unitProxy.listen(0, '127.0.0.1')
+  await once(unitProxy, 'listening')
+  t.after(() => {
+    unitProxy.closeAllConnections()
+    unitProxy.close()
+  })
+  const unitPort = (unitProxy.address() as { port: number }).port
+  const connectTo = (target: string) =>
+    new Promise<number>((resolve) => {
+      const req = httpRequest({
+        port: unitPort,
+        host: '127.0.0.1',
+        method: 'CONNECT',
+        path: `${target}:443`,
+        headers: { 'proxy-authorization': `Basic ${Buffer.from('agent:tok').toString('base64')}` },
+      }).end()
+      req.once('connect', (res, sock) => {
+        sock.destroy()
+        resolve(res.statusCode ?? 0)
+      })
+    })
+  assert.equal(await connectTo('denied.example'), 403)
+  assert.equal(await connectTo('public.example'), 200)
+  assert.ok(logs.includes('secret_proxy_refused'))
 })
 
 test('grant legibility: 2-column kind grid, pencil-off read-only, native site overflow & popovers, and owner API extend', async (t) => {
   const f = await start(t)
-  await f.saveService('obsidian', { secret: 'k' })
-  await f.saveService('obsidian:tasks', { baseUrl: `${f.upstreamUrl}/base/tasks` })
-  await f.saveService('openrouter', { secret: 'k' })
+  await f.saveHttp('obsidian', {}, 'k')
+  await f.saveHttp('obsidian-tasks', { credential: 'obsidian', baseUrl: `${f.upstreamUrl}/base/tasks` })
+  await f.saveHttp('openrouter', {}, 'k')
   await sandbox(t, f, ['site'])
   const created = await f.call('/_speaker/hosts/agents', {
     ...f.json({ label: 'Life assistant', agent: 'Pi on box', template: 'life' }),
@@ -1002,7 +1665,7 @@ test('grant legibility: 2-column kind grid, pencil-off read-only, native site ov
   const ask = await f.call('/_speaker/requests', {
     ...f.json({
       want: [
-        'obsidian:tasks.full',
+        'obsidian-tasks.write',
         'openrouter.read',
         'site:api.exa.ai',
         'site:*.wikipedia.org',
@@ -1020,7 +1683,7 @@ test('grant legibility: 2-column kind grid, pencil-off read-only, native site ov
   const adminHtml = async () => (await f.call('/admin', { headers: { cookie: f.cookie() } })).text()
   const page1 = await adminHtml()
   assert.match(page1, /class="kgrid"/)
-  assert.match(page1, /obsidian<span class="sc">\/tasks<\/span>/)
+  assert.match(page1, /obsidian-tasks/)
   assert.match(page1, /openrouter<svg class="ic-ro"/)
   assert.match(page1, /<summary>\+1<\/summary>/)
   await f.decide(card.id, 'approve')
@@ -1029,14 +1692,12 @@ test('grant legibility: 2-column kind grid, pencil-off read-only, native site ov
   assert.match(page2, /class="ibar"/)
   const svg = await (await f.call('/admin/assets/icons.svg', { headers: { cookie: f.cookie() } })).text()
   assert.ok(svg.includes('id="i-ro"'))
+  const active = await f.grants()
+  const g0 = active.find((g) => g.item === 'openrouter.read')!
+  assert.equal(g0.kind, 'http')
   const { token } = (await (await f.call('/admin/api/signin', f.json({ password: ownerPassword }))).json()) as {
     token: string
   }
-  const active = (await (
-    await f.call('/admin/api/active', { headers: { authorization: `Bearer ${token}` } })
-  ).json()) as { grants: { id: string; kind: string; item: string }[] }
-  const g0 = active.grants.find((g) => g.item === 'openrouter.read')!
-  assert.equal(g0.kind, 'service')
   const ext = await f.call(`/admin/api/grants/${g0.id}/extend`, {
     ...f.json({}),
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },

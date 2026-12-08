@@ -1,14 +1,12 @@
-// SSH and folders: targets and shares (plain settings) and an in-process ssh2 jump server. Speaker listens on SSH_PORT
-// only while an SSH or over-SSH folder grant is active, authenticates agents by public key and source address, and
-// relays allowed exec and SFTP operations to targets with speaker's key held only in memory.
+// SSH and folders: targets and shares (from unified resources) and an in-process ssh2 jump server. Speaker listens on
+// SSH_PORT only while an SSH or over-SSH folder grant is active, authenticates agents by public key and source address,
+// and relays allowed exec and SFTP operations to targets with speaker's key held only in memory.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { once } from 'node:events'
-import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { userInfo } from 'node:os'
-import { join, posix } from 'node:path'
+import { posix } from 'node:path'
 import type { Context, Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { text } from 'node:stream/consumers'
@@ -22,9 +20,17 @@ import ssh2, {
   type ServerChannel,
   type SFTPWrapper,
 } from 'ssh2'
-import writeFile from 'write-file-atomic'
+import { type ParseEntry, parse, quote } from 'shell-quote'
 import { z } from 'zod'
-import type { Description } from './engine.ts'
+import { idSchema } from './grants.ts'
+import {
+  defaultFolderExclude,
+  type FolderConfig,
+  folderConfigSchema,
+  type SshConfig,
+  sshConfigSchema,
+} from './kinds/jump.ts'
+import type { Approval } from './engine.ts'
 import { type SessionState, sessionTable, transition } from './lifecycle.ts'
 import { say } from './messages.ts'
 
@@ -35,27 +41,8 @@ const { SFTP } = createRequire(import.meta.url)('ssh2/lib/protocol/SFTP.js') as 
 const { OPEN_MODE, STATUS_CODE } = utils.sftp
 const emptyAttrs: Attributes = { mode: 0, uid: 0, gid: 0, size: 0, atime: 0, mtime: 0 }
 
-const aliasSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/, 'A name uses letters, numbers, - and _')
-const targetSchema = z.object({
-  host: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.:_-]*$/, 'Use a host name or IP address'),
-  port: z.number().int().min(1).max(65535),
-  account: z.string().regex(/^[a-z_][a-z0-9_.-]*\$?$/i, 'Use a plain login name'),
-  hostKey: z.string(),
-  from: z.string().regex(/^[0-9A-Za-z.:/*?!_-]+(,[0-9A-Za-z.:/*?!_-]+)*$/, 'Use comma-separated addresses'),
-  sudo: z.boolean(),
-  home: z.string(),
-  sftp: z.string().optional(),
-})
-const shareSchema = z.object({
-  target: aliasSchema,
-  path: z.string().regex(/^\/[^\0\r\n]*$/, 'Use an absolute path on the target'),
-})
-const settingsSchema = z.object({
-  targets: z.record(aliasSchema, targetSchema).default({}),
-  shares: z.record(aliasSchema, shareSchema).default({}),
-})
-export type Target = z.infer<typeof targetSchema>
-export type Share = z.infer<typeof shareSchema>
+export type Target = SshConfig
+export type Share = FolderConfig
 
 // A refusal the owner reads on Setup: app.onError (server.ts) redirects an admin POST's 400 back there.
 class SetupError extends HTTPException {
@@ -64,11 +51,6 @@ class SetupError extends HTTPException {
   }
 }
 const sh = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`)
-const targetOf = (item: string) => /^ssh:([a-zA-Z0-9_-]+)$/.exec(item)?.[1]
-const shareOf = (item: string) => {
-  const [, name, rw] = /^folder:([a-zA-Z0-9_-]+)(:rw)?$/.exec(item) ?? []
-  return name ? { name, rw: Boolean(rw) } : undefined
-}
 export const fingerprint = (key: string) =>
   `SHA256:${createHash('sha256')
     .update(Buffer.from(key.split(/\s+/)[1], 'base64'))
@@ -76,13 +58,59 @@ export const fingerprint = (key: string) =>
     .replace(/=+$/, '')}`
 const pathParts = (p: string) => posix.normalize(`/${p}`).split('/').filter(Boolean)
 
-type Grant = { id: string; agentId: string; item: string; expiresAt: string | null }
+export function isExcluded(relPath: string, patterns: readonly string[]): boolean {
+  const clean = posix.normalize(`/${relPath}`).replace(/^\/+/, '')
+  if (!clean) return false
+  const parts = clean.split('/')
+  const prefixes = parts.map((_, i) => parts.slice(0, i + 1).join('/'))
+  return patterns.some((raw) => {
+    const pat = raw.replace(/^\/+|\/+$/g, '')
+    if (!pat) return false
+    const matchers = pat.endsWith('/**') ? [pat, pat.slice(0, -3)] : [pat]
+    return !pat.includes('/')
+      ? parts.some((seg) => matchers.some((m) => posix.matchesGlob(seg, m)))
+      : prefixes.some((pre) => matchers.some((m) => posix.matchesGlob(pre, m)))
+  })
+}
+
+function isExcludeAncestor(relPath: string, patterns: readonly string[]): boolean {
+  const clean = posix.normalize(`/${relPath}`).replace(/^\/+/, '')
+  if (!clean) return false
+  return patterns.some((raw) => {
+    const pat = raw.replace(/^\/+|\/+$/g, '')
+    if (!pat.includes('/')) return false
+    const segs = pat.split('/')
+    for (let i = 1; i < segs.length && !/[*?[]/.test(segs[i - 1]); i++) {
+      if (clean === segs.slice(0, i).join('/')) return true
+    }
+    return false
+  })
+}
+
+export function matchArgv(cmd: string, patterns: readonly (readonly string[])[]): string[] | null {
+  let parsed: ParseEntry[]
+  try {
+    parsed = parse(cmd, () => {
+      throw new Error('$VAR not allowed')
+    })
+  } catch {
+    return null
+  }
+  if (!parsed.length || parsed.some((t) => typeof t !== 'string')) return null
+  const tokens = parsed as string[]
+  return patterns.some((pat) => tokens.length === pat.length && pat.every((p, i) => p === '*' || tokens[i] === p))
+    ? tokens
+    : null
+}
+
 type Env = {
   host: string
   port: number
-  dataDir: string
   agent(id: string): { id: string; sshKey?: string; source: string } | undefined
-  grants(): Grant[]
+  grants(): Approval[]
+  resources(): Record<string, Record<string, unknown>>
+  saveResource(id: string, cfg: Record<string, unknown>): Promise<void>
+  deleteResource(id: string): Promise<void>
   audit(event: string, fields: Record<string, unknown>): void
   expire(): void
 }
@@ -147,17 +175,36 @@ function openSftpOnExec(client: Client, command: string): Promise<SFTPWrapper> {
   })
 }
 
-export async function createJump(env: Env) {
-  const settingsFile = join(env.dataDir, 'ssh.json')
-  const settings = settingsSchema.parse(
-    existsSync(settingsFile) ? JSON.parse(await readFile(settingsFile, 'utf8')) : {},
-  )
-  const persist = () => writeFile(settingsFile, JSON.stringify(settings, null, 2), { mode: 0o600 })
+export function createJump(env: Env) {
   const login = userInfo().username
   const sessions = new Map<string, ActiveSession>()
+  const connections = new Set<Connection>()
   let speakerKey: { private: string; public: string } | undefined
   let jump: { state: 'off' } | { state: 'on'; server: Server; hostKey: string } = { state: 'off' }
   let timer: NodeJS.Timeout | undefined
+
+  const targets = (): Record<string, Target> => {
+    const out: Record<string, Target> = {}
+    for (const [id, raw] of Object.entries(env.resources())) {
+      if (raw?.kind === 'ssh') out[id] = raw as Target
+    }
+    return out
+  }
+  const shares = (): Record<string, Share> => {
+    const out: Record<string, Share> = {}
+    for (const [id, raw] of Object.entries(env.resources())) {
+      if (raw?.kind === 'folder') out[id] = raw as Share
+    }
+    return out
+  }
+  const getTarget = (id: string): Target | undefined => {
+    const raw = Object.hasOwn(env.resources(), id) ? env.resources()[id] : undefined
+    return raw?.kind === 'ssh' ? (raw as Target) : undefined
+  }
+  const getShare = (id: string): Share | undefined => {
+    const raw = Object.hasOwn(env.resources(), id) ? env.resources()[id] : undefined
+    return raw?.kind === 'folder' ? (raw as Share) : undefined
+  }
 
   async function start(key: { private: string; public: string }) {
     speakerKey = key
@@ -264,31 +311,31 @@ export async function createJump(env: Env) {
     return { home: value('home') ?? '', sudo: lines.includes('sudo=yes'), sftp: value('sftp') }
   }
   async function recheck(form: Record<string, unknown>) {
-    const { alias } = z.object({ alias: aliasSchema }).parse(form)
-    const target = settings.targets[alias]
+    const { alias } = z.object({ alias: idSchema }).parse(form)
+    const target = getTarget(alias)
     if (!target) throw new SetupError('Unknown target')
     const key = await scanHostKey(target.host, target.port)
     if (key !== target.hostKey)
       throw new SetupError(
         `The host key of ${alias} changed (pinned ${fingerprint(target.hostKey)}, now ${fingerprint(key)}). Delete the target and add it again only if you expect that`,
       )
-    Object.assign(target, await probe(target))
-    await persist()
-    return `${alias}: reachable, host key matches${target.sudo ? ', passwordless sudo works' : ''}${target.sftp ? '' : ', no sftp-server'}`
+    const updated: Target = { ...target, ...(await probe(target)) }
+    await env.saveResource(alias, { kind: 'ssh', ...updated })
+    return `${alias}: reachable, host key matches${updated.sudo ? ', passwordless sudo works' : ''}${updated.sftp ? '' : ', no sftp-server'}`
   }
   async function addTarget(form: Record<string, unknown>) {
     const { alias, host, port, account, from, sftp, confirmRoot } = z
       .object({
-        alias: aliasSchema,
-        host: targetSchema.shape.host,
-        port: z.coerce.number().pipe(targetSchema.shape.port),
-        account: targetSchema.shape.account,
+        alias: idSchema,
+        host: sshConfigSchema.shape.host,
+        port: z.coerce.number().pipe(sshConfigSchema.shape.port.unwrap()),
+        account: sshConfigSchema.shape.account,
         from: z.string().trim().optional(),
         sftp: z.string().trim().optional(),
         confirmRoot: z.literal('on').optional(),
       })
       .parse(form)
-    if (Object.hasOwn(settings.targets, alias)) throw new SetupError(`Target ${alias} exists; delete it first`)
+    if (Object.hasOwn(env.resources(), alias)) throw new SetupError(`Target ${alias} exists; delete it first`)
     if (account === 'root' && !confirmRoot)
       throw new SetupError('Refused: root has no limits. Tick "I understand" to use root anyway')
     const target: Target = {
@@ -311,105 +358,59 @@ export async function createJump(env: Env) {
       }),
     )
     if (sftp) target.sftp = sftp
-    settings.targets[alias] = target
-    await persist()
+    await env.saveResource(alias, { kind: 'ssh', ...target })
     env.audit('ssh_target_added', { target: alias, host, port, account, sudo: target.sudo, sftp: target.sftp ?? null })
   }
   async function setFrom(form: Record<string, unknown>) {
-    const input = z.object({ alias: aliasSchema, from: targetSchema.shape.from }).parse(form)
-    const target = settings.targets[input.alias]
+    const input = z.object({ alias: idSchema, from: sshConfigSchema.shape.from }).parse(form)
+    const target = getTarget(input.alias)
     if (!target) throw new SetupError('Unknown target')
-    target.from = input.from
-    await persist()
+    await env.saveResource(input.alias, { ...target, kind: 'ssh', from: input.from })
   }
-  async function removeTarget(alias: string) {
-    if (!Object.hasOwn(settings.targets, alias)) throw new SetupError('Unknown target')
-    delete settings.targets[alias]
-    for (const [name, share] of Object.entries(settings.shares))
-      if (share.target === alias) delete settings.shares[name]
-    await persist()
+  async function deleteTarget(alias: string) {
+    if (!getTarget(alias)) throw new SetupError('Unknown target')
+    for (const [name, share] of Object.entries(shares())) if (share.target === alias) await env.deleteResource(name)
+    await env.deleteResource(alias)
     env.audit('ssh_target_removed', { target: alias })
   }
   async function saveShare(form: Record<string, unknown>) {
-    const { name, ...share } = shareSchema.extend({ name: aliasSchema }).parse(form)
-    const target = settings.targets[share.target]
+    const { name, ...share } = folderConfigSchema.extend({ name: idSchema }).parse(form)
+    const target = getTarget(share.target)
     if (!target) throw new SetupError(`There is no target ${share.target}`)
     await onTarget(target, `test -d ${sh(share.path)}`).catch(() => {
       throw new SetupError(`${share.path} is not a directory on ${share.target} for ${target.account}`)
     })
-    settings.shares[name] = share
-    await persist()
+    await env.saveResource(name, { kind: 'folder', ...share })
     env.audit('ssh_share_saved', { share: name, target: share.target, path: share.path })
   }
-  async function removeShare(name: string) {
-    if (!Object.hasOwn(settings.shares, name)) throw new SetupError('Unknown share')
-    delete settings.shares[name]
-    await persist()
+  async function deleteShare(name: string) {
+    if (!getShare(name)) throw new SetupError('Unknown share')
+    await env.deleteResource(name)
     env.audit('ssh_share_removed', { share: name })
   }
 
   // --- What an item means for an agent ---
-  const own = <T>(map: Record<string, T>, key: string) => (Object.hasOwn(map, key) ? map[key] : undefined)
-  const resolveJumpItem = (item: string) => {
-    const alias = targetOf(item)
-    if (alias !== undefined) return { kind: 'ssh' as const, name: alias, target: own(settings.targets, alias) }
-    const folder = shareOf(item)
-    if (!folder) return undefined
-    const share = own(settings.shares, folder.name)
-    return { kind: 'folder' as const, ...folder, share, target: share && own(settings.targets, share.target) }
-  }
-  function unknownName(item: string) {
-    const r = resolveJumpItem(item)
-    if (r && !(r.kind === 'ssh' ? r.target : r.share)) return say('unknown_name', r)
-  }
-  function unavailable(item: string) {
-    const r = resolveJumpItem(item)
-    if (!r) return undefined
-    if (r.kind === 'ssh') return r.target ? undefined : say('there_is_no', { thing: 'target named', name: r.name })
-    return !r.share
-      ? say('there_is_no', { thing: 'share named', name: r.name })
-      : r.target?.sftp
-        ? undefined
-        : say('share_no_sftp', r)
-  }
-  const overSsh = (grant: { agentId: string; item: string }) =>
-    Boolean(resolveJumpItem(grant.item)) && unavailable(grant.item) === undefined
-  const sshGrants = (agentId?: string) =>
-    env.grants().filter((grant) => overSsh(grant) && (agentId === undefined || grant.agentId === agentId))
-  function describe(item: string): Description {
-    const r = resolveJumpItem(item)
-    const at = (t: Target) => `${t.account}@${t.host}:${t.port}`
-    if (!r?.target) return { text: 'no longer set up', reach: [] }
-    if (r.kind === 'ssh')
-      return {
-        text: `commands as ${at(r.target)}`,
-        reach: [at(r.target)],
-        risk: 'SSH',
-        warning: r.target.sudo
-          ? 'passwordless sudo works for this account'
-          : r.target.account === 'root'
-            ? 'root account'
-            : undefined,
-      }
-    const share = r.share!
-    return {
-      text: `${share.target}:${share.path} · ${r.rw ? 'read-write' : 'read-only'} · over SSH`,
-      reach: [`${at(r.target)}:${share.path}`],
-      risk: r.rw ? 'read/write' : undefined,
-      warning: r.target.home === share.path ? "this share is the account's home directory" : undefined,
+  const overSsh = (grant: Approval) => {
+    if (grant.kind === 'ssh') return Boolean(getTarget(grant.grant.resource))
+    if (grant.kind === 'folder') {
+      const share = getShare(grant.grant.resource)
+      return Boolean(share && getTarget(share.target)?.sftp)
     }
+    return false
   }
+  const sshGrants = (agentId?: string) =>
+    env.grants().filter((grant) => overSsh(grant) && (agentId === undefined || grant.subject === agentId))
   const setup = (note?: string): SshSetup => ({
     port: env.port,
     publicKey: speakerKey?.public || undefined,
     note,
     targets: Object.fromEntries(
-      Object.entries(settings.targets).map(([alias, target]) => [
+      Object.entries(targets()).map(([alias, target]) => [
         alias,
         { ...target, line: authorizedLine(target), fingerprint: fingerprint(target.hostKey) },
       ]),
     ),
-    shares: settings.shares,
+    shares: shares(),
   })
 
   function commands(agentId: string, host: string) {
@@ -420,24 +421,24 @@ export async function createJump(env: Env) {
     const knownHosts = { line: known, save: `printf '%s\\n' '${known}' > <known_hosts>` }
     const at = `${login}@${host.includes(':') ? `[${host}]` : host}`
     const port = `-P ${env.port} -i <key> ${options}`
-    return sshGrants(agentId).map(({ item, expiresAt }) => {
-      const alias = targetOf(item)
-      const share = shareOf(item)?.name ?? ''
+    return sshGrants(agentId).map((approval) => {
+      const name = approval.grant.resource
       return {
-        item,
-        expiresAt,
+        item: approval.item,
+        grant: approval.grant,
+        expiresAt: approval.expiresAt,
         knownHosts,
         commands:
-          alias !== undefined
+          approval.kind === 'ssh'
             ? [
-                `ssh -p ${env.port} -i <key> ${options} ${login}@${host} ${alias} '<command>'`,
-                `scp ${port} <file> ${at}:${alias}/<absolute path on ${alias}>`,
-                `sftp ${port} ${at}:${alias}/<absolute path on ${alias}>`,
+                `ssh -p ${env.port} -i <key> ${options} ${login}@${host} ${name} '<command>'`,
+                `scp ${port} <file> ${at}:${name}/<absolute path on ${name}>`,
+                `sftp ${port} ${at}:${name}/<absolute path on ${name}>`,
               ]
             : [
-                `sshfs -p ${env.port} -o IdentityFile=<key> ${options} ${at}:${share} <mountpoint>`,
-                `scp ${port} <file> ${at}:${share}/<path>`,
-                `sftp ${port} ${at}:${share}/<path>`,
+                `sshfs -p ${env.port} -o IdentityFile=<key> ${options} ${at}:${name} <mountpoint>`,
+                `scp ${port} <file> ${at}:${name}/<path>`,
+                `sftp ${port} ${at}:${name}/<path>`,
               ],
       }
     })
@@ -458,7 +459,7 @@ export async function createJump(env: Env) {
     sessions.set(session.id, session)
     return session
   }
-  function beginSession(session: ActiveSession, grant: Grant, what: string, fields: Record<string, unknown>) {
+  function beginSession(session: ActiveSession, grant: Approval, what: string, fields: Record<string, unknown>) {
     Object.assign(session, {
       state: transition('session', sessionTable, session.state, 'begin'),
       grant: grant.id,
@@ -498,10 +499,12 @@ export async function createJump(env: Env) {
   function onConnection(conn: Connection, info: { ip: string }) {
     const source = info.ip.replace(/^::ffff:/, '')
     let agentId: string | undefined
+    connections.add(conn)
+    conn.on('close', () => connections.delete(conn))
     conn.on('error', () => undefined)
     conn.on('authentication', (ctx) => {
       if (ctx.method !== 'publickey' || ctx.username !== login) return ctx.reject(['publickey'])
-      for (const id of new Set(sshGrants().map((g) => g.agentId))) {
+      for (const id of new Set(sshGrants().map((g) => g.subject))) {
         const agent = env.agent(id)
         if (!agent?.sshKey || agent.source !== source) continue
         const key = utils.parseKey(agent.sshKey)
@@ -536,17 +539,38 @@ export async function createJump(env: Env) {
           if (word === 'rsync' || word === 'scp')
             return refuse(ch, word === 'scp' ? say('ssh_no_scp') : say('ssh_no_rsync'), { command })
           if (!word) return refuse(ch, say('ssh_usage'))
-          const grant = grants.find((g) => g.item === `ssh:${word}`)
-          const target = settings.targets[word]
-          if (!grant || !target)
+          const matching = grants.filter(
+            (g) => g.kind === 'ssh' && g.grant.resource === word && g.grant.action === 'run',
+          )
+          const target = getTarget(word)
+          if (!matching.length || !target)
             return refuse(
               ch,
-              grants.some((g) => shareOf(g.item)?.name === word)
+              grants.some((g) => g.kind === 'folder' && g.grant.resource === word)
                 ? say('ssh_folder_only')
                 : say('ssh_no_grant_for', { word }),
               { command },
             )
           if (!rest) return refuse(ch, say('ssh_no_interactive'), { target: word })
+          const policyTokens = target.allowedArgv ? matchArgv(rest, target.allowedArgv) : undefined
+          if (target.allowedArgv && !policyTokens)
+            return refuse(ch, say('ssh_argv_denied'), { target: word, command: rest })
+          let grant: Approval | undefined
+          let tokens = policyTokens ?? undefined
+          for (const g of matching) {
+            if (!Array.isArray(g.grant.params.argv)) {
+              grant = g
+              break
+            }
+            const matched = matchArgv(rest, [g.grant.params.argv])
+            if (matched) {
+              grant = g
+              tokens = matched
+              break
+            }
+          }
+          if (!grant) return refuse(ch, say('ssh_argv_denied'), { target: word, command: rest })
+          const remoteCmd = tokens ? quote(tokens) : rest
           let targetClient: Client | undefined
           const active = createSession(who, source, (why) => {
             if (why) ch.stderr.write(`${say('ssh_ended', { why })}\n`)
@@ -554,13 +578,13 @@ export async function createJump(env: Env) {
             ch.destroy()
             conn.end()
           })
-          beginSession(active, grant, `${word}: ${rest}`, { target: word, command: rest })
+          beginSession(active, grant, `${word}: ${remoteCmd}`, { target: word, command: remoteCmd })
           ch.on('close', () => (targetClient?.end(), closeSession(active)))
           connectTarget(target)
             .then((client) => {
               if (active.state === 'closed') return client.destroy()
               targetClient = client
-              client.exec(rest, (err, remote) => {
+              client.exec(remoteCmd, (err, remote) => {
                 if (err) return (ch.stderr.write(`${say('ssh_error', { why: err.message })}\n`), ch.exit(1), ch.close())
                 ch.pipe(remote)
                 remote.pipe(ch)
@@ -580,7 +604,16 @@ export async function createJump(env: Env) {
 
   // --- Filtering SFTP server over ssh2's SFTPWrapper ---
   function handleSftp(agent: string, source: string, conn: Connection, sftp: SFTPWrapper) {
-    type Mounted = { name: string; readOnly: boolean; absolute: boolean; root: string; remote: SFTPWrapper }
+    type Mounted = {
+      name: string
+      readOnly: boolean
+      absolute: boolean
+      root: string
+      subpath?: string
+      exclude: readonly string[]
+      remote: SFTPWrapper
+    }
+    const dirs = new Map<string, string>()
     let targetClient: Client | undefined
     let mounted: Mounted | undefined
     let mounting: Promise<Mounted | string> | undefined
@@ -602,31 +635,67 @@ export async function createJump(env: Env) {
     }
     const remoteRealpath = (remote: SFTPWrapper, p: string) =>
       new Promise<string>((done, fail) => remote.realpath(p, (err, abs) => (err ? fail(err) : done(abs))))
+    const excluded = (m: Mounted, rel: string) =>
+      isExcluded(rel, m.exclude) || (m.subpath ? isExcluded(posix.join(m.subpath, rel), m.exclude) : false)
+    const excludedAncestor = (m: Mounted, rel: string) =>
+      isExcludeAncestor(rel, m.exclude) ||
+      (m.subpath ? isExcludeAncestor(posix.join(m.subpath, rel), m.exclude) : false)
 
     async function mount(name: string): Promise<Mounted | string> {
       const grants = sshGrants(agent)
       const folder =
-        grants.find((g) => g.item === `folder:${name}:rw`) ?? grants.find((g) => g.item === `folder:${name}`)
-      const share = folder && settings.shares[name]
-      const sshGrant = grants.find((g) => g.item === `ssh:${name}`)
+        grants.find((g) => g.kind === 'folder' && g.grant.resource === name && g.grant.action === 'write') ??
+        grants.find((g) => g.kind === 'folder' && g.grant.resource === name && g.grant.action === 'read')
+      const share = folder && getShare(name)
+      const sshGrant = grants.find(
+        (g) =>
+          g.kind === 'ssh' &&
+          g.grant.resource === name &&
+          g.grant.action === 'run' &&
+          !Array.isArray(g.grant.params.argv) &&
+          !getTarget(name)?.allowedArgv?.length,
+      )
       const alias = share ? share.target : sshGrant ? name : undefined
-      const target = alias === undefined ? undefined : settings.targets[alias]
+      const target = alias === undefined ? undefined : getTarget(alias)
       if (alias === undefined || !target) return say('sftp_no_grant', { name })
       if (!target.sftp) return say('no_sftp', { alias })
-      const readOnly = share ? !folder.item.endsWith(':rw') : false
-      const serverCmd = share ? `${target.sftp} -d ${sh(share.path)}${readOnly ? ' -R' : ''}` : target.sftp
+      const readOnly = share ? folder.grant.action !== 'write' : false
+      const subpath = share && typeof folder.grant.params.subpath === 'string' ? folder.grant.params.subpath : undefined
+      const shareRoot = share ? (subpath ? posix.join(share.path, subpath) : share.path) : undefined
+      const exclude = share
+        ? [
+            ...new Set([
+              ...(share.exclude ?? defaultFolderExclude),
+              ...(Array.isArray(folder.grant.params.exclude) ? folder.grant.params.exclude : []),
+            ]),
+          ]
+        : []
+      if (subpath && isExcluded(subpath, exclude)) return say('sftp_excluded')
+      const serverCmd = shareRoot ? `${target.sftp} -d ${sh(shareRoot)}${readOnly ? ' -R' : ''}` : target.sftp
       targetClient = await connectTarget(target)
       if (active.state === 'closed') return (targetClient.destroy(), say('sftp_ended'))
       const remote = await openSftpOnExec(targetClient, serverCmd)
-      const root = share ? await remoteRealpath(remote, '.') : '/'
+      let root = '/'
+      if (share) {
+        try {
+          root = await remoteRealpath(remote, '.')
+          const expected = await remoteRealpath(remote, shareRoot!)
+          const base = subpath ? await remoteRealpath(remote, share.path) : expected
+          const basePrefix = base.endsWith('/') ? base : `${base}/`
+          if (root !== expected || (subpath && !root.startsWith(basePrefix)))
+            return (targetClient.destroy(), say('sftp_outside'))
+        } catch {
+          return (targetClient.destroy(), say('sftp_outside'))
+        }
+      }
       beginSession(
         active,
-        (share ? folder : sshGrant) as Grant,
+        (share ? folder : sshGrant) as Approval,
         `sftp ${name}`,
         share ? { share: name, target: alias, readOnly } : { target: alias },
       )
       remote.on('close', () => sftp.end())
-      return (mounted = { name, readOnly, absolute: !share, root, remote })
+      return (mounted = { name, readOnly, absolute: !share, root, subpath, exclude, remote })
     }
 
     type PathOp = { name: string; write: boolean; follow: boolean; rootOk?: boolean }
@@ -634,7 +703,7 @@ export async function createJump(env: Env) {
       id: number,
       rawPaths: string[],
       op: PathOp,
-    ): Promise<{ m: Mounted; targets: string[] } | undefined> {
+    ): Promise<{ m: Mounted; targets: string[]; resolvedRels: string[] } | undefined> {
       const comps = rawPaths.map(pathParts)
       if (comps.some((c) => !c.length))
         return op.name === 'realpath'
@@ -649,9 +718,14 @@ export async function createJump(env: Env) {
       const rests = comps.map((c) => c.slice(1))
       const onTargetPath = (rest: string[]) => (m.absolute ? `/${rest.join('/')}` : rest.join('/') || '.')
       if (!m.absolute && !op.rootOk && rests.some((r) => !r.length)) return refuse(id, say('sftp_share_itself'))
+      const resolvedRels: string[] = []
       if (!m.absolute) {
         const prefix = m.root.endsWith('/') ? m.root : `${m.root}/`
+        const isRename = op.name === 'rename'
         for (const rest of rests) {
+          const rawRel = rest.join('/')
+          if (rest.length && (excluded(m, rawRel) || (isRename && excludedAncestor(m, rawRel))))
+            return refuse(id, say('sftp_excluded'))
           const check = rest.length ? onTargetPath(op.follow ? rest : rest.slice(0, -1)) : '.'
           let resolved: string
           try {
@@ -660,6 +734,15 @@ export async function createJump(env: Env) {
             return (replyErr(id, err as Error & { code?: number }), undefined)
           }
           if (!(resolved === m.root || resolved.startsWith(prefix))) return refuse(id, say('sftp_outside'))
+          const resolvedBase = resolved === m.root ? '' : resolved.slice(prefix.length)
+          const resolvedRel = !rest.length
+            ? ''
+            : op.follow
+              ? resolvedBase
+              : posix.join(resolvedBase, rest[rest.length - 1])
+          if (resolvedRel && (excluded(m, resolvedRel) || (isRename && excludedAncestor(m, resolvedRel))))
+            return refuse(id, say('sftp_excluded'))
+          resolvedRels.push(resolvedRel)
         }
       }
       env.audit('ssh_file', {
@@ -670,12 +753,17 @@ export async function createJump(env: Env) {
         op: op.name,
         path: comps.map((c) => `/${c.join('/')}`).join(' -> '),
       })
-      return { m, targets: rests.map(onTargetPath) }
+      return { m, targets: rests.map(onTargetPath), resolvedRels }
     }
 
-    const withPath = (id: number, paths: string[], op: PathOp, fn: (m: Mounted, targets: string[]) => void) =>
+    const withPath = (
+      id: number,
+      paths: string[],
+      op: PathOp,
+      fn: (m: Mounted, targets: string[], resolvedRels: string[]) => void,
+    ) =>
       void checkPaths(id, paths, op)
-        .then((res) => res && fn(res.m, res.targets))
+        .then((res) => res && fn(res.m, res.targets, res.resolvedRels))
         .catch((err: Error) => replyErr(id, err))
     const withHandle = (id: number, write: boolean, fn: (m: Mounted) => void) =>
       !mounted
@@ -697,28 +785,69 @@ export async function createJump(env: Env) {
 
     type PathHandler = Omit<PathOp, 'name'> & {
       two?: boolean
-      fn: (id: number, m: Mounted, t: string[], a: unknown) => void
+      fn: (id: number, m: Mounted, t: string[], a: unknown, resolvedRels: string[]) => void
     }
     const pathOps: Record<string, PathHandler> = {
       STAT: { write: false, follow: true, rootOk: true, fn: (id, m, [t]) => m.remote.stat(t, attrsCb(id)) },
       LSTAT: { write: false, follow: false, rootOk: true, fn: (id, m, [t]) => m.remote.lstat(t, attrsCb(id)) },
-      OPENDIR: { write: false, follow: true, rootOk: true, fn: (id, m, [t]) => m.remote.opendir(t, handleCb(id)) },
+      OPENDIR: {
+        write: false,
+        follow: true,
+        rootOk: true,
+        fn: (id, m, [t], _a, [rel]) =>
+          m.remote.opendir(t, (err, h) =>
+            err ? replyErr(id, err) : (dirs.set(h.toString('hex'), rel || '.'), sftp.handle(id, h)),
+          ),
+      },
       SETSTAT: { write: true, follow: true, fn: (id, m, [t], a) => m.remote.setstat(t, a as Attributes, statusCb(id)) },
       REMOVE: { write: true, follow: false, fn: (id, m, [t]) => m.remote.unlink(t, statusCb(id)) },
       MKDIR: { write: true, follow: false, fn: (id, m, [t], a) => m.remote.mkdir(t, a as Attributes, statusCb(id)) },
       RMDIR: { write: true, follow: false, fn: (id, m, [t]) => m.remote.rmdir(t, statusCb(id)) },
-      RENAME: { write: true, follow: false, two: true, fn: (id, m, [x, y]) => m.remote.rename(x, y, statusCb(id)) },
+      RENAME: {
+        write: true,
+        follow: false,
+        two: true,
+        fn: (id, m, [x, y]) => {
+          // SFTPv3 RENAME refuses to overwrite an existing file on OpenSSH sftp-server, breaking atomic saves; prefer posix-rename@openssh.com when supported.
+          try {
+            m.remote.ext_openssh_rename(x, y, statusCb(id))
+          } catch {
+            m.remote.rename(x, y, statusCb(id))
+          }
+        },
+      },
     }
     for (const [ev, op] of Object.entries(pathOps))
       sftp.on(ev, (id: number, a: string, b: unknown) =>
-        withPath(id, op.two ? [a, b as string] : [a], { name: ev.toLowerCase(), ...op }, (m, t) => op.fn(id, m, t, b)),
+        withPath(id, op.two ? [a, b as string] : [a], { name: ev.toLowerCase(), ...op }, (m, t, resolvedRels) =>
+          op.fn(id, m, t, b, resolvedRels),
+        ),
       )
 
     const handleOps: [string, boolean, (id: number, m: Mounted, h: Buffer, a: unknown, b: unknown) => void][] = [
-      ['CLOSE', false, (id, m, h) => m.remote.close(h, statusCb(id))],
+      ['CLOSE', false, (id, m, h) => (dirs.delete(h.toString('hex')), m.remote.close(h, statusCb(id)))],
       ['FSTAT', false, (id, m, h) => m.remote.fstat(h, attrsCb(id))],
       ['FSETSTAT', true, (id, m, h, attrs) => m.remote.fsetstat(h, attrs as Attributes, statusCb(id))],
-      ['READDIR', false, (id, m, h) => m.remote.readdir(h, (e, list) => (e ? replyErr(id, e) : sftp.name(id, list)))],
+      [
+        'READDIR',
+        false,
+        (id, m, h) =>
+          m.remote.readdir(h, (e, list) => {
+            if (e) return replyErr(id, e)
+            const dir = dirs.get(h.toString('hex'))
+            sftp.name(
+              id,
+              !m.absolute && dir !== undefined && m.exclude.length
+                ? list.filter(
+                    (x) =>
+                      x.filename === '.' ||
+                      x.filename === '..' ||
+                      !excluded(m, dir === '.' ? x.filename : `${dir}/${x.filename}`),
+                  )
+                : list,
+            )
+          }),
+      ],
       [
         'WRITE',
         true,
@@ -780,6 +909,7 @@ export async function createJump(env: Env) {
     if (jump.state === 'off') return
     const { server } = jump
     jump = { state: 'off' }
+    for (const conn of connections) conn.end()
     await new Promise<void>((done) => server.close(() => done()))
     env.audit('ssh_jump_stopped', {})
   }
@@ -799,7 +929,7 @@ export async function createJump(env: Env) {
     if (!speakerKey) return
     const live = sshGrants()
     for (const session of [...sessions.values()])
-      if (!live.some((grant) => grant.agentId === session.agent && (!session.grant || grant.id === session.grant)))
+      if (!live.some((grant) => grant.subject === session.agent && (!session.grant || grant.id === session.grant)))
         end(session, say('why_grant_ended'))
     clearTimeout(timer)
     if (!live.length) return stopJump()
@@ -814,9 +944,9 @@ export async function createJump(env: Env) {
       ['/ssh/targets/add', 'services', addTarget],
       ['/ssh/targets/from', 'services', setFrom],
       ['/ssh/targets/check', 'services', recheck],
-      ['/ssh/targets/delete', 'services', (form) => removeTarget(String(form.alias))],
+      ['/ssh/targets/delete', 'services', (form) => deleteTarget(String(form.alias))],
       ['/ssh/shares/save', 'services', saveShare],
-      ['/ssh/shares/delete', 'services', (form) => removeShare(String(form.name))],
+      ['/ssh/shares/delete', 'services', (form) => deleteShare(String(form.name))],
       [
         '/ssh/sessions/end',
         undefined,
@@ -842,12 +972,15 @@ export async function createJump(env: Env) {
   return {
     start,
     sync,
-    unknownName,
-    unavailable,
-    describe,
     setup,
     commands,
     routes,
+    addTarget,
+    setFrom,
+    recheck,
+    deleteTarget,
+    saveShare,
+    deleteShare,
     sessions: () =>
       [...sessions.values()]
         .filter((session) => session.state === 'open')

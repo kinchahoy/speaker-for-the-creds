@@ -18,6 +18,7 @@
     "lucide-static": "latest",
     "marked": "^18.4.0",
     "reflect-metadata": "latest",
+    "shell-quote": "latest",
     "ssh2": "latest",
     "web-push": "latest",
     "write-file-atomic": "latest",
@@ -26,6 +27,7 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "@types/shell-quote": "latest",
     "@types/ssh2": "latest",
     "@types/web-push": "latest",
     "@types/write-file-atomic": "latest",

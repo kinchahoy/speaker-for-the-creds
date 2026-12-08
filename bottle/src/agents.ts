@@ -5,14 +5,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { kindOf, type ItemKind } from "../../speaker/items.ts";
+import type { GrantInput } from "../../speaker/kinds/types.ts";
 import { type Table, transition } from "../../speaker/lifecycle.ts";
 import { availableModels, modelSwitcher, modules, type Config } from "./config.ts";
 import { note } from "./module.ts";
 import { boot, type Boot, type Guest, type Live } from "./sandbox.ts";
-import { expandHome, givenAtLaunch, launchRequest, refOf, secretHosts, siteRef, StatusError, unexpired } from "./grants.ts";
+import { expandHome, givenAtLaunch, launchRequest, proxyHosts, refOf, siteRef, StatusError, unexpired } from "./grants.ts";
 import { grantChange, pi, writeGrantChange, writeGuestConfig, type Catalog } from "./pi.ts";
-import { speakerCa, speakerClient, watchGrants, type Grant, type SecretInfo, type Snapshot } from "./speaker.ts";
+import { speakerCa, speakerClient, watchGrants, type Grant, type Snapshot } from "./speaker.ts";
 
 /**
  * An agent's lifecycle. `starting` until Pi first runs, or `awaiting-grant` while a one-shot agent waits for its hosted
@@ -148,15 +148,27 @@ const slugify = (name: string) =>
 const stamp = (date: Date) => date.toISOString().slice(0, 16).replace("T", "_").replace(":", "");
 const differs = (wanted: string[], running: string[]) => wanted.length !== running.length || wanted.some((id) => !running.includes(id));
 
+type GrantKind = "http" | "folder" | "site" | "ext" | "mcp";
+const grantKind = (grant: Grant): GrantKind => {
+  if (grant.share !== undefined) return "folder";
+  const res = grant.grant?.resource;
+  if (res === "site" || grant.item.startsWith("site:")) return "site";
+  if (res === "ext" || grant.item.startsWith("ext:")) return "ext";
+  if (res === "mcp" || grant.item.startsWith("mcp:")) return "mcp";
+  return "http";
+};
+const grantHost = (grant: Grant) => (typeof grant.grant?.params.host === "string" ? grant.grant.params.host : refOf(grant.item));
+const grantParamId = (grant: Grant) => (typeof grant.grant?.params.id === "string" ? grant.grant.params.id : refOf(grant.item));
+
 /**
- * The grants in effect for an agent, as speaker should hear them: site, secret and folder grants apply the moment they
+ * The grants in effect for an agent, as speaker should hear them: site, http and folder grants apply the moment they
  * are installed; an MCP server or extension only once Pi has restarted with it.
  */
 export const inForce = (grants: Grant[], running: { mcp: string[]; ext: string[] }) =>
   unexpired(grants)
     .filter((grant) => {
-      const kind = kindOf(grant.item);
-      return (kind !== "mcp" || running.mcp.includes(refOf(grant.item))) && (kind !== "ext" || running.ext.includes(refOf(grant.item)));
+      const kind = grantKind(grant);
+      return (kind !== "mcp" || running.mcp.includes(grantParamId(grant))) && (kind !== "ext" || running.ext.includes(grantParamId(grant)));
     })
     .map((grant) => grant.id);
 
@@ -185,8 +197,6 @@ export class Agents {
   readonly #report: ReturnType<typeof watchGrants>;
   readonly #boot: Boot;
   #requests: Snapshot["requests"] = [];
-  /** The secrets the owner set up in speaker, as the last snapshot listed them (names and hosts, never values). */
-  secrets: SecretInfo[] = [];
   readonly speaker: ReturnType<typeof speakerClient>;
   readonly config: Config;
   catalog: Catalog;
@@ -263,7 +273,10 @@ export class Agents {
           { path: space, writable: false, mount: "/input/archived-ignore" },
         ]
       : [];
-    const shareItems = (input.shares ?? []).map((share) => `folder:${share}`);
+    const shareItems = (input.shares ?? []).map((share) => {
+      const [name, mode] = share.split(":");
+      return `${name}.${mode === "rw" ? "write" : "read"}`;
+    });
     const launchExt = givenAtLaunch(template, this.catalog.extensions);
     const hours = input.hours ?? template.limits.maxRuntimeHours;
     if (hours > template.limits.maxRuntimeHours)
@@ -283,11 +296,13 @@ export class Agents {
     for (const dir of [`${workDir}/.pi-session`, `${outputDir}/artifacts`, `${outputDir}/_control`]) mkdirSync(dir, { recursive: true });
     const live: Live = {
       hosts: [],
-      secretHosts: [],
+      proxyHosts: [],
       shares: new Map(),
       events: [],
       modelRequests: 0,
       maxModelRequests: template.limits.maxModelRequests,
+      modelTokens: 0,
+      maxModelTokens: template.limits.maxModelTokens,
       modelCapNoted: false,
     };
     note(live, `agent launched ${attended ? "attended" : "unattended"} from template ${template.id}`);
@@ -335,7 +350,10 @@ export class Agents {
           // for a 3-hourly one. pi-cc-loop's default (half the period, up to 30 minutes) ran a 07:30 daily job at 08:00.
           PI_LOOP_JITTER: "0.002",
           // The model's provider service, which the guest leaves out of what it shows the agent (the grant is bottle's).
-          BOTTLE_MODEL_SERVICE: this.#modelService(model)[0]?.split(".")[0] ?? "",
+          BOTTLE_MODEL_SERVICE: (() => {
+            const firstModelGrant = this.#modelService(model)[0];
+            return typeof firstModelGrant === "string" ? (firstModelGrant.split(".")[0] ?? "") : (firstModelGrant?.resource ?? "");
+          })(),
         },
         { url: this.config.speaker.url, agentToken: speakerAgent.agentToken, ca },
       );
@@ -428,26 +446,22 @@ export class Agents {
   /** The speaker items an agent on `model` needs before Pi starts (a hosted model's scope of its provider's service). */
   #modelService = (model: string) => modules(this.config).sources.flatMap((source) => source.grants?.(model) ?? []);
 
-  /** Whether bottle can enforce a grant: speaker's items are checked against the shared grammar, then against what this host offers. */
+  /** Whether bottle can enforce a grant: speaker's grants are checked against what this host offers. */
   #supported = (grant: Grant) => {
-    const ref = refOf(grant.item);
-    const checks: Partial<Record<ItemKind, () => boolean>> = {
-      service: () => true,
-      folder: () => true,
-      // A released secret (no hosts) needs nothing from bottle: the agent reads it from speaker.
-      secret: () => grant.hosts?.length === 0 || secretHosts.safeParse(grant.hosts).success,
-      site: () => siteRef.safeParse(ref).success,
-      mcp: () => Object.hasOwn(this.catalog.mcps, ref),
-      ext: () => Object.hasOwn(this.catalog.extensions, ref),
+    const kind = grantKind(grant);
+    const checks: Record<GrantKind, () => boolean> = {
+      http: () => !grant.proxyHosts?.length || proxyHosts.safeParse(grant.proxyHosts).success,
+      folder: () => Boolean(grant.share),
+      site: () => siteRef.safeParse(grantHost(grant)).success,
+      mcp: () => Object.hasOwn(this.catalog.mcps, grantParamId(grant)),
+      ext: () => Object.hasOwn(this.catalog.extensions, grantParamId(grant)),
     };
-    const kind = kindOf(grant.item);
-    return (kind && checks[kind]?.()) ?? false;
+    return checks[kind]();
   };
 
   /** Replaces every agent's grants with a speaker snapshot, then reports what is in effect. */
-  #onSnapshot({ grants, requests, secrets }: Snapshot) {
+  #onSnapshot({ grants, requests }: Snapshot) {
     this.#requests = requests;
-    if (secrets) this.secrets = secrets;
     for (const agent of this.byId.values()) {
       const mine = grants.filter((grant) => {
         if (grant.agentId !== agent.speakerAgentId) return false;
@@ -474,36 +488,49 @@ export class Agents {
 
   /** An agent awaiting its hosted model's service starts Pi once speaker shows the grant. */
   #startWhenGranted(agent: Agent) {
-    const granted = this.#granted(agent, "service").map((grant) => grant.item);
-    if (agent.state === "awaiting-grant" && this.#modelService(agent.model).every((item) => granted.includes(item))) void this.#restartAtIdle(agent);
+    if (agent.state !== "awaiting-grant") return;
+    const liveGrants = this.#granted(agent, "http");
+    const matches = (req: GrantInput) => {
+      if (typeof req === "string") return liveGrants.some((g) => g.item === req);
+      const { resource, action, max: _max, ...params } = req;
+      return liveGrants.some(
+        (g) =>
+          g.grant?.resource === resource &&
+          g.grant.action === action &&
+          Object.entries(params).every(([k, v]) => g.grant?.params[k] === undefined || JSON.stringify(g.grant.params[k]) === JSON.stringify(v)),
+      );
+    };
+    if (this.#modelService(agent.model).every(matches)) void this.#restartAtIdle(agent);
   }
 
-  #granted = (agent: Agent, kind: ItemKind) => unexpired(agent.grants).filter((grant) => kindOf(grant.item) === kind);
+  #granted = (agent: Agent, kind: GrantKind) => unexpired(agent.grants).filter((grant) => grantKind(grant) === kind);
   #wanted = (agent: Agent, kind: "mcp" | "ext") => {
     const known = kind === "mcp" ? this.catalog.mcps : this.catalog.extensions;
-    const granted = this.#granted(agent, kind).map((grant) => refOf(grant.item));
+    const granted = this.#granted(agent, kind).map(grantParamId);
     return [...new Set([...(kind === "ext" ? agent.launchExt : []), ...granted])].filter((id) => known[id]);
   };
 
   /** Moves the live agent view to its grants. Hosts and shares are replaced as a whole, so no grant outlives its snapshot. */
   #apply(agent: Agent) {
-    agent.live.secretHosts = this.#granted(agent, "secret")
-      .filter(({ hosts }) => hosts?.length)
-      .map(({ item, hosts, expiresAt }) => ({
-        name: refOf(item),
-        hosts: secretHosts.parse(hosts),
-        expiresAt,
+    agent.live.proxyHosts = this.#granted(agent, "http")
+      .filter((grant) => grant.proxyHosts?.length)
+      .map((grant) => ({
+        name: grant.grant?.resource ?? grant.item.split(".")[0]!,
+        hosts: proxyHosts.parse(grant.proxyHosts),
+        expiresAt: grant.expiresAt,
       }));
-    // Secret and extension grants also open egress to the hosts they declare.
+    // Extension grants also open egress to the sites they declare; proxyHosts go through speaker's proxy instead.
     agent.live.hosts = [
-      ...this.#granted(agent, "site").map(({ item, expiresAt }) => ({ host: refOf(item), expiresAt })),
-      ...this.#granted(agent, "ext").flatMap(({ item, expiresAt }) => (this.catalog.extensions[refOf(item)]?.sites ?? []).map((host) => ({ host, expiresAt }))),
-      ...agent.live.secretHosts.flatMap(({ hosts, expiresAt }) => hosts.map((host) => ({ host, expiresAt }))),
+      ...this.#granted(agent, "site").map((grant) => ({ host: grantHost(grant), expiresAt: grant.expiresAt })),
+      ...this.#granted(agent, "ext").flatMap((grant) =>
+        (this.catalog.extensions[grantParamId(grant)]?.sites ?? []).map((host) => ({ host, expiresAt: grant.expiresAt })),
+      ),
     ];
     agent.live.shares.clear();
-    for (const { item, expiresAt } of this.#granted(agent, "folder")) {
-      const [share, mode] = refOf(item).split(":") as [string, string | undefined];
-      if (!agent.live.shares.has(share) || mode === "rw") agent.live.shares.set(share, { expiresAt, writable: mode === "rw" });
+    for (const grant of this.#granted(agent, "folder")) {
+      const share = grant.share!;
+      const writable = Boolean(grant.writable);
+      if (!agent.live.shares.has(share) || writable) agent.live.shares.set(share, { expiresAt: grant.expiresAt, writable });
     }
     // Pi loads MCP servers and extensions only at start, so a changed set restarts it at the next idle boundary.
     const changed = differs(this.#wanted(agent, "mcp"), agent.mcpRunning) || differs(this.#wanted(agent, "ext"), agent.extRunning);

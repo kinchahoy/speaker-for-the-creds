@@ -48,142 +48,176 @@ docker compose logs --tail=100 speaker
 - Bring a reverse proxy for HTTPS. Raise its timeout above 120 s, because speaker holds waiting calls that long. Set `TRUSTED_PROXY` to its IP or Docker service name (speaker looks the name up again every 30 seconds); speaker then takes the last `X-Forwarded-For` entry from it and ignores that header from everyone else. External login middleware, if any, goes on `/admin` and its child paths only, so agents can still use their tokens.
 - Run one replica. Keep the data volume outside every agent's file access. `audit.jsonl` rotates at 5 MiB: the old file becomes `audit.jsonl.1` and the one before it is replaced.
 
-## Services
+## Configuration and modular resources
 
 _AI-drafted_
 
-A request to speaker swaps the service name for the service's API base:
+All configuration and encrypted credentials use one unified layout:
+
+- **`DATA_DIR/config.json`** (plain JSON, hot-reloaded): holds `resources`, `groups`, and `tiers`.
+- **`DATA_DIR/store.json`** (encrypted): holds `credentials` (keyed by `resourceCfg.credential ?? resourceId` so multiple resources on one account can share a token or rotating OAuth refresh token), speaker's `ssh` key, the proxy `ca`, and Web Push keys/subscriptions.
+- **`speaker/presets.json`**: starter resource configs (`github`, `gitlab`, `slack`, `gcal`, `homeassistant-todo`, `obsidian`, `linear`, `anthropic`, `openai`, `openrouter`, `context7`).
+
+Each entry in `resources` declares a `kind` implemented by a self-contained `ResourceKind` module in `speaker/kinds/`:
+
+| Kind | Configured in `resources` | Actions | Purpose |
+| --- | --- | --- | --- |
+| `http` | Yes | `read`, `write` | Reverse-proxied REST/MCP APIs (`baseUrl`) and `HTTPS_PROXY` CLI tokens (`hosts` + `env`). |
+| `folder` | Yes | `read`, `write` | SFTP shares on an `ssh` resource, with `subpath` narrowing and `exclude` globs. |
+| `ssh` | Yes | `run` | SSH targets with optional exact-length `argv` command allowlists. |
+| `browser` | Yes | `use` | Headless Chromium sessions the owner signs in to by hand. |
+| `secret` | Yes | `read` | Released single-line plain values (`GET /_speaker/secrets/<id>`). |
+| `site` | Singleton | `connect` | Direct website egress (`site:<host>`) enforced by a sandbox host (`bottle`). |
+| `ext`, `mcp` | Singleton | `use` | Pi extensions (`ext:<id>`) and stdio MCP servers (`mcp:<id>`) from `bottle/catalog.json`. |
+
+(`host` is an internal singleton kind for sandbox host registration.)
+
+## HTTP and MCP resources (`http`)
+
+_AI-drafted_
+
+An `http` resource exposes `baseUrl` (`$SPEAKER_URL/<id>/<path>`), `hosts` (`HTTPS_PROXY` CONNECT), or both:
 
 ```text
-/obsidian/vault/note.md  → https://notes.example.com/api/vault/note.md
+/obsidian/vault/note.md  → https://obsidian.example.com/vault/note.md
 ```
 
-- Enter a service's key in `/admin`; it is never shown again. Auth types: Bearer, Basic (`username:password`), a custom header, `path` (a secret URL segment such as a webhook ID, inserted after the base URL), or none (a keyless API or MCP server that speaker only gates). Only the upstream ever receives the key.
-- Read rule: `ask` (default), `open` or `never`. Write rule: `ask` or `never`. `never` answers `denied` at once. `open` lets any enrolled agent read with no card; anyone who can reach speaker can enrol, so use it only for harmless state. Open services are never listed to agents.
-- `<service>.read` covers GET, HEAD, OPTIONS and POST to the read paths listed on the service (such as a search endpoint). `<service>.full` covers everything.
-- A scope is a service named `parent:name` (such as `obsidian:tasks`) that uses its parent's key, with its own address (same site, under the parent's) and its own rules. One key entered once then serves several narrow scopes; set the parent to `never` for both if it should only hold the key. Add one with the plus icon on the parent's row.
-- "MCP server" marks a streamable-HTTP MCP service. Protocol housekeeping, tool listing and tools annotated `readOnlyHint: true` are reads; any other tool call needs `.full`, and cards mark destructive tools. Tools are read from the server once per start, and again after an agent lists the tools.
-- A service grant can be narrowed with conditions in brackets: `notes.full[POST /things/* body.kind=a,b max=5]`. The full string is the grant (a different string is a separate grant). Space-separated tokens:
-  - Where: `[METHOD] /path/pattern` (`*` is one segment, `**` the rest, last only; several path tokens mean any one), `tool=a,b` (MCP services).
-  - Fields: `body.a.b`, `query.name`, `arg.a.b` (MCP `tools/call` arguments), each with `=v1,v2`, `=!` (must be absent) or `=*` (anything or absent). A field must be present for `=`; an array must be non-empty with every element listed; an object never matches.
-  - `max=N`: at most N proxied calls on the grant. Unknown tokens answer 400 before any card. A call without MCP messages under `tool=` or `arg.` conditions is refused.
-  - A call outside every scoped grant of the agent answers `403 denied` naming the grant and the first failing condition (`outside notes.full[…]: body.kind must be one of a, b`) with the next step. Paths with `%2f`, `%5c` or `%2e` are refused under path conditions. Conditions apply to service items only.
-  - Not protected: speaker checks its own reading of the body and query and forwards the original bytes, so an upstream that reads duplicate JSON keys, key case or repeated query names differently can be told something else; and a call whose body is still arriving when its grant is revoked may finish.
-- `demo` has open reads and asked-for writes against a fake upstream; `/demo/check` answers `"credential":"accepted"`.
-- `GET /_speaker/help/<service>` gives an agent the service's notes and its own state. A call without access answers `approval_required` and files a request for that service's `.read` or `.full`; with `Speaker-Wait: <seconds>` (at most 120) the call waits for the owner and goes through once granted.
+- **Policies and classification.** `readPolicy` is `open`, `ask` (default), or `never` (`open` is disallowed when `hosts` is set); `writePolicy` is `ask` (default) or `never`. `read` defaults to `GET **`, `HEAD **`, `OPTIONS **`, plus MCP housekeeping (`initialize`, `tools/list`, etc.) and tools annotated `readOnlyHint: true` when `mcp: true` (MCP tools are discovered from the server and refreshed when listed). Everything else is `write`.
+- **Resource-level controls:**
+  - `ambientRead`: harmless identity/metadata routes (e.g. `GET api.github.com/user`) allowed whenever the agent holds *any* live grant on the resource, even scoped.
+  - `policy`: ceiling rules enforced on every call to the resource, even under unscoped `write`.
+  - `targets`: mutually exclusive field groups (e.g. `["body.entity_id", "body.area_id", "body.device_id", "body.label_id"]` or `["body.channel", "query.channel"]`); constraining any field in a group automatically requires all unmentioned siblings to be absent.
+  - `credential`: optional ID in `store.json` `credentials` to share a key or OAuth refresh token across multiple resources.
+- **Scopes (`scopes`).** Each scope declares a named parameter (`type`: `atom`, `slug` with optional `minSegments`, or `set`), `allow` rules, optional `example`, `resolve`, `hints`, and `doors`:
+  - `git:<host>/{slot}` expands into Git Smart-HTTP routes for `{slot}` and `{slot}.git` (`read`: `info/refs?service=git-upload-pack` and `POST .../git-upload-pack`; `write`: `git-receive-pack`) so multi-segment slugs never collide with REST API paths.
+  - `{slot:urlencode}` matches one single URL-encoded path segment (for example GitLab `/api/v4/projects/{project:urlencode}/**`). `%2f` is rejected by `*` and `**` wildcards and matches only `{slot:urlencode}`.
+  - Grant-time `resolve` (`{ "<key>": { "get": "<url template>", "pick": "<dotted path>" } }`) makes one authenticated `GET` when a scoped grant is approved and binds `{<key>}` (e.g. GitLab numeric `project_id`) statically onto the grant without response-stream buffering.
+  - `hints`: route-specific recovery advice returned in structured `403` refusals when a scoped call hits a blocked multiplexed endpoint such as `POST /graphql`.
+  - `doors` / `unscopedDoors`: short audit-only tags (such as `git-packfile-workflows`, `all-repos`, `arbitrary-shell`) recorded on `Approval.doors` and in `grant_created` audit events when a protocol leaves an uninspected avenue inside an allowed grant.
+- **Path hygiene.** Both the reverse proxy and CONNECT proxy reject `\`, `%5c`, `%2e`, `%00`, `//`, `.`, and `..` before matching, and strip caller credentials, cookies, hop-by-hop headers, and method-override headers (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`).
+- **`AuthDriver`s (`speaker/kinds/http-auth/`):**
+  - `none`: keyless APIs or MCP servers that speaker only gates.
+  - `bearer`: `Authorization: Bearer <token>`.
+  - `basic`: `Authorization: Basic` (`username` + `password`).
+  - `header`: custom `headerName` with optional `prefix`.
+  - `path`: secret URL segment inserted after `baseUrl` (redacted from upstream `Location` headers and `Speaker-Upstream-Path`).
+  - `oauth2`: powered by `@modelcontextprotocol/client` (PKCE, `state`, `iss` validation, in-memory token cache, single-flight refresh). Supports **discovery mode** (`{ "type": "oauth2", "scopes"?: [...] }` for remote MCPs such as Linear) and **BYO client mode** (`authorizeUrl`, `tokenUrl`, `clientId`, `scopes`, with `clientSecret` and `refreshToken` in `store.json`). Owner authorization runs through `/admin/kinds/http/oauth/start` and `/admin/kinds/http/oauth/callback`.
+  - `github_app`: signs a 60 s RS256 App JWT with `node:crypto` (`appId`, `installationId`, optional `apiBase`; `privateKeyPem` in `store.json`) and mints per-grant 1 h installation tokens scoped to `repo` (`contents`, `issues`, `pull_requests`, without `workflows: write`). Returns `nativelyScoped: ["repo"]`, which lifts `/graphql` scope blocks (`gh pr` works), clears scope `doors`, and revokes the installation token when the grant ends.
+- **`HTTPS_PROXY`, `with-proxy`, and `site:` coexistence.** When `hosts` and `env` are set on an `http` resource, each active grant gets a random `spk_<32-hex>` placeholder in `GET /_speaker/catalog`. The proxy on `PROXY_PORT` takes `CONNECT` with the agent's token (`http://agent:<token>@<speaker>:<PROXY_PORT>`), terminates TLS with speaker's CA, identifies the grant by matching the placeholder in `Authorization` (Bearer or Basic) or `auth.headerName`, validates the HTTP request against `matchHttpCall()`, swaps in the real credential in memory, and forwards over TLS. `enroll.sh` creates `${XDG_STATE_HOME:-$HOME/.local/state}/speaker/ca-bundle.pem` (system CA bundle + `ca.pem`) and `with-proxy` so direct agents pass proxy and CA variables per command instead of exporting them globally. If a request to `<host>` carries no `spk_` placeholder and the agent holds `site:<host>`, the proxy forwards the unauthenticated request (enforcing public DNS via `BlockList`) without consuming a scoped grant.
+- **`demo`** is a built-in `http` resource with `readPolicy: "open"`, `writePolicy: "ask"`, and `/demo/check` answering `"credential":"accepted"`.
+- **`GET /_speaker/help/<id>`** gives an agent a resource's notes and its own standing.
 
-## Secrets
-
-_AI-drafted_
-
-A secret in Setup has a name (letters, digits, `_`, `-`), a write-only value, the hosts it may reach (`*.domain` covers subdomains only) and the environment variable the agent sees. An agent granted `secret:<NAME>` gets a random per-agent placeholder from `GET /_speaker/catalog`, along with `HTTPS_PROXY`, the proxy certificate (`GET /_speaker/proxy/ca.pem`), `SSL_CERT_FILE` (or `GIT_SSL_CAINFO` for `git`) and the `gh auth setup-git` hint. It sets them on the one command that needs them.
-
-The proxy listens on `PROXY_PORT` and takes `CONNECT` with the agent's token as password (`http://agent:<token>@<speaker>:<PROXY_PORT>`). For an allowed host it terminates TLS with its own certificate authority (made at first need, kept in the encrypted store), swaps the placeholder for the real value in the `Authorization` header only (inside Basic credentials too, as `git` sends it) and forwards over TLS. Every other host gets `403`; it is not a general proxy. Grants are checked on every request, so revoke or expiry answers `403` at once, even in an open tunnel. The log records agent, host, method, path (no query) and status. All traffic to those hosts, large `git clone`s included, passes through speaker.
-
-**Released** secrets skip the proxy: after approval the agent reads the value with `GET /_speaker/secrets/<NAME>` (audit event `secret_released`), and the card says "agent receives the value". That cannot be taken back: the value lands in the agent's context, transcripts and model provider's logs. Turning an inserted secret into a released one needs the value typed again.
-
-## Groups
-
-_AI-drafted_
-
-A group (`/admin` Groups, stored under `groups` in `config.json`) is a named set of items with an optional one-line description; it may not contain other groups. An agent asks for the group and the owner sees its items on one card, each with its own checkbox. `GET /_speaker/catalog` offers a group only if the agent may ask for every item in it, so direct agents never see groups with `site:`, `mcp:` or `ext:` items. `speaker/config.example.json` has examples. Its `research` group leaves out Parallel Search because its hosted fetch reads any page without a `site:` grant; an agent asks for `parallel-search.read` explicitly.
-
-## SSH and folders
+## SSH and folders (`ssh`, `folder`)
 
 _AI-drafted_
 
-- **Targets** (Setup): alias, host, port, the account speaker uses there. Adding one pins its host key, refuses `root` unless confirmed, warns when `sudo -n true` works, and probes `sftp-server`. Add the line Setup shows to that account's `authorized_keys` first: `from="<speaker's address>",restrict ssh-ed25519 AAAA… speaker`. `from=` makes the key useless elsewhere and `restrict` refuses forwarding; nothing else is installed on the target. Use a limited account. Speaker has one SSH key for all targets, in clear only in its own memory after sign-in.
-- **Shares** (Setup): a name, a target and an absolute path; every share arrives over SSH. A folder on speaker's own machine is a share on a target for that machine (`127.0.0.1`, or the host's address from Docker) with `sshd` running; grant only `folder:` items there, since `ssh:` runs commands as that account.
-- **Asking.** Agents send one throwaway public key (`sshKey`) and ask for `ssh:<target>` or `folder:<share>[:rw]`. Names are never listed to agents; an unknown one answers 400 `There is no folder named <share> that you can use.` and makes no card. After approval `GET /_speaker/catalog` gives complete command lines (`ssh … <target> '<command>'`, `sshfs`, `scp`, `sftp`, with the pinned host key, `IdentitiesOnly` and `BatchMode`). For `ssh:` grants, `scp`/`sftp` paths are `<target>/<absolute path>`.
-- **Jump server.** Speaker runs its own SSH server in-process (the `ssh2` library, `jump.ts`) on `SSH_PORT`, only while an SSH or folder grant is active and with a new host key each start. An agent signs in with the public key it sent and only from the address it enrolled from. It never gets a shell on speaker: terminals, port forwarding and agent forwarding are refused. Speaker checks the grant, then runs the exact command (or the SFTP operation) on the target with its own key, pinned to the target's host key. Ending, revoking, expiry or a restart closes the session. Open sessions are listed with **End**.
-- **Folder limits.** For `folder:` grants speaker reads each SFTP operation (`sftp`, `scp` and `sshfs` all use it): every path is resolved by the target and must stay inside the share, links are refused, read-only grants refuse writes, deletes, renames and permission changes, and the target's `sftp-server` also runs read-only (`-R`) in the share (`-d`). Commands, `rsync` and legacy `scp -O` are refused on folder grants. Limits: `ssh:` commands are not folder-limited, and a change by another process between check and operation could escape the share. Cards warn when a share is a home directory.
-- `sshfs` works in place but is slow for `grep -r`, `find` and `git status`: each operation is a round trip through speaker.
+SSH targets and shared folders are configured as `resources` of kind `ssh` and `folder` in `config.json` (Setup's **SSH targets and shares** section manages them and generates `authorized_keys` lines).
 
-## Browser sites
+- **`ssh` (`kind: "ssh"`):** holds `host`, `port`, `account`, `hostKey`, `from`, `sudo`, `home`, `sftp`, and optional `allowedArgv` policy ceilings. Adding a target pins its host key, refuses `root` unless confirmed, warns when `sudo -n true` works, and probes `sftp-server`. Add the line Setup shows to the target account's `authorized_keys` first: `from="<speaker's address>",restrict ssh-ed25519 AAAA… speaker`. Action: `run`; parameter: `argv` (array of strings where `"*"` matches one single argument slot, parsed and single-quoted via `shell-quote` in `jump.ts` — rejecting `$VAR`, `;`, `|`, `&`, `>`, `<`, interactive shells, `rsync`, and `scp`). Unscoped `<target>.run` (`argv: ANY`) records `doors: ["arbitrary-shell"]` (plus `"passwordless-sudo"` when `sudo` is true).
+- **`folder` (`kind: "folder"`):** holds `target` (referencing an `ssh` resource), `path`, and `exclude` (defaults to `[".env*", ".git/hooks/**", ".github/workflows/**", ".gitlab-ci.yml"]`). Actions: `read`, `write`; parameters: `subpath` (prefix slug narrowing the SFTP root to `path/subpath`) and `exclude` (globs unioned with the resource's `exclude` and enforced via Node's `path.posix.matchesGlob`). Every SFTP operation (`sftp`, `scp`, `sshfs`) is resolved on the target and checked against `subpath`, `exclude`, and `read` vs `write`; symlinks, commands, `rsync`, and legacy `scp -O` are refused.
+- **Asking and jump server:** Agents send a throwaway public key (`sshKey`) and ask for `<target>.run` or `<share>.read` / `<share>.write` (or structured JSON with `argv`, `subpath`, or `exclude`). Names are never listed to agents; an unknown name fails with `400` before reaching the owner. Speaker runs `jump.ts` on `SSH_PORT` only while an `ssh` or `folder` grant is active, with a fresh host key each start. Sessions are bound to the agent's enrolled address and key, refuse PTY/port/agent forwarding, and end on revoke, expiry, restart, or **End**. `sshfs` is convenient in place, though slow for `grep -r`, `find`, and `git status` because each operation round-trips through speaker.
+
+## Browser sites (`browser`) and released secrets (`secret`)
 
 _AI-drafted_
 
-A browser site is a website the owner signs in to by hand, for agents to use without seeing the login. Setup holds its name, start URL and the domains it may reach; list every domain the sign-in page loads from (CDNs too), since others are blocked. **Open** (lifetime 1h, 8h or 1d) starts a headless Chromium and a live view where the owner logs in; pasting works for passwords. An agent with `browser:<site>` sends allowlisted commands to `POST /_speaker/browser/<site>`: snapshot, click, fill, type, press, scroll, wait, open (the site's domains only), back, forward, reload, get, screenshot. Agents never get cookies, storage, JavaScript evaluation, uploads, downloads or the debugging port; the log records each command without its arguments.
+- **Browser sites (`kind: "browser"`):** Configured in `config.json` with `startUrl` and allowed `domains` (list every domain the sign-in flow loads from, including CDNs; others are blocked). Action: `use`. In Setup's **Browser sites** section, **Open** (lifetime `1h`, `8h`, or `1d`) starts headless Chromium and a live view where the owner logs in (only while an agent holds or asks for `<site>.use`). An agent sends allowlisted commands to `POST /_speaker/browser/<site>`: `snapshot`, `click`, `fill`, `type`, `press`, `scroll`, `wait`, `open` (the site's domains only), `back`, `forward`, `reload`, `get`, `screenshot`. Agents never get cookies, storage, JavaScript evaluation, uploads, downloads, or the debugging port; the log records each command without arguments, and `doors` records `["live-browser-session"]`. Sessions close when no agent holds or asks for them, after 15 minutes idle, at lifetime end, on resource change, or when speaker stops.
+  - Chromium runs as its own OS user behind `browser-broker.ts` on `127.0.0.1` (`BROWSER_BROKER_URL` and `BROWSER_BROKER_TOKEN` >= 32 chars). Docker starts it automatically; outside Docker, run `sudo -u <browser user> env BROWSER_BROKER_PORT=3100 BROWSER_BROKER_TOKEN=<token> AGENT_BROWSER_EXECUTABLE_PATH=<chromium> node browser-broker.ts` (note that any local process can reach Chromium's debug/stream ports without container isolation).
+- **Released secrets (`kind: "secret"`):** For plain single-line values that cannot be proxied (such as a guest Wi-Fi password). Action: `read`. After approval, the agent reads the value with `GET /_speaker/secrets/<id>` (audit event `secret_released`, `doors: ["raw-secret-released"]`). That cannot be taken back once read. (CLI tokens with `hosts` + `env` are `http` resources, not `secret` resources.)
 
-- A browser runs only while needed. **Open** works only while an agent holds or asks for `browser:<site>` (the card links to it). The browser closes, ending the login, when no agent holds or asks for it, after 15 minutes without a command or live-view input, at its lifetime, when its setup changes, or when speaker stops.
-- Chromium runs as its own OS user behind `browser-broker.ts`, a small HTTP server on 127.0.0.1 that only holds a bearer token; speaker makes every check. Speaker needs `BROWSER_BROKER_URL` and `BROWSER_BROKER_TOKEN` (32 characters or more); without them opening a site names the fix. The Docker image starts the broker itself, with a token made at each start unless `.env` sets one.
-- Without Docker, run the broker as a separate user on speaker's machine: `sudo -u <browser user> env BROWSER_BROKER_PORT=3100 BROWSER_BROKER_TOKEN=<token> AGENT_BROWSER_EXECUTABLE_PATH=<chromium> node browser-broker.ts`, and give speaker `BROWSER_BROKER_URL=http://127.0.0.1:3100` and the same token. There any local process can reach Chromium's debugging and stream ports, so a logged-in session is open to every program on the machine: when other agents share it, use the container.
+## Groups and tiers
+
+_AI-drafted_
+
+- **`groups` in `config.json`:** Each group has a `description` (optional one-line text) and `items` (shorthands or structured JSON grants; groups cannot contain other groups). An agent asks for `group:<name>` and the owner sees every expanded item on one card with individual checkboxes. `GET /_speaker/catalog` lists a group only if the agent may ask for every item in it (so direct agents never see groups containing `site:`, `mcp:`, or `ext:`).
+- **`tiers` in `config.json`:** Maps `<resource>` or `<resource>.<action>` to `routine`, `notable`, or `sensitive` for card styling.
 
 ## Agents
 
 _AI-drafted_
 
-Agents start at `$SPEAKER_URL/` (or `/_speaker/help`), served without a token: `speaker-creds/SKILL.md`, covering setup (shell and non-shell), asking, folders and SSH, secrets, browser sites, MCP servers, narrow scopes, and errors. It names no service, group, target or share, and its commands use the address the caller used.
+Agents start at `$SPEAKER_URL/` (or `/_speaker/help`), served without a token as `speaker-creds/SKILL.md`. To install it as a skill in a harness (Claude Code shown), download the served copy with this speaker's address filled in: `mkdir -p ~/.claude/skills/speaker-creds && curl -s $SPEAKER_URL/_speaker/help > ~/.claude/skills/speaker-creds/SKILL.md`.
 
-To install it as a skill in a harness (Claude Code shown; other harnesses take the same folder), download the served copy, which has this speaker's address filled in: `mkdir -p ~/.claude/skills/speaker-creds && curl -s $SPEAKER_URL/_speaker/help > ~/.claude/skills/speaker-creds/SKILL.md`. Agents then use it whenever a task needs access they lack.
+Direct agents use standard HTTP/`curl` and client-hashed `tokenHash` rather than a custom CLI or server-minted bearer tokens, so any agent with a POSIX shell (`enroll.sh`) or SHA-256 in WASM, Python, JS, or PowerShell can enrol from `$SPEAKER_URL/` with zero install while keeping bearer tokens out of model transcripts.
 
-Direct agents use standard HTTP/`curl` and client-hashed `tokenHash` rather than a custom CLI or server-minted bearer tokens, so any agent with a POSIX shell (`enroll.sh`) or SHA-256 in WASM, Python, JS, or PowerShell can enrol from `$SPEAKER_URL/` with zero install while keeping bearer tokens out of model transcripts. Harnesses with declarative HTTP-only tools that cannot compute SHA-256 are not covered today.
+### Grant wire format
 
-| Item | Grants | Who may ask |
+Anywhere an agent, template, or group specifies capabilities (`want`, `groups.<name>.items`, `Speaker-Grant`), speaker accepts:
+
+- **Shorthand:** `<resource>.<action>` (`notes.read`, `notes.write`, `homelab.run`, `amazon.use`, `home_wifi.read`), `site:<host>`, `ext:<id>`, `mcp:<id>`, or `group:<name>`.
+- **Structured JSON:** `{ "resource": "gitlab", "action": "write", "project": "myorg/payments", "max": 40 }`. Reserved keys are `resource`, `action`, and optional positive integer `max` (call budget); all other keys validate against the resource's declared parameters (`atom`, `slug`, `host`, `set`, `argv`).
+
+| Item / grant | Grants | Who may ask |
 | --- | --- | --- |
-| `<service>.read`, `<service>.full` | reads, or everything (see Services); remote MCP servers are services too | any |
-| `ssh:<target>`, `folder:<share>[:rw]` | commands as the target's account; a share, read-only unless `:rw` | any |
-| `secret:<NAME>`, `browser:<site>` | the secret inserted for its hosts; a logged-in browser site | any |
-| `site:<host>`, `site:*.<domain>` | network access from the VM | sandboxed |
-| `mcp:<id>`, `ext:<id>` | an in-VM MCP server or Pi extension from bottle's catalog | sandboxed |
-| `group:<name>` | every item in the group | any, if it may ask for all of them |
+| `<id>.read`, `<id>.write` (`http`) | REST/MCP/proxy reads or writes, optionally narrowed by scope params and `max` | any |
+| `<target>.run` (`ssh`) | SSH command execution, optionally narrowed by `argv` and `max` | any |
+| `<share>.read`, `<share>.write` (`folder`) | SFTP share access, optionally narrowed by `subpath`, `exclude`, and `max` | any |
+| `<id>.read` (`secret`), `<id>.use` (`browser`) | Released plain secret; logged-in browser commands | any |
+| `site:<host>`, `site:*.<domain>` | Direct website egress from a VM | sandboxed |
+| `mcp:<id>`, `ext:<id>` | In-VM MCP server or Pi extension from `bottle/catalog.json` | sandboxed |
+| `group:<name>` | Every item in the group | any, if it may ask for all of them |
 
-- **Enrolment.** The agent makes a random token, keeps it in a user-only header file (`curl -H @file`, so it stays off command lines) and sends only its SHA-256, a label, an agent string and a first request. `enroll.sh` does this. Each request carries a one-sentence `reason`. Sandboxed agents are created by their sandbox host instead.
-- **Asking.** `POST /_speaker/requests` with `{"want":[…],"reason":"…","duration":"2h"}`, or just call a service with `Speaker-Wait`. `GET /_speaker/requests/<id>` watches a filed request. Posting the same items again joins the pending card. Durations: `30m`, `1h`, `2h` (default), `1d`, `30d`; the owner can also grant until revoked.
-- **Seeing where it stands.** `GET /_speaker/catalog` lists services, groups, secrets (name, hosts, variable, state), browser sites, the agent's grants (`applying` until a sandbox host reports one in force) with exact SSH and folder commands, and its requests.
-- **Errors** are JSON with `error`, `message`, and where useful `next` (the exact call to make, or "stop") and `tell_user` (one line with the approval link). An unknown name fails the whole request with 400 `invalid` before anything reaches the owner; an item that exists but cannot be delivered is `denied` at once and logged. Agent-facing text is written for a small model that follows steps literally.
-- **Denials.** After three denials of the same item to the same agent within 15 minutes, speaker answers `denied` with `retry_after` without asking, for 15 minutes.
+Subsumption (`grantCovers()`) compares actions in authority order (`write` covers `read`), parameters (`ANY` covers narrower values; `argv` `"*"` matches one slot; `set` `include` checks subset and `exclude` checks superset), and `max` call budgets.
+
+### Enrolment, asking, and self-limiting
+
+- **Enrolment:** The agent makes a random token, keeps it in `${XDG_STATE_HOME:-$HOME/.local/state}/speaker/header` (`curl -H @file`), and sends its SHA-256 hash, a label, an agent string, and an optional initial `want`. `enroll.sh` also downloads `ca.pem`, builds `ca-bundle.pem`, and writes `with-proxy`. Agents should send `Speaker-Agent: <task-id>` on calls so cards distinguish concurrent tasks. Sandboxed agents are created by their sandbox host instead.
+- **Explicit requests:** `POST /_speaker/requests` with `{"want":[…],"reason":"…","duration":"2h"}` (plus `sshKey` when asking for `ssh`/`folder`), optionally with `Speaker-Wait: <seconds>` (at most 120). `GET /_speaker/requests/<id>` checks status. Posting identical items joins the pending card. Durations: `30m`, `1h`, `2h` (default), `1d`, `30d` (the owner can also grant `permanent`).
+- **Intentional inline requests (`Speaker-Reason`):** Calling `$SPEAKER_URL/<resource>/<path>` or `/_speaker/browser/<id>` without a covering grant files a pending card **only** when the caller sends `Speaker-Reason: <one sentence>` (optionally paired with `Speaker-Grant` to request a narrower scope and `Speaker-Wait` to wait). Calls without `Speaker-Reason` immediately return `403 approval_required` with valid actions/params and never buzz the owner.
+- **Single-call self-limiting (`Speaker-Grant`):** On any HTTP call to `$SPEAKER_URL/<resource>/*`, an agent holding a wider grant can attach `Speaker-Grant: <shorthand or JSON>` (e.g. `Speaker-Grant: gitlab.read` or `{"resource":"gitlab","action":"read","project":"myorg/app"}`). Speaker verifies the held grant covers `Speaker-Grant` and evaluates that call under the narrower limit alone.
+- **Catalog and errors:** `GET /_speaker/catalog` lists available resources (their `actions`, `admissions`, `params`, held grants with `applying` until a sandbox host enforces them, placeholders, `with-proxy` / SSH / browser usage), groups, and requests. Standard errors return `{ error, message, next?, tell_user? }`. Scope refusals return structured `403` JSON (`{ error: "denied", held, failed, need?, hint? }`). Three denials of the same canonical grant key to the same agent within 15 minutes trigger a 15-minute `retry_after` lockout.
 
 ## The owner's side
 
 _AI-drafted_
 
-- **Agents, needs attention:** each request is a card naming the agent, its source address, "key" plus the first 8 characters of its token's fingerprint (two agents with the same name differ there), the reason and a duration. Every item has a checkbox, ticked by default; **Approve** grants what is ticked and denies the rest. Items that can change things (`.full`, `:rw`, `ssh:`) are tinted. Sandbox host registrations are cards too. Pending requests expire after 2 hours.
-- **Agents, current:** grants with **Extend** (one more span of the original length) and **Revoke**, SSH sessions with **End**, approved hosts, and per-agent counts (requests, granted, denied, refused, blocked; the last two turn red when non-zero). Counts reset on restart. The page updates as things change.
-- **Setup** edits services, secrets, groups, targets, shares, browser sites and the password. **Activity** shows recent audit lines.
-- Scripted form posts need an `Origin` header matching `PUBLIC_URL`; sign-in answers `303` with the session cookie. Sign-in allows 5 failures per 15 minutes, so do not retry blindly.
+- **Agents, needs attention (WYSIWYS cards):** Each request card names the agent, its source address, `key` + the first 8 characters of its token's fingerprint, the reason, and a duration. Every parameter declared by the resource renders explicitly (`project: myorg/payments`, or an amber `project: ANY` badge with an inline narrowing input box so the owner can narrow an overly broad ask on a phone in one tap before approving). When the agent already holds a narrower grant on the same resource, the card highlights the escalation diff (`action: read -> write`, `project: myorg/payments -> ANY`) and leaves `wider` items unticked by default. Sandbox host registrations appear as cards too. Pending requests expire after 2 hours.
+- **Agents, current:** Active grants with **Extend** (one more span of the original length) and **Revoke**, SSH sessions with **End**, approved hosts, and per-agent counts (`requests`, `granted`, `denied`, `refused`, `blocked`; the last two turn red when non-zero; counts reset on restart). Live updates arrive over SSE.
+- **Setup:** Unified **Resources** editor with a preset picker (`speaker/presets.json`), blank kind templates, JSON config editor, secret inputs, and per-kind actions (such as **Connect OAuth**); plus **Groups**, **SSH targets and shares** (key/host-key helpers), **Browser sites** (live **Open**/**View**/**Close**), and **Owner security**. **Activity** shows recent audit lines.
+- Scripted form posts need an `Origin` header matching `PUBLIC_URL`; sign-in answers `303` with the session cookie and allows 5 failures per 15 minutes.
 
 ### Owner API and the Herdr mod
 
-A JSON API under `/admin/api` serves the Herdr mod. It uses the same decide and revoke code and audit lines as the forms.
+A JSON API under `/admin/api` serves the Herdr mod using the same decision, revocation, and audit paths as the forms.
 
 | Route | Does |
 | --- | --- |
-| `POST /admin/api/signin` `{ "password" }` | `{ token, publicUrl }`; same check, rate limit and unlock as the form; the token lives in memory for 12 hours |
-| `GET /admin/api/pending` | `{ pending: [card] }`, the Inbox's cards: `{ id, subject, type: "agent" \| "host", who, reason, duration, durations, want, items: [{ item, kind, text, reach, warning?, risk? }], createdAt }` |
-| `GET /admin/api/active` | `{ grants: [{ id, who, item, expiresAt, text, reach, warning?, risk? }] }` |
+| `POST /admin/api/signin` `{ "password" }` | `{ token, publicUrl }`; same check, rate limit and unlock as the form; token lives in memory for 12 hours |
+| `GET /admin/api/pending` | `{ pending: [card] }` with `items` carrying `grant`, `label`, `params`, `escalates`, `wider`, `diff`, `warning`, `risk`, `tier` |
+| `GET /admin/api/active` | `{ grants: [{ id, key, kind, who, item, grant, label, readOnly, scopeLabel?, params, expiresAt, summary, reach, warning?, risk? }] }` |
 | `POST /admin/api/requests/<id>/approve` `{ "duration": "2h" }` | approves every pending item on the card (`204`) |
 | `POST /admin/api/requests/<id>/deny` | denies the card (`204`) |
 | `POST /admin/api/grants/<id>/revoke` | ends the grant (`204`) |
 
-Every route but sign-in takes only `Authorization: Bearer <token>`; the cookie is never accepted there and the token never as the cookie. Finer decisions (unticking items, Extend, Setup) stay in `/admin`.
+Every route except sign-in takes only `Authorization: Bearer <token>`. Finer decisions (unticking items, inline narrowing, Extend, Setup) stay in `/admin`.
 
 **Installing the mod.** From the repository root: `mise run herdr:build` (`main.js` is built, not committed), then `ln -s "$PWD/herdr/mods/speaker" ~/.config/herdr-app/mods/speaker`, then `herdr-app check ~/.config/herdr-app/mods/speaker` (source is `herdr/mods/speaker/main.ts`). The mod docks nowhere by itself (`"place": "none"`). Copy `herdr/layouts/main-speaker.json` (Herdr's `main` plus a Speaker section under Agents in the sidebar) to `~/.config/herdr-app/layouts/`, or add `{"id":"speaker","type":"block","size":{"weight":0.6},"min":70,"content":{"mod":"speaker","props":{"part":"side"}}}` to the `sidebar-lists` column of another layout. For a key, add `"global": { "alt-s": "speaker.open" }` to `~/.config/herdr-app/keys.json`; the command palette has Speaker: approvals, new agent and sign in. In the inbox's Connections enter speaker's URL (a tailnet address that skips a reverse proxy's login works), bottle's control URL and, when bottle runs on another Herdr machine, that machine's name; then sign in.
 
-**Using it.** The sidebar section shows the waiting count (also on the Dock icon) and one row per bottle agent; a click opens the inbox window. It holds each card with **Approve · duration** (`a`), **Deny** (`d`) and **Items…** (always speaker's `PUBLIC_URL`, since `/admin` refuses sign-ins from other addresses); bottle's open agents (**Join**, **Stop and archive**, **Open in web**) with their live grants; last five finished ones (**Open archive**); and **New agent** (`n`: a prompt, extra folders as share names, a template and a model; runs `bottle run -d`). Per-grant Extend and Revoke stay in `/admin`. Polling pauses while Herdr is hidden or the inbox is open. The token lives in the mod's memory and, to survive restarts of Herdr within its 12 hours, in the macOS Keychain (service `speaker-herdr`, passed to `security` on its command line) or, on Windows, as a DPAPI blob in `speaker.token` under Herdr's config folder; other platforms keep it in memory only. It is deleted on a 401 or a changed speaker URL. `~/.config/herdr-app/speaker.log` holds the last 300 calls (address, status, error line; never a password, token or body).
+**Using it.** The sidebar section shows the waiting count (also on the Dock icon) and one row per bottle agent; a click opens the inbox window. It renders every `ResourceKind` dynamically (mapping `http` to `service` and `site` to `web`), shows `scopeLabel` tags and escalation diffs, and holds **Approve · duration** (`a`), **Deny** (`d`), and **Items…** (opening `PUBLIC_URL/admin#request-<id>`); bottle's open agents (**Join**, **Stop and archive**, **Open in web**) with live grants; last five finished ones (**Open archive**); and **New agent** (`n`: prompt, extra folders as share names, template, and model; runs `bottle run -d`). Per-grant Extend and Revoke stay in `/admin`. Polling pauses while Herdr is hidden or the inbox is open. The token lives in memory and, within its 12 hours, in the macOS Keychain (`speaker-herdr`) or a Windows DPAPI blob (`speaker.token`). `~/.config/herdr-app/speaker.log` holds the last 300 calls (never a password, token, or body).
 
 ## Security model and design
 
 _AI-drafted_
 
-**Principles.** The owner grants everything: no agent, rule or timer creates or lengthens access, except reads of services the owner marked open. Agents never hold the owner's keys. Agents ask for the minimum, with a reason; groups make review easier, not access wider. One call should be enough: missing access waits for the owner, and every failure says what to do next. Limits are enforced by speaker or the sandbox host, not by configuration on each target. Only settings, encrypted keys and the append-only log (never keys or request bodies) reach disk; agents, grants, requests, sessions and counts live in memory, and after a restart agents ask again.
+**Principles.** The owner grants everything: no agent, rule or timer creates or lengthens access, except reads of `http` resources the owner marked `readPolicy: "open"`. Agents never hold the owner's keys. Agents ask for the minimum, with a reason; groups make review easier, not access wider. One call should be enough when `Speaker-Reason` and `Speaker-Wait` are provided, and failures say what to do next (`403` scope refusals name `held`, `failed`, `need`, and `hint`). Limits are enforced by speaker or the sandbox host, not by configuration on each target. Only settings, encrypted credentials and the append-only log (never keys or request bodies) reach disk; agents, grants, requests, sessions and counts live in memory, and after a restart agents ask again.
 
-**Keys.** All values (service keys, secrets, speaker's SSH key, the proxy certificate authority) are sealed with one random data key (AES-256-GCM), wrapped by a key derived from the owner password (scrypt); no password hash is stored. Speaker starts **locked**: until the owner sets a password and signs in, agent, sandbox-host, proxy and certificate calls answer `503 locked` and `/admin` shows only sign-in. Values exist in clear only in memory. A copied disk or backup reveals none; a takeover of the running process can, which is why grants stay short and target accounts limited. Changing the password re-wraps the data key. A forgotten password means deleting `store.json` and entering every key again (and re-adding speaker's SSH key on targets); `config.json` holds no values and can be shared.
+**Keys.** All values (`credentials` for `http` tokens/keys, OAuth `clientSecret` & `refreshToken`, `github_app` `privateKeyPem`, `secret` values, speaker's SSH key, the proxy CA) are sealed with one random data key (AES-256-GCM), wrapped by a key derived from the owner password (scrypt); no password hash is stored. Speaker starts **locked**: until the owner sets a password and signs in, agent, sandbox-host, proxy and certificate calls answer `503 locked` and `/admin` shows only sign-in. Values exist in clear only in memory. A copied disk or backup reveals none; a takeover of the running process can, which is why grants stay short and target accounts limited. Changing the password re-wraps the data key. A forgotten password means deleting `store.json` and entering every key again (and re-adding speaker's SSH key on targets); `config.json` holds no secret values and can be shared.
 
 **Tokens and addresses.** Agent and sandbox-host tokens are random, stored as SHA-256 hashes and bound to the address they enrolled or registered from (the socket address, or the last `X-Forwarded-For` entry when the peer is `TRUSTED_PROXY`). Enrolment is unauthenticated but rate limited (20 per 15 minutes in total) and refuses malformed hashes and the empty token's hash. An agent stays valid while it holds a grant or called in the last 7 days. **Revoke agent** ends its token and grants; the token then answers `denied` ("stop"), and asking again takes a new token that reaches the owner as a new agent. On one laptop every local client shares one address, so binding protects against accidents and keeps a record, not against a hostile agent running as the owner.
 
 **Approval.** Only `/admin`, behind the owner's sign-in (HttpOnly, SameSite=Strict session cookie, Secure over HTTPS) with same-origin checks (Fetch Metadata, or an `Origin` matching `PUBLIC_URL`); do not disable them or add wildcard origins. Network identity such as a tailnet login is never accepted as the owner, because agents on the owner's machines share it. Plain HTTP from another machine works, with a warning on the sign-in page. Card details from the agent are shown as claims; the source address and fingerprint are speaker's own. A direct agent running as the owner's user on the Herdr machine could read the mod's stored token.
 
-**Grants and lifecycles.** Approvals, requests, grants and hosts each follow one transition table (`lifecycle.ts`). A grant exists only while in force; ending it ends any session or mount it allowed. After any Setup change, a pending or granted approval whose item is gone ends, and so does a grant whose reach grew beyond what the card showed: what approving opens (a secret's hosts, a service's URL and read paths, a target's account, a share's path) is stored with the grant. A speaker restart ends every grant, request and session.
+**Grants and lifecycles.** Approvals, requests, grants and hosts each follow one transition table (`lifecycle.ts`). A grant exists only while in force; ending it ends any session or mount it allowed (and revokes minted `github_app` installation tokens). After any Setup change, `reconcile()` ends any pending or granted approval whose resource is gone or whose reach grew beyond what the card showed (what approving opens is stored with the grant). A speaker restart ends every grant, request and session.
 
-**Sandbox hosts.** A host (bottle) registers unauthenticated, which only adds a pending card, and the owner approves it. Approving removes any older host with the same name and address, with its tokens and agents. Speaker keeps the host record but not its approval, so after a restart every host is a card again; bottle stops if it is not re-approved within 5 minutes. Per run the host creates an agent (the template's items become its first request), and speaker binds the agent's token to the host's address. The host holds a WebSocket, receives every grant and revocation, applies it in the VM and reports what is in force; silent for 30 seconds, it drops its agents' grants. An extension's sites end with the extension's grant unless the agent asked for them itself.
+**Sandbox hosts.** A host (`bottle`) registers unauthenticated, which only adds a pending card, and the owner approves it. Approving removes any older host with the same name and address, with its tokens and agents. Speaker keeps the host record but not its approval, so after a restart every host is a card again; `bottle` stops if it is not re-approved within 5 minutes. Per run the host creates an agent (the template's items become its first request), and speaker binds the agent's token to the host's address. The host holds a WebSocket, receives every grant and revocation (`proxyHosts` for `http` proxy hosts, `site`, `folder`, `mcp`, `ext`), applies it in the VM and reports what is in force; silent for 30 seconds, it drops its agents' grants. An extension's sites end with the extension's grant unless the agent asked for them itself.
 
-**What agents can see.** Anyone who can reach speaker can enrol, so lists shown to agents are shown to the whole network. Services needing a grant are listed; open services are not. Groups are listed with their items (folders and targets only as a count). Every secret is listed by name, hosts and variable: names reveal little, and the agent only ever holds a placeholder. Folders and SSH targets are never listed; names come from the owner or the task. Sandboxed agents also see the host's in-VM MCP servers and extensions.
+**What agents can see.** Anyone who can reach speaker can enrol, so lists shown to agents are shown to the whole network. Listed resources (`http`, `secret`, `browser`) whose admission is not `never`/`unavailable` are shown; `ssh` and `folder` resources are never listed (names come from the owner or the task, and groups show only counts for hidden kinds). For `http` resources with `hosts` + `env`, agents only ever receive ephemeral per-grant `spk_` placeholders. Sandboxed agents also see the host's in-VM MCP servers and extensions.
 
-**Proxy boundary.** Speaker keeps each request on the service's origin and under its base path. Before adding the credential it strips caller credentials, cookies, proxy identity and hop-by-hop headers. It streams replies, returns upstream redirects without following them, and redacts a key embedded in an upstream URL from replies and logs. It checks read or full access per call. Speaker checks path, method, MCP tool and argument, and JSON body field conditions when a grant names them; it never filters responses.
+**Proxy boundary.** Speaker keeps each reverse-proxied request on the resource's origin and under its base path. Before adding the credential it strips caller credentials, cookies, proxy identity, hop-by-hop headers, and method-override headers. It streams replies, returns upstream redirects without following them, and redacts a `path` credential from replies and logs. It checks read/write, `policy`, `ambientRead`, `targets`, and scope parameters on every call, and logs active `doors` when a protocol leaves uninspected surfaces (such as opaque `git push` packfiles or arbitrary SSH shells); it never filters response bodies.
 
-**Limits.** Speaker cannot stop an agent misusing access it was granted, and revocation cannot undo completed operations or reliably cancel a request already forwarded. An agent with its own upstream credentials or a local vault mount bypasses speaker; remove those routes if speaker must control all access. Hence short grants, least-privilege upstream tokens, limited target accounts, everything logged and one-click revoke.
+**Limits.** Speaker cannot stop an agent misusing access it was granted, and revocation cannot undo completed operations or reliably cancel a request already forwarded. Under `http` body/query conditions, speaker checks its own JSON/query parse and forwards the original bytes, so an upstream that interprets duplicate JSON keys, key case, or repeated query keys differently can see something else. On `folder` shares, a change by another process between SFTP check and operation could escape the share. An agent with its own upstream credentials or a local vault mount bypasses speaker; remove those routes if speaker must control all access. Hence short grants, least-privilege upstream tokens, limited target accounts, everything logged and one-click revoke.
 
 ## Future work
 
 - **Standing template approvals:** letting the owner approve the next N identical launches of a bottle template on one card is deferred.
+- **Delegated subagent tokens:** `POST /_speaker/delegate` and `DELETE /_speaker/agents/self` for subagent token attenuation and linear call-budget refunding are parked until wired to `bottle`'s `pi-subagents` caller.

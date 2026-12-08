@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { serve } from '@hono/node-server'
 import { WebSocketServer } from 'ws'
+import type { CardParamView, GrantInput, GrantSpec } from '../kinds/types.ts'
 import { createApp, readConfig } from '../server.ts'
 
 export const ownerPassword = 'owner-password-for-tests'
@@ -24,6 +25,37 @@ export const freePort = async () => {
 }
 
 export type Fixture = Awaited<ReturnType<typeof start>>
+
+export type CardItemView = {
+  key: string
+  item: string
+  kind: string
+  title: string
+  summary: string
+  params: CardParamView[]
+  escalates?: { fromAction: string; toAction: string }
+  wider: boolean
+  tier: string
+  warning?: string
+  diff?: string
+  grant: GrantSpec
+}
+
+export type Card = {
+  id: string
+  as?: string
+  items: CardItemView[]
+}
+
+export type ActiveGrant = {
+  id: string
+  key: string
+  kind: string
+  item: string
+  grant: GrantSpec
+  reach: string[]
+  tier?: string
+}
 
 // Speaker in-process on a temp data folder (pass `dir` to restart on an existing one), a fake upstream that records
 // what reaches it, and the owner and agent roles speaking HTTP the way the pages and agents do.
@@ -99,21 +131,26 @@ export async function start(t: TestContext, { dir, env = {} }: { dir?: string; e
     }
     return (await call(`/admin/api${path}`, { headers: { authorization: `Bearer ${token}` } })).json()
   }
-  type Card = { id: string; as?: string; items: { item: string; wider?: boolean }[] }
   const cards = async () => ((await api('/pending')) as { pending: Card[] }).pending
-  const grants = async () => ((await api('/active')) as { grants: { id: string; item: string }[] }).grants
-  // Taps Approve (all items the card shows, or only `only`) or Deny on a card.
-  const decide = async (id: string, decision: 'approve' | 'deny', only?: string[]) => {
-    const shown = (await cards()).find((c) => c.id === id)?.items.map((i) => i.item) ?? []
+  const grants = async () => ((await api('/active')) as { grants: ActiveGrant[] }).grants
+  // Taps Approve (all items the card shows, or only `only`, with optional inline narrowing) or Deny on a card.
+  const decide = async (
+    id: string,
+    decision: 'approve' | 'deny',
+    only?: string[],
+    extra: Record<string, string | string[]> = {},
+  ) => {
+    const shown = (await cards()).find((c) => c.id === id)?.items.map((i) => i.key) ?? []
     const response = await form(`/requests/${id}/${decision}`, {
       duration: '1h',
       items: decision === 'deny' ? [] : (only ?? shown),
       shown,
+      ...extra,
     })
     assert.equal(response.status, 303)
   }
   const revoke = async (item: string) => {
-    const grant = (await grants()).find((g) => g.item === item)
+    const grant = (await grants()).find((g) => g.item === item || g.key === item)
     assert.ok(grant, `${item} is granted`)
     assert.equal((await form('/grants/revoke', { id: grant.id })).status, 303)
   }
@@ -122,15 +159,25 @@ export async function start(t: TestContext, { dir, env = {} }: { dir?: string; e
       .split('\n')
       .filter(Boolean)
       .map((line) => JSON.parse(line) as Record<string, unknown>)
-  const saveService = (id: string, fields: Record<string, string> = {}) =>
-    form('/services/save', {
+  const saveResource = (id: string, config: Record<string, unknown>, secrets?: Record<string, string>) =>
+    form('/resources/save', {
       id,
-      baseUrl: `${upstreamUrl}/base`,
-      authType: 'bearer',
-      read: 'ask',
-      write: 'ask',
-      ...fields,
+      config: JSON.stringify(config),
+      ...Object.fromEntries(Object.entries(secrets ?? {}).map(([k, v]) => [`secret.${k}`, v])),
     })
+  const saveHttp = (id: string, fields: Record<string, unknown> = {}, secret?: string) =>
+    saveResource(
+      id,
+      {
+        kind: 'http',
+        baseUrl: `${upstreamUrl}/base`,
+        auth: { type: 'bearer' },
+        readPolicy: 'ask',
+        writePolicy: 'ask',
+        ...fields,
+      },
+      secret !== undefined ? { token: secret } : undefined,
+    )
 
   // A direct agent: enrols with its token's hash, asks, and calls through the proxy.
   const enrol = async (name = 'agent', headers: Record<string, string> = {}, extra: object = {}) => {
@@ -144,7 +191,7 @@ export async function start(t: TestContext, { dir, env = {} }: { dir?: string; e
     const { id } = (await enrolled.json()) as { id: string }
     const as = (path: string, init: RequestInit = {}, more: Record<string, string> = {}) =>
       call(path, { ...init, headers: { ...bearer, ...more } })
-    const ask = async (want: string[]) => {
+    const ask = async (want: GrantInput[]) => {
       const reply = await as('/_speaker/requests', json({ want, reason: 'test', duration: '1h' }))
       assert.equal(reply.status, 202)
       return ((await reply.json()) as { id: string }).id
@@ -171,7 +218,8 @@ export async function start(t: TestContext, { dir, env = {} }: { dir?: string; e
     decide,
     revoke,
     audit,
-    saveService,
+    saveResource,
+    saveHttp,
     enrol,
   }
 }

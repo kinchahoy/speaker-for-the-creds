@@ -52,15 +52,15 @@ example.com  site    use it directly
 
 -----
 
-notes.full: Notes.
-secret:TOKEN: a token for example.com
-secret:KEY: a value you read yourself
+notes.write: Notes.
+TOKEN.read or TOKEN.write: a token for example.com
+KEY.read: a value you read yourself
 site:<hostname>: HTTPS/HTTP access to a host (or *.domain)
-folder:<share> or folder:<share>:rw: mount a named shared folder at /input/<share> or /space/<share>
-ssh:<target>: run commands on a named SSH host
+<share>.read or <share>.write: mount a named shared folder at /input/<share> or /space/<share>
+<target>.run: run commands on a named SSH host
 
 -----
 
 Granted: site:example.com. Requests to example.com now go through.
 Granted: notes.read. Call it with: speaker notes/<path>
-Denied: notes.full.
+Denied: notes.write.

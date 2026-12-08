@@ -8,7 +8,7 @@ import { validator } from "hono/validator";
 import { z } from "zod";
 import { reconcile } from "./sandbox.ts";
 import { bottleHome, configPathFromEnv, loadConfig, modelSwitcher, modules, type Config } from "./config.ts";
-import { errorBody } from "../../speaker/items.ts";
+import { errorBody } from "../../speaker/grants.ts";
 import { codes, StatusError } from "./grants.ts";
 import { loadCatalog } from "./pi.ts";
 import { readHostToken } from "./speaker.ts";

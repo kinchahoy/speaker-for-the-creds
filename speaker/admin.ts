@@ -9,22 +9,17 @@ import { rateLimiter } from 'hono-rate-limiter'
 import { z } from 'zod'
 import {
   agentError,
-  browserSiteSchema,
   type Core,
   decisionSchema,
   groupDescriptionSchema,
   groupItemsSchema,
   idSchema,
-  serviceIdSchema,
   newPasswordSchema,
-  ownerSecretSchema,
-  secretSetupSchema,
-  serviceSchema,
-  within,
-  urlSchema,
   type View,
 } from './core.ts'
-import { kindPrefixes } from './items.ts'
+import type { CardItem } from './engine.ts'
+import { formatScopeLabel, validateParam } from './grants.ts'
+import type { GrantInput, GrantSpec, ParamSpec } from './kinds/types.ts'
 import { pushSubscriptionSchema } from './push.ts'
 import { WrongPassword } from './store.ts'
 import { agents, browserPage, icons, layout, log, setPasswordPage, setup, signInPage } from './ui.ts'
@@ -34,6 +29,48 @@ const textLines = (text = '') =>
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
+
+const chipLabel = (grant: GrantSpec) =>
+  grant.resource === 'site' && typeof grant.params.host === 'string'
+    ? grant.params.host.replace(/^\*\./, '')
+    : ['ext', 'mcp', 'host'].includes(grant.resource) && typeof grant.params.id === 'string'
+      ? grant.params.id
+      : grant.resource
+
+const fmtVal = (v: string | string[] | undefined) => (v === undefined ? 'ANY' : Array.isArray(v) ? v.join(', ') : v)
+
+const cardDiff = (item: CardItem) => {
+  const parts = [
+    ...(item.escalates ? [`action: ${item.escalates.fromAction} -> ${item.escalates.toAction}`] : []),
+    ...item.params.filter((p) => p.was !== undefined).map((p) => `${p.name}: ${fmtVal(p.was)} -> ${fmtVal(p.value)}`),
+  ]
+  return parts.length ? parts.join('; ') : undefined
+}
+
+const parseNarrowValue = (type: ParamSpec['type'], raw: string): string | string[] => {
+  if (type === 'set') return raw.split(/[\s,]+/).filter(Boolean)
+  if (type === 'argv') {
+    if (raw.startsWith('[') && raw.endsWith(']')) {
+      try {
+        const parsed = JSON.parse(raw) as unknown
+        if (Array.isArray(parsed)) return parsed.map(String)
+      } catch {
+        // Fall through to whitespace splitting.
+      }
+    }
+    return raw.split(/\s+/).filter(Boolean)
+  }
+  return raw
+}
+
+const parseGroupLine = (line: string): GrantInput => {
+  if (!line.startsWith('{')) return line
+  try {
+    return JSON.parse(line) as GrantInput
+  } catch {
+    throw new HTTPException(400, { message: `Invalid JSON grant line: ${line}` })
+  }
+}
 
 // Hono 5.0.0 declares this through a path that does not resolve, so declare it here.
 declare module 'hono' {
@@ -237,21 +274,64 @@ self.addEventListener('notificationclick', (e) => {
       off()
     })
   admin.get('/api/events', events)
-  admin.get('/api/pending', (c) => c.json({ pending: core.engine.cards() }))
-  admin.get('/api/active', (c) =>
+  admin.get('/api/pending', (c) =>
     c.json({
-      grants: core.engine.grants().map((g) => ({
-        id: g.id,
-        kind: g.kind,
-        subject: g.subject,
-        who: core.engine.whoOf(g),
-        item: g.item,
-        expiresAt: g.expiresAt,
-        grantedMs: g.grantedMs,
-        ...core.engine.describe(g),
+      pending: core.engine.cards().map((card) => ({
+        ...card,
+        items: card.items.map((item) => {
+          const diff = cardDiff(item)
+          return {
+            ...item,
+            label: chipLabel(item.grant),
+            ...(diff
+              ? {
+                  diff,
+                  warning:
+                    item.warning === 'wider than held'
+                      ? `wider than held (${diff})`
+                      : item.warning
+                        ? `${item.warning} (${diff})`
+                        : diff,
+                }
+              : {}),
+          }
+        }),
       })),
     }),
   )
+  admin.get('/api/active', (c) => {
+    const compiled = core.compiledResources()
+    return c.json({
+      grants: core.engine.grants().map((g) => {
+        const res = compiled[g.grant.resource]
+        const scopeLabel = formatScopeLabel(g.grant)
+        return {
+          id: g.id,
+          key: g.key,
+          kind: g.kind,
+          subject: g.subject,
+          who: core.engine.whoOf(g),
+          item: g.item,
+          grant: g.grant,
+          label: chipLabel(g.grant),
+          readOnly: (g.kind === 'http' || g.kind === 'folder') && g.grant.action === 'read',
+          ...(scopeLabel ? { scopeLabel } : {}),
+          params: res
+            ? Object.entries(res.params).map(([name, spec]) => ({
+                name,
+                type: spec.type,
+                ...(g.grant.params[name] !== undefined ? { value: g.grant.params[name] } : {}),
+                ...(spec.example !== undefined ? { example: spec.example } : {}),
+              }))
+            : [],
+          wider: false,
+          expiresAt: g.expiresAt,
+          grantedMs: g.grantedMs,
+          ...core.engine.describe(g),
+        }
+      }),
+    })
+  })
   const pendingOf = (id: string) => {
     const request = core.engine.requests.get(id)
     return request ? core.engine.outcomeOf(request).pending : []
@@ -261,7 +341,8 @@ self.addEventListener('notificationclick', (e) => {
     items: string[],
     shown: string[],
     duration: z.infer<typeof decisionSchema.shape.duration> = '2h',
-  ) => core.engine.decide(id, items, shown, duration)
+    overrides?: Map<string, GrantSpec>,
+  ) => core.engine.decide(id, items, shown, duration, overrides)
   admin.post('/api/requests/:id/approve', async (c) => {
     const { duration } = decisionSchema.pick({ duration: true }).parse(await c.req.json())
     const items = pendingOf(c.req.param('id'))
@@ -297,7 +378,8 @@ self.addEventListener('notificationclick', (e) => {
   })
   admin.get('/log', async (c) => {
     const query = c.req.query()
-    const { grant, agent, service, target, share } = query
+    const { grant, agent, resource, service, target, share } = query
+    const resFilter = resource ?? service
     const text = query.q?.trim().toLowerCase()
     const matches = (await core.readLog()).filter(
       (e) =>
@@ -306,9 +388,11 @@ self.addEventListener('notificationclick', (e) => {
         (!agent || e.agent === agent) &&
         (!target || e.target === target) &&
         (!share || e.share === share) &&
-        (!service ||
-          e.service === service ||
-          (Array.isArray(e.items) && e.items.some((i) => String(i).startsWith(`${service}.`)))),
+        (!resFilter ||
+          e.resource === resFilter ||
+          e.service === resFilter ||
+          (Array.isArray(e.items) &&
+            e.items.some((i) => String(i).startsWith(`${resFilter}.`) || String(i).includes(`:${resFilter}`)))),
     )
     const now = core.view(),
       ssh = core.jump.setup()
@@ -320,7 +404,7 @@ self.addEventListener('notificationclick', (e) => {
         log(matches.slice(0, 500), matches.length, query, {
           agent: now.agents.map((a) => [a.id, a.title ? `${a.label} · ${a.title}` : a.label]),
           grant: now.grants.map((g) => [g.id, `${g.label} · ${g.item}`]),
-          service: ids(core.services),
+          resource: ids(core.resources()),
           target: ids(ssh.targets),
           share: ids(ssh.shares),
         }),
@@ -328,23 +412,27 @@ self.addEventListener('notificationclick', (e) => {
       ),
     )
   })
-  const panel = (view: View) => agents(view, core.groups, new Set(core.connections.keys()), core.services)
+  const panel = (view: View) => agents(view, core.groups, new Set(core.connections.keys()), core.resources())
   admin.get('/', (c) => {
     const section = c.req.query('section') ?? 'agents'
     const nonce = c.get('secureHeadersNonce')
-    if (section === 'services' || section === 'groups') {
+    if (section === 'services' || section === 'groups' || section === 'resources' || section === 'setup') {
+      const resources = core.resources()
       const data = {
-        services: core.services,
-        keyed: new Set(Object.keys(core.services).filter((id) => core.credentialOf(id) !== undefined)),
-        owned: core.ownerConfig.secrets,
+        resources,
+        compiled: core.compiledResources(),
+        kinds: core.kinds,
+        presets: core.presets,
+        secretsOf: core.secretsOf,
         groups: core.groups,
         ssh: core.jump.setup(c.req.query('sshNote')),
-        browsers: core.ownerConfig.browsers,
         live: Object.fromEntries(
-          Object.keys(core.ownerConfig.browsers).flatMap((site) => {
-            const until = core.browser.until(site)
-            return until ? [[site, until]] : []
-          }),
+          Object.entries(resources)
+            .filter(([, r]) => r.kind === 'browser')
+            .flatMap(([site]) => {
+              const until = core.browser.until(site)
+              return until ? [[site, until]] : []
+            }),
         ),
         brokerReady: core.browser.ready,
         error: c.req.query('error'),
@@ -390,115 +478,44 @@ self.addEventListener('notificationclick', (e) => {
       return c.redirect(`/admin?section=${section}&error=${encodeURIComponent(msg)}${hash ? `#${hash}` : ''}`, 303)
     }
   }
+  const asBadRequest = async <T>(fn: () => Promise<T> | T): Promise<T> => {
+    try {
+      return await fn()
+    } catch (err) {
+      if (err instanceof z.ZodError || err instanceof HTTPException) throw err
+      throw new HTTPException(400, { message: (err as Error).message })
+    }
+  }
   admin.post(
-    '/services/save',
-    save('services#setup-services', async (c) => {
-      const input = z
-        .object({
-          id: serviceIdSchema,
-          // A pasted URL after a typed scheme ("https:/https://…") is a valid URL with host "https"; refuse it here only, so a
-          // stored one does not stop speaker from starting.
-          baseUrl: z
-            .url('Use an HTTP(S) URL without credentials, query, or fragment')
-            .pipe(urlSchema)
-            .pipe(z.url({ hostname: /^(?!https?$)/, error: 'Write the URL once, starting with https:// or http://' })),
-          authType: z.enum(['none', 'bearer', 'header', 'basic', 'path']),
-          headerName: z.string().optional(),
-          secret: z.string().optional(),
-          notes: z.string().optional(),
-          read: serviceSchema.shape.read,
-          write: serviceSchema.shape.write,
-          readPaths: z.string().optional().transform(textLines),
-          mcp: z.literal('on').optional(),
-        })
-        .superRefine(({ secret, authType }, ctx) => {
-          if (secret && /[\r\n]/.test(secret))
-            ctx.addIssue({ code: 'custom', message: 'Credential must be a single line' })
-          if (secret && authType === 'path' && !/^[A-Za-z0-9._~-]+$/.test(secret))
-            ctx.addIssue({ code: 'custom', message: 'A path credential must be one URL path segment' })
-        })
-        .parse(await fields(c))
-      // A scope `parent:name` uses the key (and authentication) of its parent, which must hold its own key and be wider.
-      const parent = input.id.includes(':') ? input.id.split(':')[0] : undefined
-      const wider = parent ? core.services[parent] : undefined
-      if (
-        parent &&
-        !(
-          wider &&
-          wider.auth.type !== 'none' &&
-          wider.auth.secret === parent &&
-          !kindPrefixes.includes(parent) &&
-          within(input.baseUrl, wider.baseUrl)
-        )
-      )
-        throw new HTTPException(400, {
-          message: `A scope ${input.id} needs ${parent} to hold its own key, and an address on the same site and under ${parent}'s address`,
-        })
-      const service = serviceSchema.parse({
-        baseUrl: input.baseUrl,
-        notes: input.notes?.trim() || undefined,
-        auth:
-          wider && parent
-            ? { ...wider.auth, secret: parent }
-            : { type: input.authType, secret: input.id, headerName: input.headerName },
-        read: input.read,
-        write: input.write,
-        readPaths: input.readPaths.length ? input.readPaths : undefined,
-        mcp: input.mcp ? true : undefined,
-      })
-      if (input.secret && !parent) {
-        core.unlocked().vault.services[input.id] = input.secret
-        await core.unlocked().save()
-      }
-      if ((input.authType === 'none' || parent) && Object.hasOwn(core.unlocked().vault.services, input.id)) {
-        delete core.unlocked().vault.services[input.id]
-        await core.unlocked().save()
-      }
-      core.services[input.id] = service
-      core.mcpTools.delete(input.id)
-      await core.saveConfig()
-      core.audit('service_saved', { service: input.id })
-      core.engine.reconcile()
-    }),
-  )
-  admin.post(
-    '/secrets/save',
-    save('services#setup-secrets', async (c) => {
-      const input = ownerSecretSchema.parse(await fields(c))
-      const { vault } = core.unlocked()
-      const value = input.value || vault.secrets[input.name]
-      if (!value) throw new HTTPException(400, { message: 'A new secret needs a value' })
-      const setup = secretSetupSchema.parse(input.release ? { release: true } : { hosts: input.hosts, env: input.env })
-      // Inserted to released needs the value typed again, so one click never hands over a token speaker only inserts.
-      const before = core.ownerConfig.secrets[input.name]
-      if ('release' in setup && !input.value && before && !('release' in before))
-        throw new HTTPException(400, { message: 'Type the value again to release a secret that is inserted today' })
-      vault.secrets[input.name] = value
-      core.ownerConfig.secrets[input.name] = setup
-      await core.unlocked().save()
-      await core.saveConfig()
-      core.audit('secret_saved', { secret: input.name })
-      // Grants read the hosts live, so a newly allowed host would quietly widen every grant already given: reconcile
-      // ends them (their reach grew).
-      core.engine.reconcile()
-    }),
-  )
-  admin.post(
-    '/browsers/save',
-    save('services#setup-browsers', async (c) => {
+    '/resources/save',
+    save('services#setup-resources', async (c) => {
       const form = await fields(c)
-      const name = idSchema.parse(form.name)
-      const site = browserSiteSchema.parse({
-        startUrl: z.url('Use an HTTP(S) URL without credentials, query, or fragment').parse(form.startUrl),
-        domains: String(form.domains ?? '')
-          .split(/[\s,]+/)
-          .filter(Boolean),
-      })
-      core.ownerConfig.browsers[name] = site
-      await core.saveConfig()
-      core.audit('browser_saved', { site: name })
-      // A wider domain list ends the grants already given; a live session with the old setup closes at the next sweep.
-      core.engine.reconcile()
+      const id = idSchema.parse(form.id)
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(String(form.config ?? ''))
+      } catch {
+        throw new HTTPException(400, { message: 'Config must be valid JSON' })
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+        throw new HTTPException(400, { message: 'Config must be a JSON object' })
+      const cfg = parsed as Record<string, unknown>
+      const credId = typeof cfg.credential === 'string' ? cfg.credential : id
+      const patch: Record<string, string> = {}
+      for (const [k, v] of Object.entries(form)) {
+        if (!k.startsWith('secret.')) continue
+        const raw = Array.isArray(v) ? v[0] : v
+        if (typeof raw === 'string' && raw.trim() !== '') patch[k.slice('secret.'.length)] = raw.trim()
+      }
+      const secretsPatch = Object.keys(patch).length ? { ...core.secretsOf(credId), ...patch } : undefined
+      await asBadRequest(() => core.saveResource(id, cfg, secretsPatch))
+    }),
+  )
+  admin.post(
+    '/resources/delete',
+    save('services#setup-resources', async (c) => {
+      const id = idSchema.parse((await fields(c)).id)
+      await asBadRequest(() => core.deleteResource(id))
     }),
   )
   admin.get('/browser/:site', (c) => {
@@ -531,40 +548,28 @@ self.addEventListener('notificationclick', (e) => {
   admin.post(
     '/groups/save',
     save('groups#groups', async (c) => {
-      const { id, description, items } = z
-        .object({
-          id: idSchema,
-          description: groupDescriptionSchema.default(''),
-          items: z.string().transform(textLines).pipe(groupItemsSchema.min(1, 'List at least one item, one per line.')),
-        })
-        .parse(await fields(c))
+      const form = await fields(c)
+      const id = idSchema.parse(form.id)
+      const description = groupDescriptionSchema.parse(form.description ?? '')
+      const rawLines = textLines(typeof form.items === 'string' ? form.items : '')
+      const items = groupItemsSchema.min(1, 'List at least one item, one per line.').parse(rawLines.map(parseGroupLine))
+      await asBadRequest(() => {
+        core.parseWants(items)
+        return undefined
+      })
       core.groups[id] = { ...(description ? { description } : {}), items }
       await core.saveConfig()
       core.audit('group_saved', { group: id })
     }),
   )
-  // Delete forms: [config record, form field, its schema, audit field, vault record holding its value, Setup anchor]
-  const deletes = [
-    ['services', 'id', serviceIdSchema, 'service', 'services', 'services'],
-    ['secrets', 'name', ownerSecretSchema.shape.name, 'secret', 'secrets', 'services'],
-    ['browsers', 'name', idSchema, 'site', undefined, 'services#setup-browsers'],
-    ['groups', 'id', idSchema, 'group', undefined, 'groups'],
-  ] as const
-  for (const [record, field, schema, what, valueIn, back] of deletes)
-    admin.post(`/${record}/delete`, async (c) => {
-      const name = schema.parse((await fields(c))[field])
-      const kind = record.slice(0, -1)
-      if (!Object.hasOwn(core.ownerConfig[record], name)) throw new HTTPException(404, { message: `Unknown ${kind}` })
-      delete core.ownerConfig[record][name]
-      if (valueIn) {
-        delete core.unlocked().vault[valueIn][name]
-        await core.unlocked().save()
-      }
-      await core.saveConfig()
-      core.audit(`${kind}_deleted`, { [what]: name })
-      core.engine.reconcile()
-      return c.redirect(`/admin?section=${back}`, 303)
-    })
+  admin.post('/groups/delete', async (c) => {
+    const id = idSchema.parse((await fields(c)).id)
+    if (!Object.hasOwn(core.groups, id)) throw new HTTPException(404, { message: 'Unknown group' })
+    delete core.groups[id]
+    await core.saveConfig()
+    core.audit('group_deleted', { group: id })
+    return c.redirect('/admin?section=groups#groups', 303)
+  })
   const hostById = (id: string) => {
     const host = core.hosts.get(id)
     if (!host) throw new HTTPException(404, { message: 'Unknown sandbox host' })
@@ -588,9 +593,53 @@ self.addEventListener('notificationclick', (e) => {
     core.endAgent(c.req.param('id'))
     return redirect(c)
   })
+  const parseNarrowOverrides = (form: Record<string, unknown>, reqId: string, approved: string[]) => {
+    const req = core.engine.requests.get(reqId)
+    if (!req) return undefined
+    const compiled = core.compiledResources()
+    const byKey = new Map<string, GrantSpec>()
+    for (const aid of req.approvals) {
+      const a = core.engine.approvals.get(aid)
+      if (a && a.state === 'pending' && approved.includes(a.key)) byKey.set(a.key, a.grant)
+    }
+    const perKey = new Map<string, Record<string, string>>()
+    for (const [field, val] of Object.entries(form)) {
+      if (!field.startsWith('narrow.')) continue
+      const rest = field.slice('narrow.'.length)
+      const dot = rest.lastIndexOf('.')
+      if (dot <= 0) continue
+      const [key, param] = [rest.slice(0, dot), rest.slice(dot + 1)]
+      const raw = Array.isArray(val) ? val[0] : val
+      if (typeof raw !== 'string' || !raw.trim()) continue
+      const entries = perKey.get(key) ?? {}
+      entries[param] = raw.trim()
+      perKey.set(key, entries)
+    }
+    if (!perKey.size) return undefined
+    const overrides = new Map<string, GrantSpec>()
+    for (const [key, fieldsMap] of perKey) {
+      const baseGrant = byKey.get(key)
+      if (!baseGrant) continue
+      const res = compiled[baseGrant.resource]
+      const nextParams = { ...baseGrant.params }
+      for (const [param, raw] of Object.entries(fieldsMap)) {
+        const spec = res?.params[param]
+        if (!spec) throw new HTTPException(400, { message: `Unknown parameter "${param}" for "${baseGrant.resource}"` })
+        try {
+          nextParams[param] = validateParam(spec, parseNarrowValue(spec.type, raw))
+        } catch (err) {
+          throw new HTTPException(400, { message: (err as Error).message })
+        }
+      }
+      overrides.set(key, { ...baseGrant, params: nextParams })
+    }
+    return overrides.size ? overrides : undefined
+  }
   admin.post('/requests/:id/approve', async (c) => {
-    const { duration, items, shown } = decisionSchema.parse(await fields(c))
-    await decide(c.req.param('id'), items, shown, duration)
+    const form = await fields(c)
+    const { duration, items, shown } = decisionSchema.parse(form)
+    const overrides = parseNarrowOverrides(form, c.req.param('id'), items)
+    await decide(c.req.param('id'), items, shown, duration, overrides)
     return redirect(c)
   })
   admin.post('/requests/:id/deny', async (c) => {
@@ -600,6 +649,7 @@ self.addEventListener('notificationclick', (e) => {
   })
   core.jump.routes(admin, fields, core.engine.reconcile)
   core.browser.routes(admin, fields)
+  for (const kind of Object.values(core.kinds)) kind.adminRoutes?.(admin, core.kindEnv)
   admin.all('*', (c) => c.json({ error: 'admin_route_not_found' }, 404))
   return admin
 }

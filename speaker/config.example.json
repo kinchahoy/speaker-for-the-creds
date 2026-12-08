@@ -1,83 +1,85 @@
 {
-  "services": {
+  "resources": {
     "demo": {
+      "kind": "http",
+      "title": "Built-in demo API",
       "baseUrl": "http://127.0.0.1:3000/_demo-upstream",
-      "auth": {
-        "type": "bearer",
-        "secret": "demo"
-      },
-      "read": "open",
-      "write": "ask"
+      "auth": { "type": "bearer" },
+      "readPolicy": "open",
+      "writePolicy": "ask"
     },
     "homeassistant": {
+      "kind": "http",
+      "title": "Home Assistant",
       "baseUrl": "https://homeassistant.example.com/api",
-      "auth": {
-        "type": "bearer",
-        "secret": "homeassistant"
-      },
-      "read": "ask",
-      "write": "ask"
+      "auth": { "type": "bearer" },
+      "readPolicy": "ask",
+      "writePolicy": "ask"
     },
-    "homeassistant:todo": {
+    "homeassistant-todo": {
+      "kind": "http",
+      "title": "Home Assistant To-Do Lists",
+      "credential": "homeassistant",
       "baseUrl": "https://homeassistant.example.com/api/services/todo",
-      "notes": "Home Assistant to-do lists only: speaker refuses calls outside this path, so the token cannot reach other Home Assistant services. Which list a call edits is in its body, so every to-do list is reachable. POST /get_items?return_response lists a list's items.",
-      "auth": {
-        "type": "bearer",
-        "secret": "homeassistant"
-      },
-      "read": "ask",
-      "write": "ask",
-      "readPaths": ["/get_items"]
+      "notes": "Home Assistant to-do lists only: speaker refuses calls outside this path, so the token cannot reach other Home Assistant services. POST /get_items?return_response lists a list's items.",
+      "auth": { "type": "bearer" },
+      "readPolicy": "ask",
+      "writePolicy": "ask",
+      "read": ["POST /get_items"],
+      "targets": [["body.entity_id", "body.area_id", "body.device_id", "body.label_id"]],
+      "scopes": {
+        "list": {
+          "type": "atom",
+          "example": "todo.shopping",
+          "allow": ["/**", "body.entity_id={list}"]
+        }
+      }
     },
     "openrouter": {
+      "kind": "http",
+      "title": "OpenRouter",
       "baseUrl": "https://openrouter.ai/api/v1",
-      "notes": "# OpenRouter\n\nOpenAI-compatible model API under `/openrouter/`.\n\n- `GET /openrouter/models` lists models (needs `openrouter.read`).\n- `POST /openrouter/chat/completions` with `{\"model\":\"<id>\",\"messages\":[...]}` runs a model and spends credit (needs `openrouter.full`).\n",
-      "auth": {
-        "type": "bearer",
-        "secret": "openrouter"
-      },
-      "read": "ask",
-      "write": "ask"
+      "notes": "# OpenRouter\n\nOpenAI-compatible model API under `/openrouter/`.\n\n- `GET /openrouter/models` lists models (needs `openrouter.read`).\n- `POST /openrouter/chat/completions` with `{\"model\":\"<id>\",\"messages\":[...]}` runs a model and spends credit (needs `openrouter.write`).\n",
+      "auth": { "type": "bearer" },
+      "readPolicy": "ask",
+      "writePolicy": "ask"
     },
     "anthropic": {
+      "kind": "http",
+      "title": "Anthropic (Claude)",
       "baseUrl": "https://api.anthropic.com",
-      "notes": "# Anthropic (Claude)\n\nClaude's Messages API under `/anthropic/`.\n\n- `GET /anthropic/v1/models` lists models (needs `anthropic.read`).\n- `POST /anthropic/v1/messages` with `{\"model\":\"<id>\",\"max_tokens\":1024,\"messages\":[...]}` and an `anthropic-version: 2023-06-01` header runs a model and spends credit (needs `anthropic.full`).\n",
-      "auth": {
-        "type": "header",
-        "secret": "anthropic",
-        "headerName": "x-api-key"
-      },
-      "read": "ask",
-      "write": "ask"
+      "notes": "# Anthropic (Claude)\n\nClaude's Messages API under `/anthropic/`.\n\n- `GET /anthropic/v1/models` lists models (needs `anthropic.read`).\n- `POST /anthropic/v1/messages` with `{\"model\":\"<id>\",\"max_tokens\":1024,\"messages\":[...]}` and an `anthropic-version: 2023-06-01` header runs a model and spends credit (needs `anthropic.write`).\n",
+      "auth": { "type": "header", "headerName": "x-api-key" },
+      "readPolicy": "ask",
+      "writePolicy": "ask"
     },
     "openai": {
+      "kind": "http",
+      "title": "OpenAI",
       "baseUrl": "https://api.openai.com/v1",
-      "notes": "# OpenAI\n\nOpenAI's API under `/openai/`.\n\n- `GET /openai/models` lists models (needs `openai.read`).\n- `POST /openai/chat/completions` with `{\"model\":\"<id>\",\"messages\":[...]}` runs a model and spends credit (needs `openai.full`).\n",
-      "auth": {
-        "type": "bearer",
-        "secret": "openai"
-      },
-      "read": "ask",
-      "write": "ask"
+      "notes": "# OpenAI\n\nOpenAI's API under `/openai/`.\n\n- `GET /openai/models` lists models (needs `openai.read`).\n- `POST /openai/chat/completions` with `{\"model\":\"<id>\",\"messages\":[...]}` runs a model and spends credit (needs `openai.write`).\n",
+      "auth": { "type": "bearer" },
+      "readPolicy": "ask",
+      "writePolicy": "ask"
     },
     "context7": {
+      "kind": "http",
+      "title": "Context7",
       "baseUrl": "https://mcp.context7.com/mcp",
       "notes": "# Context7\n\nRemote MCP server for library docs (tools `resolve-library-id`, `query-docs`), reached through speaker at `/context7` (Streamable HTTP, JSON-RPC over POST). Listing and read-only tools need `context7.read`.\n",
-      "auth": {
-        "type": "none"
-      },
-      "read": "ask",
-      "write": "ask",
+      "auth": { "type": "none" },
+      "readPolicy": "ask",
+      "writePolicy": "ask",
       "mcp": true
     },
     "parallel-search": {
+      "kind": "http",
+      "title": "Parallel Web Search",
       "baseUrl": "https://search.parallel.ai/mcp",
       "notes": "# Parallel Web Search\n\nRemote MCP server (tools `web_search`, `web_fetch`) reached through speaker at `/parallel-search`. `web_fetch` can read any page, so ask for it only when the task needs it.\n",
-      "auth": {
-        "type": "none"
-      },
-      "read": "ask",
-      "write": "ask",
+      "auth": { "type": "none" },
+      "readPolicy": "ask",
+      "writePolicy": "ask",
       "mcp": true
     }
   },
@@ -87,8 +89,8 @@
       "items": ["site:pypi.org", "site:files.pythonhosted.org", "site:registry.npmjs.org"]
     },
     "github-read": {
-      "description": "Clone and read GitHub repositories, with a read-only GitHub token. First add it in /admin Setup as the secret GITHUB_READ, allowed for api.github.com and github.com.",
-      "items": ["site:github.com", "site:codeload.github.com", "site:raw.githubusercontent.com", "secret:GITHUB_READ"]
+      "description": "Clone and read GitHub repositories, with a read-only GitHub token. First add the github preset in /admin Setup.",
+      "items": ["site:github.com", "site:codeload.github.com", "site:raw.githubusercontent.com", "github.read"]
     },
     "developer": {
       "description": "Everyday coding: package registries, GitHub downloads and releases, and Context7 library docs (a speaker service).",
@@ -120,7 +122,7 @@
     }
   },
   "tiers": {
-    "homeassistant:todo.full": "routine",
-    "homeassistant.full": "sensitive"
+    "homeassistant-todo.write": "routine",
+    "homeassistant.write": "sensitive"
   }
 }

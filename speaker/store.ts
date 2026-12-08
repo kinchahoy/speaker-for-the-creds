@@ -6,14 +6,11 @@ import { readFile } from 'node:fs/promises'
 import writeFile from 'write-file-atomic'
 import { z } from 'zod'
 
-// A released secret has no hosts and no variable: the agent reads the value itself.
-export type OwnerSecret = { value: string; hosts: string[]; env: string; release: boolean }
 export type PushSubscriptionRecord = { endpoint: string; keys: { p256dh: string; auth: string } }
 export type Vault = {
-  // Upstream key of each service, by service id.
-  services: Record<string, string>
-  // The value of each secret, by name; what it may reach is in config.json.
-  secrets: Record<string, string>
+  // Encrypted secret fields keyed by `credentialId = resourceCfg.credential ?? resourceId` so multiple resources on the
+  // same account (e.g. gcal + gmail, or ha-todo + ha-power) can optionally share one secret or rotating OAuth refresh token.
+  credentials: Record<string, Record<string, string>>
   // Speaker's SSH key for its targets.
   ssh: { private: string; public: string }
   // Certificate authority of the secrets proxy (PEM), made at first need.

@@ -1,0 +1,163 @@
+{
+  "github": {
+    "kind": "http",
+    "title": "GitHub (git + REST + gh)",
+    "hosts": ["github.com", "api.github.com"],
+    "env": "GH_TOKEN",
+    "auth": { "type": "bearer" },
+    "ambientRead": ["GET api.github.com/user", "GET api.github.com/rate_limit"],
+    "scopes": {
+      "repo": {
+        "type": "slug",
+        "minSegments": 2,
+        "example": "owner/name",
+        "allow": ["git:github.com/{repo}", "api.github.com/repos/{repo}/**"],
+        "hints": {
+          "POST api.github.com/graphql": "gh pr and gh issue use GraphQL (all repos). With a PAT under a repo scope, use git and `gh api repos/{repo}/...`, ask for unscoped github.write, or switch github auth to github_app."
+        },
+        "doors": ["git-packfile-workflows"]
+      }
+    },
+    "unscopedDoors": ["all-repos", "graphql"],
+    "notes": "Run `gh auth setup-git` once so git uses GH_TOKEN."
+  },
+  "gitlab": {
+    "kind": "http",
+    "title": "GitLab (git + REST + glab)",
+    "hosts": ["gitlab.com"],
+    "env": "GITLAB_TOKEN",
+    "auth": { "type": "bearer" },
+    "ambientRead": ["GET gitlab.com/api/v4/user", "GET gitlab.com/api/v4/version"],
+    "scopes": {
+      "project": {
+        "type": "slug",
+        "minSegments": 2,
+        "example": "mygroup/myproject",
+        "resolve": {
+          "project_id": { "get": "https://gitlab.com/api/v4/projects/{project:urlencode}", "pick": "id" }
+        },
+        "allow": [
+          "git:gitlab.com/{project}",
+          "gitlab.com/api/v4/projects/{project:urlencode}/**",
+          "gitlab.com/api/v4/projects/{project_id}/**"
+        ],
+        "hints": {
+          "POST gitlab.com/api/graphql": "GraphQL spans all projects. Under a project scope, use git or `glab api projects/{project:urlencode}/...`, or request unscoped gitlab."
+        },
+        "doors": ["git-packfile-ci"]
+      }
+    },
+    "unscopedDoors": ["all-projects", "graphql"]
+  },
+  "slack": {
+    "kind": "http",
+    "title": "Slack Web API",
+    "baseUrl": "https://slack.com/api",
+    "auth": { "type": "bearer" },
+    "read": [
+      "GET **",
+      "POST /conversations.history",
+      "POST /conversations.replies",
+      "POST /conversations.list",
+      "POST /users.list"
+    ],
+    "targets": [["body.channel", "query.channel"]],
+    "scopes": {
+      "channel": {
+        "type": "atom",
+        "example": "C01234567",
+        "allow": [
+          "POST /chat.postMessage",
+          "POST /conversations.history",
+          "POST /conversations.replies",
+          "body.channel={channel}"
+        ]
+      }
+    }
+  },
+  "gcal": {
+    "kind": "http",
+    "title": "Google Calendar",
+    "baseUrl": "https://www.googleapis.com/calendar/v3",
+    "auth": {
+      "type": "oauth2",
+      "authorizeUrl": "https://accounts.google.com/o/oauth2/v2/auth",
+      "tokenUrl": "https://oauth2.googleapis.com/token",
+      "clientId": "",
+      "scopes": ["https://www.googleapis.com/auth/calendar"]
+    },
+    "scopes": {
+      "calendar": {
+        "type": "atom",
+        "example": "primary",
+        "allow": ["/calendars/{calendar}/**"]
+      }
+    }
+  },
+  "homeassistant-todo": {
+    "kind": "http",
+    "title": "Home Assistant To-Do Lists",
+    "baseUrl": "https://homeassistant.example.com/api/services/todo",
+    "auth": { "type": "bearer" },
+    "read": ["POST /get_items"],
+    "targets": [["body.entity_id", "body.area_id", "body.device_id", "body.label_id"]],
+    "scopes": {
+      "list": {
+        "type": "atom",
+        "example": "todo.shopping",
+        "allow": ["/**", "body.entity_id={list}"]
+      }
+    }
+  },
+  "obsidian": {
+    "kind": "http",
+    "title": "Obsidian Local REST API",
+    "baseUrl": "https://obsidian.example.com",
+    "auth": { "type": "bearer" },
+    "read": ["GET **", "POST /search/**"],
+    "scopes": {
+      "folder": {
+        "type": "slug",
+        "example": "projects",
+        "allow": ["/vault/{folder}/**"],
+        "doors": ["vault-wide-search-if-read-includes-search"]
+      }
+    }
+  },
+  "linear": {
+    "kind": "http",
+    "title": "Linear (Remote MCP)",
+    "baseUrl": "https://mcp.linear.app/mcp",
+    "mcp": true,
+    "auth": { "type": "oauth2" }
+  },
+  "anthropic": {
+    "kind": "http",
+    "title": "Anthropic (Claude)",
+    "baseUrl": "https://api.anthropic.com",
+    "auth": { "type": "header", "headerName": "x-api-key" },
+    "notes": "# Anthropic (Claude)\n\nClaude's Messages API under `/anthropic/`.\n\n- `GET /anthropic/v1/models` lists models (needs `anthropic.read`).\n- `POST /anthropic/v1/messages` with `{\"model\":\"<id>\",\"max_tokens\":1024,\"messages\":[...]}` and an `anthropic-version: 2023-06-01` header runs a model and spends credit (needs `anthropic.write`).\n"
+  },
+  "openai": {
+    "kind": "http",
+    "title": "OpenAI",
+    "baseUrl": "https://api.openai.com/v1",
+    "auth": { "type": "bearer" },
+    "notes": "# OpenAI\n\nOpenAI's API under `/openai/`.\n\n- `GET /openai/models` lists models (needs `openai.read`).\n- `POST /openai/chat/completions` with `{\"model\":\"<id>\",\"messages\":[...]}` runs a model and spends credit (needs `openai.write`).\n"
+  },
+  "openrouter": {
+    "kind": "http",
+    "title": "OpenRouter",
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "auth": { "type": "bearer" },
+    "notes": "# OpenRouter\n\nOpenAI-compatible model API under `/openrouter/`.\n\n- `GET /openrouter/models` lists models (needs `openrouter.read`).\n- `POST /openrouter/chat/completions` with `{\"model\":\"<id>\",\"messages\":[...]}` runs a model and spends credit (needs `openrouter.write`).\n"
+  },
+  "context7": {
+    "kind": "http",
+    "title": "Context7 (Remote MCP)",
+    "baseUrl": "https://mcp.context7.com/mcp",
+    "mcp": true,
+    "auth": { "type": "none" },
+    "notes": "# Context7\n\nRemote MCP server for library docs (tools `resolve-library-id`, `query-docs`), reached through speaker at `/context7` (Streamable HTTP, JSON-RPC over POST). Listing and read-only tools need `context7.read`.\n"
+  }
+}

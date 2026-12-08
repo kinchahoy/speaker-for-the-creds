@@ -1,45 +1,26 @@
-// The approval engine. Everything asked of the owner is an Approval (one item, one kind, one subject: an agent, or a
-// sandbox host registering) in one lifecycle (approvalTable). This file never looks at the kind; each kind's adapter
-// (Kind) is in the registry in core.ts.
+// The approval engine. Everything asked of the owner is an Approval (one GrantSpec, one resource kind, one subject: an
+// agent or a sandbox host) in one lifecycle (approvalTable). This file never inspects resource protocols; each
+// CompiledResource provides admission, describe, onGranted, and onEnded.
 import { randomBytes } from 'node:crypto'
 import { HTTPException } from 'hono/http-exception'
-import { durationNames, durations } from './items.ts'
-import { type ApprovalEvent, type ApprovalState, approvalTable, transition } from './lifecycle.ts'
+import { canonicalGrantKey, durationNames, durations, formatScopeLabel, grantCovers, paramCovers } from './grants.ts'
+import type {
+  Admission,
+  Approval as KindApproval,
+  CardParamView,
+  CompiledResource,
+  GrantSpec,
+  KindEnv,
+  Refusal,
+  Tier,
+} from './kinds/types.ts'
+import { type ApprovalEvent, approvalTable, transition } from './lifecycle.ts'
 
 export type Duration = (typeof durationNames)[number] | 'permanent'
-export type Tier = 'routine' | 'notable' | 'sensitive'
 export type SubjectType = 'agent' | 'host'
-// What asking for an item leads to: a card for the owner, or an answer at once: open (an open service read), never (the
-// owner's rule), unavailable (denied and logged: it cannot be delivered).
-export type Admission = { to: 'ask' } | { to: 'open' } | { to: 'never' } | { to: 'unavailable'; why: string }
-// `reach` is kept with the grant: a grant ends when its reach widens.
-export type Description = {
-  text: string
-  reach: string[]
-  warning?: string
-  // The warning's longer explanation, shown as its tooltip.
-  hint?: string
-  // Not pre-ticked on the card.
-  wider?: boolean
-  risk?: 'read/write' | 'secret' | 'SSH' | 'browser'
-  tier?: Tier
-}
-export type Refusal = { message: string; next: string }
+export type { Admission, CardParamView, Refusal, Tier }
 
-export type Kind = {
-  subject: SubjectType
-  // Who enforces a grant for a sandboxed agent: speaker, the sandbox host (in force once it reports it applied), or
-  // both. The sandbox host hears every grant not enforced by speaker alone.
-  where: 'speaker' | 'host' | 'both'
-  validate(item: string, subject: string): Refusal | undefined
-  admission(item: string, subject: string): Admission
-  describe(item: string, subject: string): Description
-  snapshot(item: string): Record<string, unknown>
-  granted(approval: Approval): unknown
-  ended(approval: Approval): void
-}
 export type SubjectRules = {
-  // The spans the owner may grant; a decision naming another gets the first.
   durations: readonly Duration[]
   wait: number
   field: 'agent' | 'host'
@@ -47,21 +28,31 @@ export type SubjectRules = {
   who(id: string): { label: string; agent?: string; via?: string; source: string; key?: string; at?: number }
 }
 
-export type Approval = {
-  id: string
-  kind: string
-  subject: string
+export type Approval = KindApproval & {
   item: string
-  state: ApprovalState
-  requestId: string
-  // Once granted: the end (null: until revoked), the span Extend adds again, and what it reached when granted.
-  expiresAt: string | null
-  grantedMs?: number
-  grantedAt?: number
-  reach: string[]
-  uses: number
-  lastUsedAt: number | null
+  subjectType: SubjectType
+  reason?: string
+  proxyPlaceholder?: string
 }
+
+export type CardItem = {
+  key: string
+  grant: GrantSpec
+  item: string
+  kind: string
+  title: string
+  summary: string
+  params: CardParamView[]
+  escalates?: { fromAction: string; toAction: string }
+  wider: boolean
+  tier: Tier
+  warning?: string
+  hint?: string
+  risk?: 'read/write' | 'secret' | 'SSH' | 'browser'
+  scopeLabel?: string
+  readOnly: boolean
+}
+
 export type RequestStatus = 'pending' | 'decided' | 'expired'
 export type Request = {
   id: string
@@ -71,25 +62,31 @@ export type Request = {
   reason: string
   duration: Duration
   trigger?: string
-  // The name the agent gave itself for this task (Speaker-Agent), shown on the card; self-reported, never trusted.
   as?: string
-  // The bottle template a sandbox host's launch request is for.
   template?: string
   approvals: string[]
   createdAt: number
   decidedAt?: number
 }
 
-// Three denials of the same item for the same subject within this window lock it: it is answered as denied, without
-// asking the owner, until the window after the third denial has passed.
+// Three denials of the same grant key for the same subject within this window lock it until the window passes.
 const denialLimit = 3
 const denialWindow = 15 * 60_000
 const keepDecided = 86_400_000
 
+const broadWarning = (reach: string[]) => {
+  const wide = reach.filter((host) => host.startsWith('*.') && !host.slice(2).includes('.'))
+  return wide.length ? `very broad: ${wide.join(', ')} matches every host under it` : undefined
+}
+
 export function createEngine(env: {
-  kinds: Record<string, Kind>
-  kindOf(item: string): string
+  kindEnv: KindEnv
   subjects: Record<SubjectType, SubjectRules>
+  tiers?: () => Record<string, Tier>
+  hasEnv?: (resourceId: string) => boolean
+  cardExtra?: (approval: Approval) => { warning?: string; hint?: string } | undefined
+  onGranted?: (approval: Approval) => Promise<void> | void
+  onEnded?: (approval: Approval) => Promise<void> | void
   audit(event: string, fields: Record<string, unknown>): void
   changed(): void
 }) {
@@ -97,14 +94,26 @@ export function createEngine(env: {
   const requests = new Map<string, Request>()
   const strikes = new Map<string, number[]>()
   const rid = () => randomBytes(16).toString('hex')
-  const kindOf = (approval: { kind: string }) => env.kinds[approval.kind]
-  const rulesOf = (approval: Approval) => env.subjects[kindOf(approval).subject]
+  const resourceOf = (resource: string): CompiledResource | undefined => env.kindEnv.resources()[resource]
+  const rulesOf = (approval: Approval) => env.subjects[approval.subjectType]
   const named = (approval: Approval) => ({ [rulesOf(approval).field]: approval.subject })
   const live = (a: Approval) => a.state === 'granted' && (a.expiresAt === null || Date.parse(a.expiresAt) > Date.now())
   const grants = (subject?: string) =>
     [...approvals.values()].filter((a) => live(a) && (subject === undefined || a.subject === subject))
-  const held = (subject: string, items: string[]) =>
-    items.map((item) => grants(subject).find((a) => a.item === item)).find(Boolean)
+
+  const coveringGrant = (subject: string, grant: GrantSpec): Approval | undefined => {
+    const compiled = resourceOf(grant.resource)
+    return compiled ? grants(subject).find((a) => grantCovers(compiled, a, grant)) : undefined
+  }
+  const held = (subject: string, wanted: GrantSpec | GrantSpec[]): Approval | undefined => {
+    const list = Array.isArray(wanted) ? wanted : [wanted]
+    for (const g of list) {
+      const match = coveringGrant(subject, g)
+      if (match) return match
+    }
+    return undefined
+  }
+
   const of = (request: Request) => request.approvals.flatMap((id) => approvals.get(id) ?? [])
   const pendingOf = (request: Request) => of(request).filter((a) => a.state === 'pending')
   const statusOf = (request: Request): RequestStatus =>
@@ -134,15 +143,110 @@ export function createEngine(env: {
     return result
   }
 
-  const strikeKey = (subject: string, item: string) => `${subject}\n${item}`
+  const strikeKey = (subject: string, key: string) => `${subject}\n${key}`
   const recentStrikes = (key: string) => (strikes.get(key) ?? []).filter((at) => Date.now() - at < denialWindow)
-  const lockedUntil = (subject: string, item: string) => {
-    const struck = recentStrikes(strikeKey(subject, item))
+  const lockedUntil = (subject: string, key: string) => {
+    const struck = recentStrikes(strikeKey(subject, key))
     return struck.length >= denialLimit ? struck[struck.length - 1] + denialWindow : undefined
   }
-  const retryAfter = (subject: string, items: string[]) => {
-    const until = Math.max(0, ...items.map((item) => lockedUntil(subject, item) ?? 0))
+  const retryAfter = (subject: string, keys: string[]) => {
+    const until = Math.max(0, ...keys.map((key) => lockedUntil(subject, key) ?? 0))
     return until ? new Date(until).toISOString() : undefined
+  }
+
+  function tierOf(a: Approval, desc: { risk?: CardItem['risk'] }, wider: boolean, warning?: string): Tier {
+    const tiers = env.tiers?.() ?? {}
+    const actionKey = `${a.grant.resource}.${a.grant.action}`
+    for (const candidate of [a.key, actionKey, a.grant.resource]) {
+      if (Object.hasOwn(tiers, candidate)) return tiers[candidate]
+    }
+    const prefix = Object.keys(tiers)
+      .filter((k) => a.key.startsWith(k))
+      .sort((x, y) => y.length - x.length)[0]
+    if (prefix) return tiers[prefix]
+    const base: Tier =
+      a.kind === 'ssh' || a.kind === 'secret' || a.kind === 'host'
+        ? 'sensitive'
+        : desc.risk === 'read/write' || desc.risk === 'browser'
+          ? 'notable'
+          : 'routine'
+    return !warning && !wider ? base : base === 'routine' ? 'notable' : 'sensitive'
+  }
+
+  function describeApproval(a: Approval) {
+    const compiled = resourceOf(a.grant.resource)
+    const desc = compiled ? compiled.describe(a.grant, env.kindEnv, a.subject) : { summary: a.key, reach: [] }
+    const existing = grants(a.subject).filter((g) => g.grant.resource === a.grant.resource)
+    const covered = compiled ? existing.some((g) => grantCovers(compiled, g, a.grant)) : false
+    let escalates: CardItem['escalates']
+    if (compiled && existing.length && !covered) {
+      const targetIdx = compiled.actions.indexOf(a.grant.action)
+      const lower = existing
+        .map((g) => ({ action: g.grant.action, idx: compiled.actions.indexOf(g.grant.action) }))
+        .filter((x) => x.idx !== -1 && x.idx < targetIdx)
+        .sort((x, y) => y.idx - x.idx)[0]
+      if (lower) escalates = { fromAction: lower.action, toAction: a.grant.action }
+    }
+    const params: CardParamView[] = compiled
+      ? Object.entries(compiled.params).map(([name, spec]) => {
+          const val = a.grant.params[name]
+          let was: string | string[] | undefined
+          if (!covered && existing.length) {
+            for (const g of existing) {
+              const prev = g.grant.params[name]
+              if (prev === undefined) continue
+              const widenedToAny = val === undefined
+              const widenedVal =
+                val !== undefined && JSON.stringify(val) !== JSON.stringify(prev) && paramCovers(spec, val, prev)
+              if (widenedToAny || widenedVal) {
+                was = prev
+                break
+              }
+            }
+          }
+          return {
+            name,
+            type: spec.type,
+            ...(val !== undefined ? { value: val } : {}),
+            ...(spec.example !== undefined ? { example: spec.example } : {}),
+            ...(was !== undefined ? { was } : {}),
+          }
+        })
+      : []
+    const wider =
+      Boolean(escalates) ||
+      params.some((p) => p.was !== undefined) ||
+      (a.grant.action === 'write' &&
+        Boolean(compiled) &&
+        params.some((p) => p.value === undefined && !compiled!.params[p.name]?.required))
+    const extra = env.cardExtra?.(a)
+    const warning =
+      extra?.warning ??
+      broadWarning(desc.reach) ??
+      (desc.doors?.includes('raw-secret-released')
+        ? 'agent receives the value'
+        : escalates || params.some((p) => p.was !== undefined)
+          ? 'wider than held'
+          : undefined)
+    const hint =
+      extra?.hint ??
+      (desc.doors?.includes('raw-secret-released')
+        ? 'Revoking stops further reads but cannot take back a value already read.'
+        : undefined)
+    const tier = tierOf(a, desc, wider, warning)
+    const readOnly = (a.kind === 'http' || a.kind === 'folder') && a.grant.action === 'read'
+    return {
+      compiled,
+      desc,
+      params,
+      escalates,
+      wider,
+      tier,
+      warning,
+      hint,
+      readOnly,
+      scopeLabel: formatScopeLabel(a.grant),
+    }
   }
 
   function settle(request: Request) {
@@ -157,6 +261,7 @@ export function createEngine(env: {
       denied,
     })
   }
+
   function end(approval: Approval, event: Exclude<ApprovalEvent, 'grant' | 'extend' | 'open'>, why?: string) {
     const was = approval.state
     approval.state = transition('approval', approvalTable, was, event)
@@ -167,30 +272,35 @@ export function createEngine(env: {
         item: approval.item,
         ...(why ? { why } : {}),
       })
-    kindOf(approval).ended(approval)
+    const compiled = resourceOf(approval.grant.resource)
+    void Promise.resolve(compiled?.onEnded?.(approval, env.kindEnv)).catch(() => undefined)
+    void Promise.resolve(env.onEnded?.(approval)).catch(() => undefined)
   }
-  function grant(approval: Approval, duration: Duration, at: number) {
-    const replaced = grants(approval.subject).filter((old) => old.item === approval.item)
+
+  function applyGrant(approval: Approval, duration: Duration, at: number) {
+    const compiled = resourceOf(approval.grant.resource)
+    const desc = compiled
+      ? compiled.describe(approval.grant, env.kindEnv, approval.subject)
+      : { summary: approval.key, reach: [] }
+    const replaced = grants(approval.subject).filter((old) => old.key === approval.key && old.id !== approval.id)
     Object.assign(approval, {
       expiresAt: duration === 'permanent' ? null : new Date(at + durations[duration]).toISOString(),
       grantedMs: duration === 'permanent' ? undefined : durations[duration],
       grantedAt: at,
-      reach: kindOf(approval).describe(approval.item, approval.subject).reach,
+      reach: desc.reach,
+      doors: desc.doors?.length ? [...desc.doors] : undefined,
+      ...(env.hasEnv?.(approval.grant.resource) && !approval.proxyPlaceholder
+        ? { proxyPlaceholder: `spk_${randomBytes(16).toString('hex')}` }
+        : {}),
     })
     approval.state = transition('approval', approvalTable, approval.state, 'grant')
     for (const previous of replaced) end(previous, 'revoke', 'replaced')
-    env.audit('grant_created', {
-      grant: approval.id,
-      ...named(approval),
-      item: approval.item,
-      expiresAt: approval.expiresAt,
-    })
   }
 
   function request(
     type: SubjectType,
     subject: string,
-    items: string[],
+    grantsInput: GrantSpec[],
     input: {
       want?: string[]
       reason: string
@@ -200,23 +310,32 @@ export function createEngine(env: {
       template?: string
     },
   ) {
-    const itemsOf = (r: Request) => of(r).map((a) => a.item)
-    const existing = [...requests.values()].find(
-      (r) =>
-        r.subject === subject &&
-        statusOf(r) === 'pending' &&
-        itemsOf(r).length === items.length &&
-        items.every((i) => itemsOf(r).includes(i)),
-    )
+    const seen = new Set<string>()
+    const entries: { grant: GrantSpec; key: string; compiled?: CompiledResource }[] = []
+    for (const g of grantsInput) {
+      const compiled = resourceOf(g.resource)
+      const key = canonicalGrantKey(g, compiled?.params)
+      if (seen.has(key)) continue
+      seen.add(key)
+      entries.push({ grant: g, key, compiled })
+    }
+    const reqKeys = entries.map((e) => e.key).sort()
+    const existing = [...requests.values()].find((r) => {
+      if (r.subject !== subject || statusOf(r) !== 'pending') return false
+      const rk = of(r)
+        .map((a) => a.key)
+        .sort()
+      return rk.length === reqKeys.length && rk.every((k, i) => k === reqKeys[i])
+    })
     if (existing) {
       if (input.reason) Object.assign(existing, { reason: input.reason, duration: input.duration })
       return existing
     }
-    const request: Request = {
+    const req: Request = {
       id: rid(),
       subject,
       type,
-      want: [...new Set(input.want ?? items)],
+      want: [...new Set(input.want ?? entries.map((e) => e.key))],
       reason: input.reason,
       duration: input.duration,
       trigger: input.trigger,
@@ -225,75 +344,110 @@ export function createEngine(env: {
       approvals: [],
       createdAt: Date.now(),
     }
-    for (const item of items) {
-      const admission = lockedUntil(subject, item)
-        ? ({ to: 'never' } as const)
-        : env.kinds[env.kindOf(item)].admission(item, subject)
+    for (const { grant, key, compiled } of entries) {
+      const admission: Admission = lockedUntil(subject, key)
+        ? { to: 'never' }
+        : compiled
+          ? compiled.admission(grant.action, env.kindEnv)
+          : { to: 'unavailable', why: `Unknown resource "${grant.resource}"` }
       if (admission.to === 'unavailable')
-        env.audit('request_unavailable', { [env.subjects[type].field]: subject, item, why: admission.why })
+        env.audit('request_unavailable', { [env.subjects[type].field]: subject, item: key, why: admission.why })
       const approval: Approval = {
         id: rid(),
-        kind: env.kindOf(item),
+        kind: compiled?.kind ?? grant.resource,
+        subjectType: type,
         subject,
-        item,
+        grant,
+        key,
+        item: key,
         state: 'pending',
-        requestId: request.id,
+        requestId: req.id,
         expiresAt: null,
         reach: [],
+        ...(grant.max !== undefined ? { remaining: grant.max } : {}),
+        reason: input.reason,
         uses: 0,
         lastUsedAt: null,
       }
-      // The rules settle it without the owner: it is created in its final state, and no kind effect follows.
       if (admission.to !== 'ask')
         approval.state = transition('approval', approvalTable, 'pending', admission.to === 'open' ? 'open' : 'deny')
       approvals.set(approval.id, approval)
-      request.approvals.push(approval.id)
+      req.approvals.push(approval.id)
     }
-    requests.set(request.id, request)
+    requests.set(req.id, req)
     const rules = env.subjects[type]
     env.audit('request_created', {
-      request: request.id,
+      request: req.id,
       [rules.field]: subject,
-      items,
+      items: entries.map((e) => e.key),
       reason: input.reason,
       trigger: input.trigger,
     })
-    settle(request)
+    settle(req)
     env.changed()
-    return request
+    return req
   }
 
-  // Grants the ticked items and denies the other shown ones; an item added after the card was rendered stays pending.
-  function decide(id: string, approved: string[], shown: string[], duration: Duration) {
+  // Grants the ticked items (applying any inline narrowing overrides) and denies the other shown ones.
+  function decide(
+    id: string,
+    approved: string[],
+    shown: string[],
+    duration: Duration,
+    overrides?: Map<string, GrantSpec>,
+  ) {
     return serial(async () => {
-      const request = requests.get(id)
-      if (!request) throw new HTTPException(404, { message: 'Request not found' })
-      if (statusOf(request) !== 'pending')
-        throw new HTTPException(409, { message: `Request is already ${statusOf(request)}` })
-      const rules = env.subjects[request.type]
-      if (!rules.exists(request.subject)) throw new HTTPException(409, { message: 'Its subject was removed' })
-      // A duration this subject does not offer falls back to its first (default) one.
+      const req = requests.get(id)
+      if (!req) throw new HTTPException(404, { message: 'Request not found' })
+      if (statusOf(req) !== 'pending') throw new HTTPException(409, { message: `Request is already ${statusOf(req)}` })
+      const rules = env.subjects[req.type]
+      if (!rules.exists(req.subject)) throw new HTTPException(409, { message: 'Its subject was removed' })
       const span = (rules.durations as readonly string[]).includes(duration) ? duration : rules.durations[0]
-      const pending = pendingOf(request).filter((a) => shown.includes(a.item))
-      const yes = pending.filter((a) => approved.includes(a.item))
-      const no = pending.filter((a) => !approved.includes(a.item))
+      const pending = pendingOf(req).filter((a) => shown.includes(a.key))
+      const yes = pending.filter((a) => approved.includes(a.key))
+      const no = pending.filter((a) => !approved.includes(a.key))
       if (!pending.length) throw new HTTPException(409, { message: 'None of the shown items are pending' })
       const at = Date.now()
-      for (const a of yes) grant(a, span, at)
+      for (const a of yes) {
+        const narrowed = overrides?.get(a.key)
+        if (narrowed) {
+          const compiled = resourceOf(narrowed.resource)
+          const nextKey = canonicalGrantKey(narrowed, compiled?.params)
+          a.grant = narrowed
+          a.key = nextKey
+          a.item = nextKey
+          a.remaining = narrowed.max
+        }
+        applyGrant(a, span, at)
+      }
       for (const a of no) {
-        strikes.set(strikeKey(a.subject, a.item), [...recentStrikes(strikeKey(a.subject, a.item)), Date.now()])
+        strikes.set(strikeKey(a.subject, a.key), [...recentStrikes(strikeKey(a.subject, a.key)), Date.now()])
         end(a, 'deny')
       }
-      // The subject is told "granted" only once each grant is in place (the jump server listening, for SSH). If that
-      // fails the owner sees the error, and the decision is still logged and shown, since the grants are made.
       try {
-        await Promise.all(yes.map((a) => kindOf(a).granted(a)))
+        await Promise.all(
+          yes.map(async (a) => {
+            try {
+              await resourceOf(a.grant.resource)?.onGranted?.(a, env.kindEnv)
+              await env.onGranted?.(a)
+            } finally {
+              env.audit('grant_created', {
+                grant: a.id,
+                ...named(a),
+                item: a.item,
+                expiresAt: a.expiresAt,
+                ...(a.doors?.length ? { doors: a.doors } : {}),
+              })
+            }
+          }),
+        )
       } finally {
-        settle(request)
+        settle(req)
         env.changed()
       }
     })
   }
+
   const grantById = (id: string) => {
     const approval = approvals.get(id)
     if (!approval || !live(approval)) throw new HTTPException(404, { message: 'Grant not found' })
@@ -320,13 +474,20 @@ export function createEngine(env: {
     for (const [id, r] of requests) if (r.subject === subject) requests.delete(id)
     env.changed()
   }
-  // After a Setup change, what is no longer available ends, and so does a grant whose reach grew beyond what the owner
-  // approved (a secret sent to a new host, a service moved).
+
+  // After a Setup change, unavailable/never items end, and so does a grant whose reach grew beyond what was approved.
   function reconcile() {
     for (const a of [...approvals.values()]) {
       if (!['pending', 'granted'].includes(a.state)) continue
-      const admission = kindOf(a).admission(a.item, a.subject)
-      const reach = kindOf(a).describe(a.item, a.subject).reach
+      const compiled = resourceOf(a.grant.resource)
+      if (!compiled) {
+        end(a, 'revoke', `${a.grant.resource} was removed`)
+        const req = requests.get(a.requestId)
+        if (req) settle(req)
+        continue
+      }
+      const admission = compiled.admission(a.grant.action, env.kindEnv)
+      const reach = compiled.describe(a.grant, env.kindEnv, a.subject).reach
       const why =
         admission.to === 'unavailable'
           ? admission.why
@@ -337,11 +498,12 @@ export function createEngine(env: {
               : undefined
       if (!why) continue
       end(a, 'revoke', why)
-      const request = requests.get(a.requestId)
-      if (request) settle(request)
+      const req = requests.get(a.requestId)
+      if (req) settle(req)
     }
     env.changed()
   }
+
   function sweep() {
     let ended = false
     for (const a of [...approvals.values()])
@@ -349,14 +511,14 @@ export function createEngine(env: {
         end(a, 'expire')
         ended = true
       }
-    for (const [id, request] of requests) {
-      if (statusOf(request) === 'pending') {
-        if (Date.now() - request.createdAt < env.subjects[request.type].wait) continue
-        for (const a of pendingOf(request)) end(a, 'expire')
-        settle(request)
-      } else if (Date.now() - (request.decidedAt ?? request.createdAt) >= keepDecided) {
+    for (const [id, req] of requests) {
+      if (statusOf(req) === 'pending') {
+        if (Date.now() - req.createdAt < env.subjects[req.type].wait) continue
+        for (const a of pendingOf(req)) end(a, 'expire')
+        settle(req)
+      } else if (Date.now() - (req.decidedAt ?? req.createdAt) >= keepDecided) {
         requests.delete(id)
-        for (const a of of(request)) if (a.state !== 'granted') approvals.delete(a.id)
+        for (const a of of(req)) if (a.state !== 'granted') approvals.delete(a.id)
       }
     }
     if (ended) env.changed()
@@ -378,11 +540,26 @@ export function createEngine(env: {
         duration: env.subjects[r.type].durations.includes(r.duration) ? r.duration : env.subjects[r.type].durations[0],
         durations: env.subjects[r.type].durations,
         want: r.want,
-        items: pendingOf(r).map((a) => ({
-          item: a.item,
-          kind: a.kind,
-          ...kindOf(a).describe(a.item, a.subject),
-        })),
+        items: pendingOf(r).map((a): CardItem => {
+          const info = describeApproval(a)
+          return {
+            key: a.key,
+            grant: a.grant,
+            item: a.item,
+            kind: a.kind,
+            title: info.compiled?.title ?? a.grant.resource,
+            summary: info.desc.summary,
+            params: info.params,
+            ...(info.escalates ? { escalates: info.escalates } : {}),
+            wider: info.wider,
+            tier: info.tier,
+            ...(info.warning ? { warning: info.warning } : {}),
+            ...(info.hint ? { hint: info.hint } : {}),
+            ...(info.desc.risk ? { risk: info.desc.risk } : {}),
+            ...(info.scopeLabel ? { scopeLabel: info.scopeLabel } : {}),
+            readOnly: info.readOnly,
+          }
+        }),
         createdAt: r.createdAt,
       }))
 
@@ -392,6 +569,7 @@ export function createEngine(env: {
     serial,
     live,
     grants,
+    coveringGrant,
     held,
     statusOf,
     outcomeOf,
@@ -405,7 +583,16 @@ export function createEngine(env: {
     reconcile,
     sweep,
     cards,
-    describe: (a: Approval) => kindOf(a).describe(a.item, a.subject),
+    describe: (a: Approval) => {
+      const info = describeApproval(a)
+      return {
+        ...info.desc,
+        text: info.desc.summary,
+        tier: info.tier,
+        ...(info.warning ? { warning: info.warning } : {}),
+        ...(info.hint ? { hint: info.hint } : {}),
+      }
+    },
     whoOf: (a: Approval) => rulesOf(a).who(a.subject),
   }
 }

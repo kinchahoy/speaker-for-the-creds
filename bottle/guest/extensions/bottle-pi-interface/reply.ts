@@ -2,16 +2,46 @@
 import { render } from "./prompts.ts";
 
 /** The part of GET /_speaker/catalog the texts read. */
-type State = { state: string; until?: string | null };
+export type GrantSpecView = { resource: string; action: string; params: Record<string, string | string[]>; max?: number };
+export type CatalogResource = {
+  id: string;
+  kind: string;
+  title?: string;
+  actions: string[];
+  admissions: Record<string, string>;
+  params?: Record<string, { type: string; example?: string | string[]; required?: boolean }>;
+  held: {
+    id?: string;
+    key?: string;
+    grant: GrantSpecView;
+    expiresAt?: string | null;
+    remaining?: number;
+    proxyPlaceholder?: string;
+    applying?: boolean;
+  }[];
+  about?: string;
+  mcp?: boolean;
+  hasBaseUrl?: boolean;
+  hosts?: string[];
+  env?: string;
+  open?: boolean;
+  howToUse?: {
+    url?: string;
+    help?: string;
+    env?: Record<string, string>;
+    command?: string;
+    grants?: { key: string; env: Record<string, string> }[];
+    commands?: string[];
+    knownHosts?: { line: string };
+  };
+};
 export type CatalogView = {
-  secrets?: Record<string, { state?: string; hosts?: string[]; environment?: Record<string, string>; git?: string; release?: unknown }>;
-  services?: Record<string, { mcp?: boolean; read?: State; full?: State; about?: string }>;
-  groups?: Record<string, { items: string[]; description?: string }>;
-  ssh?: { item: string; commands: string[]; knownHosts?: { line: string } }[];
-  grants?: { item: string; applying?: boolean; expiresAt?: string | null }[];
+  resources?: CatalogResource[];
+  groups?: Record<string, { items: (string | ({ resource: string; action: string } & Record<string, unknown>))[]; description?: string }>;
+  ssh?: { item: string; grant?: GrantSpecView; commands: string[]; knownHosts?: { line: string } }[];
+  grants?: { item: string; grant?: GrantSpecView; applying?: boolean; expiresAt?: string | null }[];
   extensions?: Record<string, { tools: string[]; state?: string; description?: string }>;
   mcp?: Record<string, { tools: string[]; state?: string }>;
-  browsers?: Record<string, { state?: string; open?: boolean }>;
   requests?: (Decision & { id: string; want: string[] })[];
 };
 /** The part of POST /_speaker/requests the reply reads. */
@@ -30,40 +60,33 @@ const browse = (site: string) => render("browse", { site });
 /** One line per thing the agent holds, each with the exact way to use it. */
 export const accessBlock = (catalog: CatalogView) => {
   const rows: string[][] = [
-    ...Object.entries(catalog.services ?? {}).flatMap(([name, { mcp, read, full }]) => {
-      const rw = full?.state === "granted";
-      if (!rw && read?.state !== "granted") return [];
-      return [[name, rw ? "rw" : "r", render("use-service", { name, mcp: Boolean(mcp), rw })]];
+    ...(catalog.resources ?? []).flatMap((r) => {
+      if (!r.held.length) return [];
+      const rw = r.held.some((h) => h.grant.action === "write");
+      if (r.kind === "http") {
+        const out: string[][] = [];
+        if (r.hasBaseUrl) out.push([r.id, rw ? "rw" : "r", render("use-service", { name: r.id, mcp: Boolean(r.mcp), rw })]);
+        if (r.hosts?.length && r.howToUse?.env) {
+          const [variable, value] = Object.entries(r.howToUse.env)[0] ?? [];
+          if (variable && value) out.push([r.id, "proxy", render("use-secret", { name: r.id, released: false, variable, value, hosts: r.hosts, git: "" })]);
+        }
+        return out;
+      }
+      if (r.kind === "folder")
+        return r.held.map((h) => [`/${h.grant.action === "write" ? "space" : "input"}/${r.id}`, h.grant.action === "write" ? "rw" : "r", render("use-folder")]);
+      if (r.kind === "secret") return [[r.id, "secret", render("use-secret", { name: r.id, released: true, variable: "", value: "", hosts: [], git: "" })]];
+      if (r.kind === "browser") return [[r.id, "browser", render("use-browser", { how: browse(r.id), open: Boolean(r.open) })]];
+      return [];
     }),
     ...(catalog.grants ?? []).flatMap(({ item }) => {
-      const [kind, ref, mode] = item.split(":");
+      const [kind, ref] = item.split(":");
       if (kind === "site") return [[ref!, "site", render("use-site")]];
-      if (kind === "folder") return [[`/${mode === "rw" ? "space" : "input"}/${ref}`, mode === "rw" ? "rw" : "r", render("use-folder")]];
       if (kind === "ext" || kind === "mcp") return [[item, "tools", (kind === "ext" ? catalog.extensions : catalog.mcp)?.[ref!]?.tools.join(", ") ?? ""]];
       return [];
     }),
-    ...(catalog.ssh ?? []).map(({ item, commands }) => [item, "ssh", commands[0] ? bottleSsh(commands[0]) : ""]),
-    ...Object.entries(catalog.browsers ?? {}).flatMap(([name, { state, open }]) =>
-      state === "granted" ? [[`browser:${name}`, "browser", render("use-browser", { how: browse(name), open: Boolean(open) })]] : [],
-    ),
-    ...Object.entries(catalog.secrets ?? {}).flatMap(([name, secret]) => {
-      if (secret.state !== "granted") return [];
-      const [variable, value] = Object.entries(secret.environment ?? {})[0] ?? [];
-      return [
-        [
-          `secret:${name}`,
-          "secret",
-          render("use-secret", {
-            name,
-            released: Boolean(secret.release),
-            variable: variable ?? "",
-            value: value ?? "",
-            hosts: secret.hosts ?? [],
-            git: secret.git ?? "",
-          }),
-        ],
-      ];
-    }),
+    ...(catalog.ssh ?? [])
+      .filter((entry) => entry.commands[0]?.startsWith("ssh "))
+      .map(({ item, commands }) => [item, "ssh", commands[0] ? bottleSsh(commands[0]) : ""]),
   ];
   const width = Math.max(0, ...rows.map(([name]) => name!.length));
   return [
@@ -76,21 +99,33 @@ export const accessBlock = (catalog: CatalogView) => {
 /** What can still be asked for, one line each with what it is for. */
 export const askList = (catalog: CatalogView) => {
   const ask = (state?: { state?: string }) => state && state.state !== "granted" && state.state !== "never";
-  const rows = [
-    ...Object.entries(catalog.services ?? {}).flatMap(([name, { read, full, about }]) => {
-      const items = [ask(read) && `${name}.read`, ask(full) && `${name}.full`].filter(Boolean);
-      return items.length ? [[items.join(" or "), about ?? ""]] : [];
+  const rows: string[][] = [
+    ...(catalog.resources ?? []).flatMap((r) => {
+      const askable = r.actions.filter(
+        (action) => r.admissions[action] === "ask" && !r.held.some((h) => h.grant.action === action && Object.keys(h.grant.params).length === 0),
+      );
+      if (!askable.length) return [];
+      const item = askable.map((action) => `${r.id}.${action}`).join(" or ");
+      const about =
+        r.kind === "secret"
+          ? (r.about ?? render("about-secret", { hosts: [] }))
+          : r.kind === "browser"
+            ? (r.about ?? render("about-browser"))
+            : r.hosts?.length
+              ? r.about
+                ? `${r.about} (${render("about-secret", { hosts: r.hosts })})`
+                : render("about-secret", { hosts: r.hosts })
+              : (r.about ?? "");
+      return [[item, about]];
     }),
     ...Object.entries(catalog.groups ?? {}).map(([name, group]) => [
       `group:${name}`,
-      `${group.description ? `${group.description}: ` : ""}${group.items.join(", ")}`,
+      `${group.description ? `${group.description}: ` : ""}${group.items
+        .map((item) => (typeof item === "string" ? item : `${item.resource}.${item.action}`))
+        .join(", ")}`,
     ]),
-    ...Object.entries(catalog.secrets ?? {}).flatMap(([name, secret]) =>
-      ask(secret) ? [[`secret:${name}`, render("about-secret", { hosts: secret.hosts ?? [] })]] : [],
-    ),
     ...Object.entries(catalog.extensions ?? {}).flatMap(([name, entry]) => (ask(entry) ? [[`ext:${name}`, entry.description ?? ""]] : [])),
     ...Object.entries(catalog.mcp ?? {}).flatMap(([name, entry]) => (ask(entry) ? [[`mcp:${name}`, entry.tools.join(", ")]] : [])),
-    ...Object.entries(catalog.browsers ?? {}).flatMap(([name, entry]) => (ask(entry) ? [[`browser:${name}`, render("about-browser")]] : [])),
   ];
   return [...rows.map(([item, about]) => (about ? `${item}: ${about}` : item)), render("ask-always")].join("\n");
 };
@@ -141,27 +176,26 @@ export const grantedLine = (granted: string, catalog: CatalogView, expiresAt?: s
   const time = until(expiresAt);
   const head = render("granted-head", { item: granted, until: time });
   if (item.startsWith("site:")) return render("granted-site", { head, host: item.slice(5) });
-  if (item.startsWith("secret:")) {
-    const secret = catalog.secrets?.[item.slice(7)];
-    if (!secret) throw new Error(`speaker's catalog does not show ${item} as granted`);
-    if (secret.release) return render("granted-released", { head, name: item.slice(7) });
-    const [name, value] = Object.entries(secret.environment ?? {})[0] ?? [];
-    if (!name || !value) throw new Error(`speaker's catalog gives no variable for ${item}`);
-    return render("granted-secret", { head, name, value, hosts: secret.hosts ?? [], git: secret.git ?? "" });
-  }
-  if (item.startsWith("folder:")) {
-    const [, share, mode] = item.split(":");
-    return render("granted-folder", { share, rw: mode === "rw", until: time });
-  }
-  if (item.startsWith("ssh:")) {
-    const command = catalog.ssh?.find((entry) => entry.item === item)?.commands[0];
-    return render("granted-ssh", { head, command: command ? bottleSsh(command) : "" });
-  }
   if (needsRestart(item)) return render("granted-restart", { head, tools: piToolNames(item, catalog) });
-  if (item.startsWith("browser:")) return render("granted-browser", { head, how: browse(item.slice(8)) });
-  if (/\.(read|full)$/.test(item)) {
-    const service = item.replace(/\.(read|full)$/, "");
-    return render("granted-service", { head, service, mcp: Boolean(catalog.services?.[service]?.mcp), full: item.endsWith(".full"), help });
+  const dot = item.indexOf(".");
+  if (dot !== -1) {
+    const resource = item.slice(0, dot);
+    const action = item.slice(dot + 1);
+    const res = catalog.resources?.find((entry) => entry.id === resource);
+    if (res?.kind === "secret") return render("granted-released", { head, name: resource });
+    if (res?.kind === "folder") return render("granted-folder", { share: resource, rw: action === "write", until: time });
+    if (res?.kind === "ssh") {
+      const command = catalog.ssh?.find((entry) => entry.item === granted || entry.grant?.resource === resource)?.commands[0];
+      return render("granted-ssh", { head, command: command ? bottleSsh(command) : "" });
+    }
+    if (res?.kind === "browser") return render("granted-browser", { head, how: browse(resource) });
+    if (res?.kind === "http" || action === "read" || action === "write") {
+      if (!res?.hasBaseUrl && res?.hosts?.length && res.howToUse?.env) {
+        const [name, value] = Object.entries(res.howToUse.env)[0] ?? [];
+        if (name && value) return render("granted-secret", { head, name, value, hosts: res.hosts, git: "" });
+      }
+      return render("granted-service", { head, service: resource, mcp: Boolean(res?.mcp), full: action === "write", help });
+    }
   }
   return render("granted-other", { head });
 };
@@ -169,7 +203,7 @@ export const grantedLine = (granted: string, catalog: CatalogView, expiresAt?: s
 export const deniedLine = (item: string) => render("denied", { item });
 
 /** Items in a request, as a stable key: the same set asked in any order is the same request. */
-export const pendingKey = (want: string[]) => [...new Set(want)].sort().join(" ");
+export const pendingKey = (want: unknown[]) => [...new Set(want.map((w) => (typeof w === "string" ? w : JSON.stringify(w))))].sort().join(" ");
 
 /** What the tool answers when speaker has not decided yet. */
 export const filedText = (id: number | string, already = false) => render("filed", { id, already });
@@ -180,8 +214,13 @@ export const reply = (decision: Decision, catalog: CatalogView, help: Record<str
     ...(decision.denied ?? []).map(deniedLine),
   ].join("\n") || render("decided-nothing");
 
-/** The service a `<service>.read|full` item names; any other item gives "". */
-export const serviceOf = (item: string) => (/\.(read|full)$/.test(baseOf(item)) ? baseOf(item).replace(/\.(read|full)$/, "") : "");
+/** The resource a `<resource>.<action>` item names; any singleton (`site:`, `ext:`, `mcp:`) gives "". */
+export const serviceOf = (item: string) => {
+  const base = baseOf(item);
+  if (base.startsWith("site:") || base.startsWith("ext:") || base.startsWith("mcp:") || base.startsWith("host:")) return "";
+  const dot = base.indexOf(".");
+  return dot === -1 ? "" : base.slice(0, dot);
+};
 
 /** What the agent was last told: requests waiting for the owner (id: items) and the items it held. */
 export type Known = { pending: Record<string, string[]>; held: string[] };

@@ -128,7 +128,7 @@ export default async function (pi: ExtensionAPI) {
     const model = process.env.BOTTLE_MODEL_SERVICE;
     if (!model) return view;
     const keep = (items?: string[]) => items?.filter((item) => serviceOf(item) !== model);
-    delete view.services?.[model];
+    view.resources = view.resources?.filter((r) => r.id !== model);
     view.grants = view.grants?.filter((grant) => serviceOf(grant.item) !== model);
     view.requests = view.requests
       ?.map((request) => ({
@@ -265,7 +265,7 @@ export default async function (pi: ExtensionAPI) {
       description: toolDescription,
       prepareLoadout,
       parameters: Type.Object({
-        want: Type.Array(Type.String(), {
+        want: Type.Array(Type.Union([Type.String(), Type.Object({ resource: Type.String(), action: Type.String() }, { additionalProperties: true })]), {
           description: render("param-want"),
         }),
         reason: Type.Optional(Type.String({ description: render("param-reason") })),

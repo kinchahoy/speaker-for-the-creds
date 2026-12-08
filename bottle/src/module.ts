@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { GrantInput } from "../../speaker/kinds/types.ts";
 import type { Agent } from "./agents.ts";
 
 /**
@@ -61,8 +62,8 @@ export type ModelSource = {
   /** Pi's models.json providers; `host` is the guest's model endpoint. */
   providers: (host: string) => Record<string, object>;
   route: (path: string, speaker: { url: string; agentToken: string }) => Route | undefined;
-  /** The speaker items an agent on `model` needs before Pi starts. */
-  grants?: (model: string) => string[];
+  /** The speaker capabilities an agent on `model` needs before Pi starts. */
+  grants?: (model: string) => GrantInput[];
   /** Speaker services only the model door may reach. */
   services?: string[];
   /** Whether the models answer now; a source without it is always up. */
