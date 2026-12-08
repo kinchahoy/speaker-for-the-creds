@@ -1,5 +1,6 @@
 // The item grammar speaker and bottle share: what an item looks like, how long a grant may last, and how a host
 // pattern matches a host. Pure functions only; both packages import this file.
+import { say } from './messages.ts'
 
 // A service is `name` or a scope `name:scope` (the part before the colon is the service whose key it uses); the other
 // kinds' prefixes can never be a scope's parent, so `site:x.read` stays a site.
@@ -111,22 +112,21 @@ export const parseScope = (text: string): Scope | string => {
     else if (token.startsWith('/') && [-1, token.length - 2].includes(token.indexOf('**'))) {
       scope.where.push({ method, segs: token.slice(1).split('/') })
       method = undefined
-    } else if (method) return `${method} must be followed by a path`
+    } else if (method) return say('scope_need_path', { method })
     else if ((m = /^tool=([^\s,]+(?:,[^\s,]+)*)$/.exec(token))) scope.tools = m[1].split(',')
     else if ((m = /^max=(\d+)$/.exec(token))) scope.max = Number(m[1])
     else if ((m = /^(body|query|arg)\.([^\s=<>]+)=(.+)$/.exec(token))) {
       const [, src, path, value] = m
       const op = value === '!' ? 'absent' : value === '*' ? 'any' : '='
       scope.fields.push({ src, path, op, values: value.split(',') } as Field)
-    } else return `unknown condition ${token}`
+    } else return say('scope_unknown', { token })
   }
-  if (method) return `${method} must be followed by a path`
+  if (method) return say('scope_need_path', { method })
   return scope.where.length || scope.tools || scope.max !== undefined || scope.fields.length
     ? scope
-    : 'empty conditions'
+    : say('scope_empty')
 }
-export const phrase = ({ op, values }: Field) =>
-  op === '=' ? `one of ${values.join(', ')}` : op === 'absent' ? 'absent' : 'anything or absent'
+export const phrase = (field: Field) => say('condition', field)
 
 const scalar = (value: unknown) => ['string', 'number', 'boolean'].includes(typeof value)
 const holds = ({ op, values }: Field, present: boolean, value: unknown) => {
@@ -167,23 +167,23 @@ export type Call = {
 }
 // The first condition a call fails, or undefined when the scope covers it.
 export const failing = (scope: Scope, call: Call): string | undefined => {
-  if (scope.where.length && /%2f|%5c|%2e/i.test(call.path)) return 'path has encoded / \\ or .'
+  if (scope.where.length && /%2f|%5c|%2e/i.test(call.path)) return say('scope_encoded_path')
   if (
     scope.where.length &&
     !scope.where.some((w) => (!w.method || w.method === call.method) && pathMatches(w.segs, call.path))
   )
-    return `${call.method} ${call.path} is not an allowed path`
-  if ((scope.tools || scope.fields.some((f) => f.src === 'arg')) && !call.mcp) return 'tool= and arg. need an MCP call'
+    return say('scope_path', call)
+  if ((scope.tools || scope.fields.some((f) => f.src === 'arg')) && !call.mcp) return say('scope_need_mcp')
   const bad = (src: Field['src'], root: unknown) => {
     for (const field of scope.fields.filter((f) => f.src === src)) {
       const [present, value] = lookup(field, root)
-      if (!holds(field, present, value)) return `${src}.${field.path} must be ${phrase(field)}`
+      if (!holds(field, present, value)) return say('scope_field', { src, path: field.path, must: phrase(field) })
     }
   }
   const wrong = bad('query', call.query ?? {})
   if (wrong) return wrong
   if (call.body) {
-    if (call.body.json === undefined && scope.fields.some((f) => f.src === 'body')) return 'body must be JSON'
+    if (call.body.json === undefined && scope.fields.some((f) => f.src === 'body')) return say('scope_body_json')
     const wrongBody = bad('body', call.body.json)
     if (wrongBody) return wrongBody
   }
@@ -194,18 +194,17 @@ export const failing = (scope: Scope, call: Call): string | undefined => {
       | undefined
     )[]) {
       const method = message?.method
-      if (typeof method !== 'string') return 'body must be JSON-RPC'
+      if (typeof method !== 'string') return say('scope_body_rpc')
       if (method.startsWith('notifications/') || mcpReadMethods.has(method)) continue
       const arg = scope.fields.filter((f) => f.src === 'arg')
       if (method !== 'tools/call') {
-        if (scope.tools || arg.length) return `MCP method ${method} is not allowed`
+        if (scope.tools || arg.length) return say('scope_mcp_method', { method })
         continue
       }
-      if (scope.tools && !scope.tools.includes(String(message?.params?.name)))
-        return `tool must be one of ${scope.tools.join(', ')}`
+      if (scope.tools && !scope.tools.includes(String(message?.params?.name))) return say('scope_tool', scope)
       const wrongArg = bad('arg', message?.params?.arguments)
       if (wrongArg) return wrongArg
     }
   }
-  if (scope.max !== undefined && (call.uses ?? 0) >= scope.max) return `max=${scope.max} calls reached`
+  if (scope.max !== undefined && (call.uses ?? 0) >= scope.max) return say('scope_max', scope)
 }

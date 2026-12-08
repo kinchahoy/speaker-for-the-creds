@@ -1,7 +1,8 @@
 import type { Context } from 'hono'
-import { type Agent, type Core, type Group, plural } from './core.ts'
+import { type Agent, type Core, type Group } from './core.ts'
 import type { Request } from './engine.ts'
 import { kindOf } from './items.ts'
+import { say } from './messages.ts'
 
 // What an agent sees of its own standing: GET /_speaker/catalog, as JSON.
 
@@ -12,9 +13,7 @@ const secretsView = (core: Core, c: Context, agent: Agent) => {
     ca = '${XDG_STATE_HOME:-$HOME/.local/state}/speaker/ca.pem'
   // The gh/git hint only makes sense for a secret that GitHub hosts accept.
   const gitHint = (hosts: string[]) =>
-    hosts.some((host) => /(^|\.)github\.com$/.test(host))
-      ? { git: 'Run `gh auth setup-git` once so git takes its credentials from gh.' }
-      : {}
+    hosts.some((host) => /(^|\.)github\.com$/.test(host)) ? { git: say('git_hint') } : {}
   const granted = new Map(secretGrants(agent.id).map((secret) => [secret.name, secret]))
   return Object.fromEntries(
     Object.entries(ownerSecrets()).map(([name, { hosts, env, release }]) => {
@@ -23,7 +22,7 @@ const secretsView = (core: Core, c: Context, agent: Agent) => {
         return [
           name,
           grant
-            ? { release, state: 'granted', until: grant.until, read: `GET ${base}/_speaker/secrets/${name}` }
+            ? { release, state: 'granted', until: grant.until, read: say('secret_read', { base, name }) }
             : { release, state: 'ask' },
         ]
       if (!grant) return [name, { hosts, env, state: 'ask' }]
@@ -46,7 +45,7 @@ const secretsView = (core: Core, c: Context, agent: Agent) => {
           ...(agent.host
             ? {}
             : {
-                certificate: `Run once: curl -s ${base}/_speaker/proxy/ca.pem -o "${ca}". SSL_CERT_FILE is for gh. For git, set GIT_SSL_CAINFO to the same file, or run git config --global http.sslCAInfo "${ca}".`,
+                certificate: say('certificate', { base, ca }),
               }),
           ...gitHint(hosts),
         },
@@ -84,17 +83,15 @@ export function catalogView(
     offeredGroups.map(([name, group]) => {
       // Targets and shares are never named to agents, not even inside a group: only a count shows.
       const hidden = (kind: string) => group.items.filter((item) => kindOf(item) === kind).length
-      const also = [
-        hidden('ssh') && plural(hidden('ssh'), 'SSH target', 'SSH targets'),
-        hidden('folder') && plural(hidden('folder'), 'folder', 'folders'),
-      ].filter(Boolean)
+      const ssh = hidden('ssh'),
+        folders = hidden('folder')
       return [
         name,
-        also.length
+        ssh || folders
           ? {
               ...group,
               items: group.items.filter((item) => !['ssh', 'folder'].includes(kindOf(item) ?? '')),
-              also: also.join(', '),
+              also: say('also', { ssh, folders }),
             }
           : group,
       ]
@@ -148,7 +145,7 @@ export function catalogView(
         {
           ...held(mine.find((g) => g.item === `browser:${site}`)),
           open: core.browser.live(site),
-          use: `POST ${baseOf(c)}/_speaker/browser/${site} {"args":["snapshot","-i"]}`,
+          use: say('browser_use', { base: baseOf(c), site }),
         },
       ]),
     ),
@@ -162,36 +159,20 @@ export function catalogView(
  */
 export function offerText(view: ReturnType<typeof catalogView>, base: string) {
   type State = { state: string }
-  const mark = (...states: State[]) => (states.some((s) => s.state === 'granted') ? ' (you hold it)' : '')
-  const services = Object.entries(view.services).filter(([, s]) => s.read.state !== 'never' || s.full.state !== 'never')
-  const line = ([id, s]: (typeof services)[number]) => `- ${id}${s.about ? `: ${s.about}` : ''}${mark(s.read, s.full)}`
-  const secrets = Object.entries(view.secrets) as [string, State & { release?: boolean; hosts?: string[] }][]
-  const section = (title: string, lines: string[]) => (lines.length ? [title, ...lines, ''] : [])
-  return [
-    ...section(
-      `APIs: ask for <name>.read (or .full to change things) by calling ${base}/<name>/<path> with Speaker-Wait: 60.`,
-      services.filter(([, s]) => !s.mcp).map(line),
-    ),
-    ...section(
-      `MCP servers: ask for <name>.read (or .full) via POST ${base}/_speaker/requests with {"want":["<name>.read"],"reason":"..."}, then point your MCP client at ${base}/<name> with your Authorization header.`,
-      services.filter(([, s]) => s.mcp).map(line),
-    ),
-    ...section(
-      `CLI tokens (e.g. gh, git): ask for secret:<NAME> via POST ${base}/_speaker/requests with {"want":["secret:<NAME>"],"reason":"..."}; speaker swaps the real token in via HTTPS_PROXY.`,
-      secrets.filter(([, s]) => !s.release).map(([name, s]) => `- ${name}, for ${s.hosts?.join(', ')}${mark(s)}`),
-    ),
-    ...section(
-      `Plain secrets (read once granted): ask for secret:<NAME> via POST ${base}/_speaker/requests with {"want":["secret:<NAME>"],"reason":"..."}.`,
-      secrets.filter(([, s]) => s.release).map(([name, s]) => `- ${name}${mark(s)}`),
-    ),
-    ...section(
-      `Signed-in websites: ask for browser:<site> via POST ${base}/_speaker/requests with {"want":["browser:<site>"],"reason":"..."}.`,
-      Object.entries(view.browsers).map(([site, s]) => `- ${site}${s.open ? '' : ' (not open now)'}${mark(s)}`),
-    ),
-    ...section(
-      `Groups (several items on one card): ask for group:<name> via POST ${base}/_speaker/requests with {"want":["group:<name>"],"reason":"..."}.`,
-      Object.entries(view.groups).map(([name, g]) => `- ${name}${g.description ? `: ${g.description}` : ''}`),
-    ),
-    `Unlisted: ssh:<target> and folder:<share>[:rw] — ask via POST ${base}/_speaker/requests with the exact name your task gives.`,
-  ].join('\n')
+  const holds = (...states: State[]) => states.some((s) => s.state === 'granted')
+  const services = Object.entries(view.services)
+    .filter(([, s]) => s.read.state !== 'never' || s.full.state !== 'never')
+    .map(([id, s]) => ({ id, about: s.about, mcp: s.mcp, held: holds(s.read, s.full) }))
+  const secrets = (Object.entries(view.secrets) as [string, State & { release?: boolean; hosts?: string[] }][]).map(
+    ([name, s]) => ({ name, hosts: s.hosts, release: s.release, held: holds(s) }),
+  )
+  return say('offer', {
+    base,
+    apis: services.filter((s) => !s.mcp),
+    mcps: services.filter((s) => s.mcp),
+    tokens: secrets.filter((s) => !s.release),
+    plain: secrets.filter((s) => s.release),
+    browsers: Object.entries(view.browsers).map(([site, s]) => ({ site, open: s.open, held: holds(s) })),
+    groups: Object.entries(view.groups).map(([name, g]) => ({ name, description: g.description })),
+  })
 }

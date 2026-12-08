@@ -24,6 +24,7 @@ import writeFile from 'write-file-atomic'
 import { z } from 'zod'
 import type { Description } from './engine.ts'
 import { type SessionState, sessionTable, transition } from './lifecycle.ts'
+import { say } from './messages.ts'
 
 const { Client: SshClient, Server: SshServer, utils } = ssh2
 const { SFTP } = createRequire(import.meta.url)('ssh2/lib/protocol/SFTP.js') as {
@@ -129,7 +130,7 @@ function openSftpOnExec(client: Client, command: string): Promise<SFTPWrapper> {
         },
       }
       const remote = new SFTP(shim, { type: 'session', incoming: { id: 0, state: 'open' }, outgoing })
-      const onClose = () => fail(new Error('The target sftp-server closed unexpectedly'))
+      const onClose = () => fail(new Error(say('sftp_closed')))
       remote
         .once('ready', () => {
           remote.off('error', fail).off('close', onClose)
@@ -361,18 +362,17 @@ export async function createJump(env: Env) {
   }
   function unknownName(item: string) {
     const r = resolveJumpItem(item)
-    if (r && !(r.kind === 'ssh' ? r.target : r.share))
-      return `There is no ${r.kind === 'ssh' ? 'SSH target' : 'folder'} named ${r.name} that you can use.`
+    if (r && !(r.kind === 'ssh' ? r.target : r.share)) return say('unknown_name', r)
   }
   function unavailable(_agentId: string, item: string) {
     const r = resolveJumpItem(item)
     if (!r) return undefined
-    if (r.kind === 'ssh') return r.target ? undefined : `there is no target named ${r.name}`
+    if (r.kind === 'ssh') return r.target ? undefined : say('there_is_no', { thing: 'target named', name: r.name })
     return !r.share
-      ? `there is no share named ${r.name}`
+      ? say('there_is_no', { thing: 'share named', name: r.name })
       : r.target?.sftp
         ? undefined
-        : `the target of ${r.name} has no sftp-server`
+        : say('share_no_sftp', r)
   }
   const overSsh = (grant: { agentId: string; item: string }) =>
     Boolean(resolveJumpItem(grant.item)) && unavailable(grant.agentId, grant.item) === undefined
@@ -523,44 +523,35 @@ export async function createJump(env: Env) {
         const sess = accept()
         const refuse = (ch: ServerChannel, message: string, fields: Record<string, unknown> = {}) => {
           env.audit('ssh_refused', { agent: who, source, why: message, ...fields })
-          ch.stderr.write(`speaker: ${message}. Check GET /_speaker/catalog\n`)
+          ch.stderr.write(`${say('ssh_refusal', { message })}\n`)
           ch.exit(1)
           ch.close()
         }
         for (const ev of ['pty', 'x11', 'auth-agent'] as const) sess.on(ev, (_a: unknown, r: () => void) => r())
-        sess.on('shell', (acceptShell) =>
-          refuse(acceptShell(), 'Name a target and a command: ssh … <target> <command>'),
-        )
+        sess.on('shell', (acceptShell) => refuse(acceptShell(), say('ssh_usage')))
         sess.on('exec', (acceptExec, _r, { command }) => {
           const ch = acceptExec()
           const grants = sshGrants(who)
-          if (!grants.length) return refuse(ch, 'You have no active SSH or folder grant')
+          if (!grants.length) return refuse(ch, say('ssh_no_grant'))
           const word = /^\S*/.exec(command)?.[0] ?? ''
           const rest = command.slice(word.length).replace(/^\s+/, '')
           if (word === 'rsync' || word === 'scp')
-            return refuse(
-              ch,
-              word === 'scp'
-                ? 'legacy scp (-O) is not supported here; use default scp, sftp or sshfs'
-                : 'rsync is not supported here; use sftp',
-              { command },
-            )
-          if (!word) return refuse(ch, 'Name a target and a command: ssh … <target> <command>')
+            return refuse(ch, word === 'scp' ? say('ssh_no_scp') : say('ssh_no_rsync'), { command })
+          if (!word) return refuse(ch, say('ssh_usage'))
           const grant = grants.find((g) => g.item === `ssh:${word}`)
           const target = settings.targets[word]
           if (!grant || !target)
             return refuse(
               ch,
               grants.some((g) => shareOf(g.item)?.name === word)
-                ? 'A folder grant allows sftp only: use sftp, scp or sshfs'
-                : `You have no SSH grant for "${word}"`,
+                ? say('ssh_folder_only')
+                : say('ssh_no_grant_for', { word }),
               { command },
             )
-          if (!rest)
-            return refuse(ch, 'Give a command to run: interactive sessions are not available', { target: word })
+          if (!rest) return refuse(ch, say('ssh_no_interactive'), { target: word })
           let targetClient: Client | undefined
           const active = createSession(who, source, (why) => {
-            if (why) ch.stderr.write(`speaker: the session ended: ${why}. Check GET /_speaker/catalog\n`)
+            if (why) ch.stderr.write(`${say('ssh_ended', { why })}\n`)
             targetClient?.destroy()
             ch.destroy()
             conn.end()
@@ -572,7 +563,7 @@ export async function createJump(env: Env) {
               if (active.state === 'closed') return client.destroy()
               targetClient = client
               client.exec(rest, (err, remote) => {
-                if (err) return (ch.stderr.write(`speaker: ${err.message}\n`), ch.exit(1), ch.close())
+                if (err) return (ch.stderr.write(`${say('ssh_error', { why: err.message })}\n`), ch.exit(1), ch.close())
                 ch.pipe(remote)
                 remote.pipe(ch)
                 remote.stderr.pipe(ch.stderr)
@@ -580,7 +571,9 @@ export async function createJump(env: Env) {
                 remote.on('close', () => (ch.close(), client.end()))
               })
             })
-            .catch((err: Error) => (ch.stderr.write(`speaker: ${err.message}\n`), ch.exit(1), ch.close()))
+            .catch(
+              (err: Error) => (ch.stderr.write(`${say('ssh_error', { why: err.message })}\n`), ch.exit(1), ch.close()),
+            )
         })
         sess.on('sftp', (acceptSftp) => handleSftp(who, source, conn, acceptSftp()))
       })
@@ -620,12 +613,12 @@ export async function createJump(env: Env) {
       const sshGrant = grants.find((g) => g.item === `ssh:${name}`)
       const alias = share ? share.target : sshGrant ? name : undefined
       const target = alias === undefined ? undefined : settings.targets[alias]
-      if (alias === undefined || !target) return `You have no grant for "${name}"`
-      if (!target.sftp) return `${alias} has no sftp-server`
+      if (alias === undefined || !target) return say('sftp_no_grant', { name })
+      if (!target.sftp) return say('no_sftp', { alias })
       const readOnly = share ? !folder.item.endsWith(':rw') : false
       const serverCmd = share ? `${target.sftp} -d ${sh(share.path)}${readOnly ? ' -R' : ''}` : target.sftp
       targetClient = await connectTarget(target)
-      if (active.state === 'closed') return (targetClient.destroy(), 'The session ended')
+      if (active.state === 'closed') return (targetClient.destroy(), say('sftp_ended'))
       const remote = await openSftpOnExec(targetClient, serverCmd)
       const root = share ? await remoteRealpath(remote, '.') : '/'
       beginSession(
@@ -648,17 +641,16 @@ export async function createJump(env: Env) {
       if (comps.some((c) => !c.length))
         return op.name === 'realpath'
           ? (sftp.name(id, [{ filename: '/', longname: '/', attrs: emptyAttrs }]), undefined)
-          : refuse(id, 'Name a share first: paths start with <share>/')
+          : refuse(id, say('sftp_name_share'))
       const m =
         mounted ??
         (await (mounting ??= mount(comps[0][0]).catch((err) => ((mounting = undefined), Promise.reject(err)))))
       if (typeof m === 'string') return ((mounting = undefined), refuse(id, m))
-      if (comps.some((c) => c[0] !== m.name)) return refuse(id, `One share per session: this one is ${m.name}`)
-      if (op.write && m.readOnly) return refuse(id, 'This grant is read-only')
+      if (comps.some((c) => c[0] !== m.name)) return refuse(id, say('sftp_one_share', m))
+      if (op.write && m.readOnly) return refuse(id, say('sftp_read_only'))
       const rests = comps.map((c) => c.slice(1))
       const onTargetPath = (rest: string[]) => (m.absolute ? `/${rest.join('/')}` : rest.join('/') || '.')
-      if (!m.absolute && !op.rootOk && rests.some((r) => !r.length))
-        return refuse(id, 'The share itself cannot be changed')
+      if (!m.absolute && !op.rootOk && rests.some((r) => !r.length)) return refuse(id, say('sftp_share_itself'))
       if (!m.absolute) {
         const prefix = m.root.endsWith('/') ? m.root : `${m.root}/`
         for (const rest of rests) {
@@ -669,7 +661,7 @@ export async function createJump(env: Env) {
           } catch (err) {
             return (replyErr(id, err as Error & { code?: number }), undefined)
           }
-          if (!(resolved === m.root || resolved.startsWith(prefix))) return refuse(id, 'Outside the share')
+          if (!(resolved === m.root || resolved.startsWith(prefix))) return refuse(id, say('sftp_outside'))
         }
       }
       env.audit('ssh_file', {
@@ -689,9 +681,9 @@ export async function createJump(env: Env) {
         .catch((err: Error) => replyErr(id, err))
     const withHandle = (id: number, write: boolean, fn: (m: Mounted) => void) =>
       !mounted
-        ? refuse(id, 'Name a share first: paths start with <share>/', STATUS_CODE.FAILURE)
+        ? refuse(id, say('sftp_name_share'), STATUS_CODE.FAILURE)
         : write && mounted.readOnly
-          ? refuse(id, 'This grant is read-only')
+          ? refuse(id, say('sftp_read_only'))
           : fn(mounted)
     const statusCb = (id: number) => (err?: Error | null) => (err ? replyErr(id, err) : sftp.status(id, STATUS_CODE.OK))
     const attrsCb = (id: number) => (err: Error | undefined, stats: Attributes) =>
@@ -700,8 +692,8 @@ export async function createJump(env: Env) {
       err ? replyErr(id, err) : sftp.handle(id, handle)
 
     for (const [ev, msg] of [
-      ['SYMLINK', () => 'SFTP symlink is not supported'],
-      ['EXTENDED', (ext: unknown) => `SFTP extension ${String(ext)} is not supported`],
+      ['SYMLINK', () => say('sftp_no_symlink')],
+      ['EXTENDED', (ext: unknown) => say('sftp_no_extension', { ext: String(ext) })],
     ] as const)
       sftp.on(ev, (id: number, arg: unknown) => refuse(id, msg(arg), STATUS_CODE.OP_UNSUPPORTED))
 
@@ -744,7 +736,7 @@ export async function createJump(env: Env) {
           if (err) return replyErr(id, err)
           const shown = virtual(m, abs)
           return shown === undefined
-            ? refuse(id, 'Outside the share')
+            ? refuse(id, say('sftp_outside'))
             : sftp.name(id, [{ filename: shown, longname: shown, attrs: emptyAttrs }])
         }),
       ),
@@ -810,7 +802,7 @@ export async function createJump(env: Env) {
     const live = sshGrants()
     for (const session of [...sessions.values()])
       if (!live.some((grant) => grant.agentId === session.agent && (!session.grant || grant.id === session.grant)))
-        end(session, 'its grant ended')
+        end(session, say('why_grant_ended'))
     clearTimeout(timer)
     if (!live.length) return stopJump()
     await startJump()
@@ -832,7 +824,7 @@ export async function createJump(env: Env) {
         undefined,
         (form) => {
           const session = sessions.get(String(form.id))
-          if (session) end(session, 'ended by the owner')
+          if (session) end(session, say('why_owner_ended'))
         },
       ],
     ]
@@ -864,7 +856,7 @@ export async function createJump(env: Env) {
         .map(({ id, agent, what, started }) => ({ id, agent, what, started })),
     async stop() {
       clearTimeout(timer)
-      for (const session of [...sessions.values()]) end(session, 'speaker stopped')
+      for (const session of [...sessions.values()]) end(session, say('why_stopped'))
       await stopJump()
       speakerKey = undefined
     },

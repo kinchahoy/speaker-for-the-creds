@@ -24,7 +24,7 @@ Pick one short task ID for this session (e.g. `obsidian-sync-4f9a`) and send it 
 ```sh
 H="${XDG_STATE_HOME:-$HOME/.local/state}/speaker/header"
 
-# First call when you lack access (Speaker-Wait holds up to 60s while the owner decides):
+# First call when you lack access (Speaker-Wait holds for that many seconds, up to 120, while the owner decides):
 curl -s -m 70 -H @"$H" -H 'Speaker-Agent: <task-id>' \
   -H 'Speaker-Wait: 60' -H 'Speaker-Reason: <one sentence>' \
   "$SPEAKER_URL/<service>/<path>"

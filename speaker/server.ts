@@ -10,6 +10,7 @@ import { adminApp } from './admin.ts'
 import { agentApi } from './api.ts'
 import { agentError, createCore, type Env, readConfig } from './core.ts'
 import { IllegalTransition } from './lifecycle.ts'
+import { say } from './messages.ts'
 
 export { readConfig }
 export const wss = new WebSocketServer({ noServer: true })
@@ -40,11 +41,11 @@ export async function createApp(config: ReturnType<typeof readConfig>) {
       core.tally(
         caller.agent,
         'refused',
-        error instanceof z.ZodError ? z.prettifyError(error).replaceAll('\n', ' ') : 'Body is not valid JSON',
+        error instanceof z.ZodError ? z.prettifyError(error).replaceAll('\n', ' ') : say('bad_json'),
       )
     if (error instanceof z.ZodError)
-      return agentError(c, 400, 'invalid', 'The request body is invalid', {
-        next: 'Fix the listed fields and repeat the call',
+      return agentError(c, 400, 'invalid', say('bad_body'), {
+        next: say('bad_body_next'),
         fields: error.issues.map((issue) => ({
           path: issue.path.join('.'),
           message: issue.message,
@@ -52,10 +53,10 @@ export async function createApp(config: ReturnType<typeof readConfig>) {
         })),
       })
     if (error instanceof SyntaxError)
-      return agentError(c, 400, 'invalid', 'Body is not valid JSON', { next: 'Send a JSON body' })
+      return agentError(c, 400, 'invalid', say('bad_json'), { next: say('bad_json_next') })
     core.audit('request_failed', { type: error.name, message: error.message })
-    return agentError(c, 500, 'internal_error', 'Speaker failed on this call', {
-      tell_user: 'Speaker hit an internal error; check its log',
+    return agentError(c, 500, 'internal_error', say('internal'), {
+      tell_user: say('internal_tell'),
     })
   })
   // Clock-driven transitions apply before every request.

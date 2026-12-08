@@ -18,6 +18,7 @@ import 'reflect-metadata'
 import * as x509 from '@peculiar/x509'
 import { z } from 'zod'
 import { coversAny } from './items.ts'
+import { say } from './messages.ts'
 
 // `Proxy-Authorization: Basic base64(<user>:<token>)`; the user part is ignored, so the token is all after the first colon.
 const basicPassword = z
@@ -133,12 +134,7 @@ export function createProxy(hooks: ProxyHooks): Server {
       res.writeHead(status, { 'content-type': 'text/plain', connection: 'close' }).end(`${message}\n`)
     }
     const secrets = hooks.secrets(agent).filter(({ hosts }) => coversAny(hosts, host))
-    if (!secrets.length)
-      return answer(
-        403,
-        `speaker: your access to ${host} ended (revoked or expired). Check GET /_speaker/catalog.`,
-        'secret_proxy_refused',
-      )
+    if (!secrets.length) return answer(403, say('proxy_access_ended', { host }), 'secret_proxy_refused')
     const headers: OutgoingHttpHeaders = { ...req.headers, host: port === '443' ? host : `${host}:${port}` }
     for (const name of ['connection', 'proxy-connection', 'proxy-authorization', 'keep-alive', 'upgrade'])
       delete headers[name]
@@ -162,14 +158,14 @@ export function createProxy(hooks: ProxyHooks): Server {
     upstream.on('error', (error) => {
       if (res.headersSent) return void res.destroy()
       hooks.log('secret_proxy_upstream_failed', { agent, host, error: error.message })
-      answer(502, `speaker: could not reach ${host}: ${error.message}`)
+      answer(502, say('proxy_unreachable', { host, why: error.message }))
     })
     res.on('close', () => upstream.destroy())
     req.pipe(upstream)
   }
 
   const proxy = createServer((_req, res) =>
-    res.writeHead(405, { 'content-type': 'text/plain' }).end("speaker's proxy takes HTTPS CONNECT only\n"),
+    res.writeHead(405, { 'content-type': 'text/plain' }).end(`${say('proxy_connect_only')}\n`),
   )
   proxy.on('connect', async (req, socket: Socket, head) => {
     socket.on('error', () => undefined)
@@ -181,17 +177,10 @@ export function createProxy(hooks: ProxyHooks): Server {
       host = host.replace(/^\[|\]$/g, '')
       port ||= '443'
       const token = basicPassword.safeParse(req.headers['proxy-authorization']).data
-      if (!token)
-        throw new Refusal(
-          407,
-          'speaker: proxy credentials needed. Use http://agent:<your speaker token>@<speaker>:<proxy port>',
-        )
+      if (!token) throw new Refusal(407, say('proxy_credentials'))
       ;({ agent } = hooks.authenticate(token, socket.remoteAddress?.replace(/^::ffff:/, '')))
       if (!hooks.secrets(agent).some(({ hosts }) => coversAny(hosts, host)))
-        throw new Refusal(
-          403,
-          `speaker: no secret grant covers ${host}. Ask for secret:<NAME> via POST /_speaker/requests (see GET /_speaker/catalog).`,
-        )
+        throw new Refusal(403, say('proxy_no_grant', { host }))
       const { key, cert } = await leaf(host)
       const tunnel = createHttpsServer({ key, cert }, tunnelHandler(agent, host, port))
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
@@ -199,7 +188,7 @@ export function createProxy(hooks: ProxyHooks): Server {
       tunnel.emit('connection', socket)
     } catch (error) {
       const refusal =
-        error instanceof Refusal ? error : new Refusal(502, `speaker: proxy failed: ${(error as Error).message}`)
+        error instanceof Refusal ? error : new Refusal(502, say('proxy_failed', { why: (error as Error).message }))
       hooks.log('secret_proxy_refused', { agent, host, status: refusal.status, reason: refusal.message })
       refuse(socket, refusal.status, refusal.message)
     }

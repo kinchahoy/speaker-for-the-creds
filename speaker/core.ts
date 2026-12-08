@@ -36,6 +36,7 @@ import {
   type Scope,
 } from './items.ts'
 import { createJump } from './jump.ts'
+import { say } from './messages.ts'
 import { createCa, createProxy, type ProxySecret, Refusal } from './proxy.ts'
 import { addSubscription, removeSubscription, sendPush, vapidKeys } from './push.ts'
 import {
@@ -64,10 +65,7 @@ export const urlSchema = z.url().refine((value) => {
 const sshKeySchema = z
   .string()
   .trim()
-  .regex(
-    /^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/=]+( [^\r\n]*)?$/,
-    'Send one ed25519 or ECDSA public key',
-  )
+  .regex(/^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/=]+( [^\r\n]*)?$/, say('bad_ssh_key'))
 const durationSchema = z.enum(durationNames).default('2h')
 const adminDurationSchema = z.enum([...durationSchema.unwrap().options, 'permanent']).default('2h')
 const requestLifetime = 2 * 3600_000
@@ -115,15 +113,15 @@ const itemSchema = z
   .string()
   .trim()
   .max(500)
-  .refine((item) => kindOf(item) !== undefined, `An item is one of: ${itemForms.join(', ')}`)
+  .refine((item) => kindOf(item) !== undefined, say('bad_item', { forms: itemForms }))
 // Item kinds a sandbox host may declare it enforces.
 const hostKinds = ['secret', 'site', 'folder', 'mcp', 'ext'] as const
 // SHA-256 of the empty string: what a setup that never wrote its token file sends.
 const emptyHash = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
 const hashSchema = z
   .string()
-  .regex(/^[a-f0-9]{64}$/, 'tokenHash must be 64 lowercase hex characters (SHA-256 of the token)')
-  .refine((value) => value !== emptyHash, 'tokenHash is the hash of an empty token; write the token first')
+  .regex(/^[a-f0-9]{64}$/, say('bad_token_hash'))
+  .refine((value) => value !== emptyHash, say('empty_token_hash'))
 export const groupDescriptionSchema = z
   .string()
   .trim()
@@ -162,7 +160,7 @@ const selfReported = (field: 'label' | 'agent' | 'title') =>
     .trim()
     .min(1)
     .max(identityFields[field].max)
-    .refine((text) => !/[\p{Cc}\p{Cf}]/u.test(text), 'Control and invisible formatting characters are not allowed')
+    .refine((text) => !/[\p{Cc}\p{Cf}]/u.test(text), say('invisible_characters'))
 export const titleSchema = selfReported('title')
 export const identitySchema = z.object({
   label: selfReported('label'),
@@ -172,7 +170,7 @@ export const identitySchema = z.object({
 // (the owner started the template), so speaker only records and shows them; they are not grants and cannot be revoked here.
 export const hostAgentSchema = identitySchema.extend({
   launched: z
-    .array(itemSchema.refine((item) => kindOf(item) === 'ext', 'Only extensions are given at launch'))
+    .array(itemSchema.refine((item) => kindOf(item) === 'ext', say('launch_extensions')))
     .max(50)
     .default([]),
   template: idSchema.optional(),
@@ -193,7 +191,7 @@ export const enrollSchema = identitySchema
     sshKey: sshKeySchema.optional(),
   })
   .refine((value) => value.want.length === 0 || value.reason, {
-    message: 'reason is required with want',
+    message: say('reason_required'),
     path: ['reason'],
   })
 const listSchema = z.union([z.string(), z.array(z.string())]).transform((value) => [value].flat())
@@ -437,8 +435,8 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     vault.state === 'unlocked'
       ? undefined
       : vault.state === 'unset'
-        ? { message: 'Speaker has no owner password yet', tell_user: `Set an owner password at ${base}/admin` }
-        : { message: 'Speaker is locked', tell_user: `Speaker restarted: sign in at ${base}/admin to unlock` }
+        ? { message: say('no_password'), tell_user: say('no_password_tell', { base }) }
+        : { message: say('locked'), tell_user: say('locked_tell', { base }) }
   // A service's key, or '' for a keyless service; undefined when a keyed service has none yet.
   // A service's key is its own, or that of the wider service it names in auth.secret, which it must sit inside.
   const credentialOf = (id: string) => {
@@ -657,8 +655,8 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       scopeOf(item)
     } catch (error) {
       return {
-        message: `${item} is refused: ${(error as Error).message}`,
-        next: 'Read "Asking for a narrow scope" in the speaker skill, or GET /_speaker/help',
+        message: say('scope_refused', { item, why: (error as Error).message }),
+        next: say('scope_refused_next'),
       }
     }
   }
@@ -695,8 +693,8 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   const hostGrant = (id: string) => engine.held(id, [hostItem(id)])
 
   const refuse = (item: string, real: string[], what: string): Refused => ({
-    message: `${item} is not something you can ask for. ${what} you can ask for: ${real.length ? real.join(', ') : 'none'}.`,
-    next: 'GET /_speaker/catalog',
+    message: say('not_offered', { item, what, names: real }),
+    next: say('catalog_hint'),
   })
   const unavailable = (why: string) => ({ to: 'unavailable', why }) as const
   // A wildcard over a whole top-level domain, such as *.com: approving it opens far more than one service.
@@ -719,7 +717,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       return message
         ? {
             message,
-            next: 'Use the exact name your task or the owner gave you; read "Folders and SSH" in GET /_speaker/help',
+            next: say('unknown_name_next'),
           }
         : undefined
     },
@@ -755,7 +753,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     admission: (item: string) =>
       names().includes(item.slice(prefix.length))
         ? ({ to: 'ask' } as const)
-        : unavailable(`there is no ${thing} ${item.slice(prefix.length)}`),
+        : unavailable(say('there_is_no', { thing, name: item.slice(prefix.length) })),
   })
   const kinds: Record<string, Kind> = {
     service: {
@@ -775,8 +773,8 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       },
       admission(item) {
         const { id, write } = serviceItem(item) as { id: string; write: boolean }
-        if (!Object.hasOwn(services, id)) return unavailable(`there is no service ${id}`)
-        if (credentialOf(id) === undefined) return unavailable(`${id} has no key`)
+        if (!Object.hasOwn(services, id)) return unavailable(say('there_is_no', { thing: 'service', name: id }))
+        if (credentialOf(id) === undefined) return unavailable(say('service_has_no_key', { id }))
         return { to: write ? services[id].write : services[id].read }
       },
       describe(item, agentId) {
@@ -1223,11 +1221,11 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   const proxy = createProxy({
     authenticate(token, source) {
       const notice = lockNotice()
-      if (notice) throw new Refusal(503, `${notice.message}. ${notice.tell_user}`)
+      if (notice) throw new Refusal(503, say('proxy_locked', notice))
       const found = resolveAgent(token, source)
       if ('agent' in found) return { agent: found.agent.id }
-      if (found.refused === 'revoked') throw new Refusal(403, 'The owner revoked this agent. Stop and tell the owner')
-      throw new Refusal(407, 'Unknown token or address. Enroll again (read "Set up" in GET /_speaker/help)')
+      if (found.refused === 'revoked') throw new Refusal(403, say('proxy_revoked'))
+      throw new Refusal(407, say('proxy_unknown_token'))
     },
     secrets: secretGrants,
     ca: certificateAuthority,

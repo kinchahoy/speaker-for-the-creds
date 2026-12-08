@@ -11,6 +11,7 @@ import WebSocket from 'ws'
 import { z } from 'zod'
 import { coversAny } from './items.ts'
 import { type BrowserState, browserTable, transition } from './lifecycle.ts'
+import { say } from './messages.ts'
 
 export type BrowserSite = { startUrl: string; domains: string[] }
 type Env = {
@@ -100,15 +101,15 @@ export function createBrowser(env: Env) {
     const [command, ...rest] = args
     const flag = rest.find((arg) => arg.startsWith('-') && !(command === 'snapshot' && ['-i', '-c'].includes(arg)))
     if (![...browserUsage.map((usage) => usage.split(' ')[0]), 'goto'].includes(command))
-      return `${command} is not a browser command you can send`
-    if (flag) return `${flag} is not allowed: no argument may start with -`
-    if (command === 'screenshot' && rest.length) return 'screenshot takes no arguments'
-    if (command === 'get' && !['url', 'title', 'text'].includes(rest[0])) return 'get takes url, title or text'
+      return say('browser_unknown_command', { command })
+    if (flag) return say('browser_flag', { flag })
+    if (command === 'screenshot' && rest.length) return say('browser_screenshot_args')
+    if (command === 'get' && !['url', 'title', 'text'].includes(rest[0])) return say('browser_get_args')
     if (command === 'open' || command === 'goto') {
       const url = URL.canParse(rest[0]) ? new URL(rest[0]) : undefined
       const domains = env.sites()[site].domains
       if (rest.length !== 1 || !url || !['http:', 'https:'].includes(url.protocol) || !coversAny(domains, url.hostname))
-        return `${command} takes one http(s) URL on ${domains.join(', ')}`
+        return say('browser_open_args', { command, domains })
     }
     return undefined
   }
