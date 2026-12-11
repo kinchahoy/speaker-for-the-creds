@@ -138,6 +138,8 @@ Pi, the agent, opens in the terminal and works in a throwaway Linux VM with no n
 3. **Direct agent** (Claude Code, Codex, any agent with `curl`): give it `SPEAKER_URL` and tell it to read `$SPEAKER_URL/`, as in [Try it in two minutes](#try-it-in-two-minutes).
 4. **Herdr (optional):** install the mod as in [speaker's README](speaker/README.md#owner-api-and-the-herdr-mod).
 
+For an existing installation, see [how to update Speaker and Bottle](speaker/README.md#updating-an-existing-install).
+
 **Remove everything:** `docker compose -f speaker/compose.yaml down -v` (speaker and its stored keys), `rm -rf ~/.bottle ~/agent-space`, and `docker rmi bottle-guest`.
 
 ## Where configuration lives

@@ -48,6 +48,13 @@ docker compose logs --tail=100 speaker
 - Bring a reverse proxy for HTTPS. Raise its timeout above 120 s, because speaker holds waiting calls that long. Set `TRUSTED_PROXY` to its IP or Docker service name (speaker looks the name up again every 30 seconds); speaker then takes the last `X-Forwarded-For` entry from it and ignores that header from everyone else. External login middleware, if any, goes on `/admin` and its child paths only, so agents can still use their tokens.
 - Run one replica. Keep the data volume outside every agent's file access. `audit.jsonl` rotates at 5 MiB: the old file becomes `audit.jsonl.1` and the one before it is replaced.
 
+### Updating an existing install
+
+1. If deploying through Herdr, run `hc machine login <host>` in a terminal and unlock the SSH key there if prompted. Check access with `hc exec --on <host> -- true`. The Speaker owner password is entered at `/admin` after the restart.
+2. Let active Bottle runs finish. Restarting Speaker ends current grants and browser sessions. Pick the same Git revision for Speaker and Bottle. Back up the Speaker data volume and Bottle config, check the live config against the new revision, and prepare both updates before restarting. From the existing Speaker Compose directory, `docker compose build --build-arg LOCKED=1 speaker` builds with the tested lockfile. See [Bottle build and run](../bottle/README.md#build-and-run) and [Guest image](../bottle/README.md#guest-image) for its runtime, guest, and Pi tree.
+3. Run `docker compose up -d speaker` from that directory, sign in at `/admin` to unlock Speaker, and start the updated Bottle service. Approve its existing host card within five minutes of Bottle trying to connect. If Bottle has stopped waiting for approval, start it again after approving the host.
+4. In `/admin`, expand the host under **Hosts** and check that it says **Connected**. Run a short Bottle task with the `sealed` template and check that its output reaches the run's `artifacts/` directory.
+
 ## Configuration and modular resources
 
 _AI-drafted_
