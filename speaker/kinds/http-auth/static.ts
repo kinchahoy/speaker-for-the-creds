@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { AuthDriver } from '../types.ts'
+import type { AuthDriver, ResolvedAuth } from '../types.ts'
 
 const badHeaderNames = new Set([
   'host',
@@ -19,17 +19,17 @@ export const noneAuth = driver({
   resolve: async () => ({ apply() {} }),
 })
 
+export const bearerToken = (token: string): ResolvedAuth => ({
+  proxySecret: token,
+  apply: (headers) => headers.set('authorization', `Bearer ${token}`),
+})
+
 export const bearerAuth = driver({
   type: 'bearer',
   schema: z.object({ type: z.literal('bearer') }),
   secretsSchema: z.object({ token: z.string().min(1) }),
   ready: (_cfg, secrets) => Boolean(secrets.token),
-  resolve: async ({ secrets }) => ({
-    proxySecret: secrets.token,
-    apply(headers) {
-      headers.set('authorization', `Bearer ${secrets.token}`)
-    },
-  }),
+  resolve: async ({ secrets }) => bearerToken(secrets.token),
 })
 
 export const basicAuth = driver({

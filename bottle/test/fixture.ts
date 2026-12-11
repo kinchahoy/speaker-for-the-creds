@@ -94,8 +94,6 @@ export async function startSpeaker(t: TestContext) {
     const { app, server, wss } = running;
     running = token = undefined;
     for (const client of wss.clients) client.terminate();
-    app.proxy.closeAllConnections();
-    app.proxy.close();
     await app.stop();
     close(server);
   };

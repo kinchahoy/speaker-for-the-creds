@@ -6,6 +6,7 @@ Project rules for speaker-for-the-creds, on top of the owner's global rules. "Th
 
 - **Dependencies:** latest by default with a lockfile available, updated only on request.
 - **Size:** fewest lines of custom code is a high priority. Prefer a well-kept library over custom code when it makes the total smaller. Watch for dead code, and remove it only with the owner's approval.
+- **Ask before building the last 5%.** Start with the simplest standard approach that meets the requirement. Get the owner's explicit approval before adding substantial code or operational complexity for a narrow benefit, whether it's an edge case, a convenience, or a second check. Explain who benefits, what the simple approach leaves out, and what the extra machinery costs. For example, Speaker already blocked writes on read-only folder grants. Adding `sftp-server -R` covered the narrow case where that check failed, but required remote binary probing and private `ssh2` plumbing. The owner chose the standard SFTP subsystem.
 - **Backward compatibility:** a non-goal for now. No migrations, no support for old config shapes or old names; change the format and update the one live install by hand.
 - **Features:** the owner is open to simplifying a feature to cut code, but never remove or narrow one without asking; some expensive features are worth keeping.
 - **Security:** do not weaken a boundary without specifically checking with the owner: grants, token binding, secret handling, audit logging, same-origin checks, share containment.

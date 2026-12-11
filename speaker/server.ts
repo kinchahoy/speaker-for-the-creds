@@ -1,6 +1,5 @@
 // Speaker's HTTP server: the agent and sandbox-host API with the service proxy (api.ts), the owner's admin pages
 // (admin.ts), and the secrets proxy (proxy.ts), all over the in-memory state in core.ts.
-import { once } from 'node:events'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
@@ -27,7 +26,7 @@ export async function createApp(config: ReturnType<typeof readConfig>) {
           ? error.message
           : undefined
     if (reason && c.req.method === 'POST' && /^\/admin\/(?!api\/|signin|setup)/.test(c.req.path))
-      return c.redirect(`/admin?section=services&error=${encodeURIComponent(reason)}`, 303)
+      return c.redirect(`/admin/setup?error=${encodeURIComponent(reason)}`, 303)
     if (error instanceof HTTPException) {
       // Agent routes and the owner API answer in JSON; admin pages keep their plain-text messages.
       if (error.res || (c.req.path.startsWith('/admin') && !c.req.path.startsWith('/admin/api/')))
@@ -65,12 +64,8 @@ export async function createApp(config: ReturnType<typeof readConfig>) {
     await next()
   })
   agentApi(app, core, adminApp(core))
-  core.proxy.listen(config.PROXY_PORT, config.BIND)
-  await once(core.proxy, 'listening')
-  return Object.assign(app, {
-    proxy: core.proxy,
-    stop: async () => void (await Promise.all([core.jump.stop(), core.browser.stop()])),
-  })
+  await core.credentialProxy?.start(config.BIND)
+  return Object.assign(app, { stop: core.stop })
 }
 
 if (import.meta.main) {

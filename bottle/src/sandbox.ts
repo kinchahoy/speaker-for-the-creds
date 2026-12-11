@@ -124,13 +124,14 @@ const publicLookup = ((hostname: string, options: dns.LookupOptions, callback: (
   })) as unknown as typeof dns.lookup;
 
 /** The guest's only route to the internet: allowed hosts go direct, proxy hosts go through speaker's proxy, the rest get 403. */
-export const egressProxy = (live: Live, route: ReturnType<typeof proxyRoute>, speaker: { proxy: string; agentToken: string }) => {
+export const egressProxy = (live: Live, route: ReturnType<typeof proxyRoute>, speaker: { proxy?: string; agentToken: string }) => {
   // Open connections by host. A CONNECT tunnel is checked once, so `sweep` closes any whose host lost its grant.
   const open = new Map<number, string>();
   const proxy = new ProxyServer({
     prepareRequestFunction: async ({ hostname, connectionId }) => {
       const decision = await egressDecision(live, route, hostname);
       if (decision === "refuse") throw new RequestError(render("http-site", { host: hostname }), 403);
+      if (decision === "speaker" && !speaker.proxy) throw new RequestError("Speaker credential proxy is unavailable", 503);
       open.set(connectionId, hostname);
       return decision === "speaker" ? { upstreamProxyUrl: `http://agent:${speaker.agentToken}@${speaker.proxy}` } : { dnsLookup: publicLookup };
     },
@@ -199,40 +200,42 @@ const behind = (base: string, path = "/") => {
   return target;
 };
 
-/** Extracts `usage.total_tokens` (or `input_tokens + output_tokens`) from a JSON reply or the final SSE `data:` chunk carrying `"usage"`. */
-const extractTotalTokens = (replyText: string): number => {
-  const trimmed = replyText.trim();
-  if (!trimmed) return 0;
-  const fromObject = (obj: unknown): number => {
-    if (!obj || typeof obj !== "object") return 0;
-    const usage = (obj as { usage?: { total_tokens?: unknown; input_tokens?: unknown; output_tokens?: unknown } }).usage;
-    if (!usage || typeof usage !== "object") return 0;
-    if (typeof usage.total_tokens === "number" && Number.isFinite(usage.total_tokens) && usage.total_tokens > 0) return usage.total_tokens;
-    const input = typeof usage.input_tokens === "number" && Number.isFinite(usage.input_tokens) ? usage.input_tokens : 0;
-    const output = typeof usage.output_tokens === "number" && Number.isFinite(usage.output_tokens) ? usage.output_tokens : 0;
-    return input + output > 0 ? input + output : 0;
+/** Extracts total tokens from a JSON reply or SSE stream (OpenAI `usage.total_tokens`, or Anthropic `message.usage` + `usage` across `message_start`/`message_delta`). */
+const tokenCounter = () => {
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+  const usageOf = (obj: unknown) => {
+    if (!obj || typeof obj !== "object") return undefined;
+    const o = obj as { usage?: unknown; message?: { usage?: unknown } };
+    const u = o.usage ?? o.message?.usage;
+    return u && typeof u === "object"
+      ? (u as {
+          total_tokens?: unknown;
+          input_tokens?: unknown;
+          output_tokens?: unknown;
+          cache_creation_input_tokens?: unknown;
+          cache_read_input_tokens?: unknown;
+        })
+      : undefined;
   };
-  if (trimmed.startsWith("{")) {
+  let total = 0;
+  let input = 0;
+  let output = 0;
+  const merge = (obj: unknown) => {
+    const u = usageOf(obj);
+    if (!u) return;
+    total = Math.max(total, num(u.total_tokens));
+    const inp = num(u.input_tokens) + num(u.cache_creation_input_tokens) + num(u.cache_read_input_tokens);
+    if (inp > 0) input = Math.max(input, inp);
+    output = Math.max(output, num(u.output_tokens));
+  };
+  const add = (text: string) => {
     try {
-      return fromObject(JSON.parse(trimmed));
+      merge(JSON.parse(text));
     } catch {
-      return 0;
+      // A malformed or incomplete provider response has no usable usage.
     }
-  }
-  const lines = trimmed.split(/\r?\n/);
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i]!;
-    if (!line.startsWith("data:") || !line.includes('"usage"')) continue;
-    const payload = line.slice(5).trim();
-    if (!payload || payload === "[DONE]") continue;
-    try {
-      const tokens = fromObject(JSON.parse(payload));
-      if (tokens > 0) return tokens;
-    } catch {
-      // ignore malformed SSE chunk
-    }
-  }
-  return 0;
+  };
+  return { add, value: () => total || input + output };
 };
 
 /** Sends a guest request on to `target` and streams the answer back; with `record`, also appends one line to its `model-calls.jsonl`. */
@@ -283,17 +286,36 @@ const forward = async (
   const limit = 32 * 1024 * 1024;
   const chunks: Buffer[] = [];
   let total = 0;
+  const tokens = tokenCounter();
+  let pending = "";
+  const decoder = new TextDecoder();
+  const streaming = String(upstream.headers["content-type"] ?? "").includes("text/event-stream");
+  const accountingLimit = 1024 * 1024;
+  let discardedLine = false;
   if (options.record)
     upstream.body.on("data", (chunk: Buffer) => {
       if (total < limit) chunks.push(chunk.subarray(0, limit - total));
       total += chunk.length;
+      if (!streaming) return;
+      const text = decoder.decode(chunk, { stream: true });
+      for (const part of text.split(/(?<=\n)/)) {
+        if (!discardedLine && pending.length + part.length <= accountingLimit) pending += part;
+        else discardedLine = true;
+        if (part.endsWith("\n")) {
+          if (!discardedLine && pending.startsWith("data:") && pending.includes('"usage"')) tokens.add(pending.slice(5).trim());
+          pending = "";
+          discardedLine = false;
+        }
+      }
     });
   await pipeline(upstream.body, res).catch(() => undefined); // a dropped guest still leaves its call on record
   // The raw bodies, each cut at a cap: a streamed reply stays as its event stream.
   if (options.record) {
     const request = body.subarray(0, 8 * 1024 * 1024);
     const replyText = Buffer.concat(chunks).toString();
-    options.record.live.modelTokens += extractTotalTokens(replyText);
+    if (!streaming) tokens.add(replyText);
+    else if (!discardedLine && pending.startsWith("data:")) tokens.add(pending.slice(5) + decoder.decode());
+    options.record.live.modelTokens += tokens.value();
     const line = {
       at: new Date().toISOString(),
       status: upstream.statusCode,
@@ -398,8 +420,7 @@ export const folderSync = (
 const Catalog = z.object({
   ssh: z.array(
     z.object({
-      item: z.string(),
-      grant: z.object({ resource: z.string(), action: z.string() }).optional(),
+      grant: z.object({ resource: z.string(), action: z.string() }),
       commands: z.array(z.string()),
       knownHosts: z.object({ line: z.string() }),
     }),
@@ -418,11 +439,7 @@ const guestFolders = (vm: MicroVm, config: Config, agentToken: string) => {
       const response = await speakerApi(config, agentToken).catalog.$get();
       if (!response.ok) throw new Error(`speaker GET catalog returned ${response.status}`);
       const item = `${share}.${writable ? "write" : "read"}`;
-      const grant = Catalog.parse(await response.json()).ssh.find((entry) =>
-        entry.grant
-          ? entry.grant.resource === share && (entry.grant.action === "write") === writable
-          : entry.item === item || entry.item.startsWith(`${item}[`),
-      );
+      const grant = Catalog.parse(await response.json()).ssh.find((entry) => entry.grant.resource === share && (entry.grant.action === "write") === writable);
       const command = grant?.commands[0];
       if (!grant || !command?.startsWith("sshfs ")) throw new Error(`speaker has no sshfs command for ${item} yet`);
       const sshfs = command
@@ -473,7 +490,7 @@ export async function boot(
   limits: { cpus: number; memoryMiB: number; rootfsGiB: number },
   paths: { work: string; artifacts: string; guestConfig: string; modelCalls: string; folders: { path: string; writable: boolean; mount: string }[] },
   env: Record<string, string>,
-  speaker: { url: string; agentToken: string; ca: string },
+  speaker: { url: string; agentToken: string; ca?: string },
 ): Promise<Guest> {
   msbHome();
   const { MiB, Sandbox } = await import("microsandbox");
@@ -481,7 +498,7 @@ export async function boot(
   const socketDir = socketFolder();
   const route = proxyRoute(live);
   const egress = egressProxy(live, route, {
-    proxy: `${new URL(config.speaker.url).hostname}:${config.speaker.proxyPort}`,
+    proxy: config.speaker.proxyPort ? `${new URL(config.speaker.url).hostname}:${config.speaker.proxyPort}` : undefined,
     agentToken: speaker.agentToken,
   });
   // Folders arrive over SSH through speaker (see `folderSync`).
@@ -540,7 +557,7 @@ export async function boot(
       NO_PROXY: noProxy,
       no_proxy: noProxy,
       NODE_USE_ENV_PROXY: "1",
-      NODE_EXTRA_CA_CERTS: caPath,
+      ...(ca && { NODE_EXTRA_CA_CERTS: caPath }),
       ...env,
       BOTTLE_CONTROL: `http://127.0.0.1:${DOORS.control[1]}`,
     };
@@ -560,13 +577,15 @@ export async function boot(
     builder = builder.vsock(`${socketDir}/ssh.sock`, SSH_VSOCK);
     for (const [key, value] of Object.entries(guestEnv)) builder = builder.env(key, value);
     sandbox = await builder.create();
-    await sandbox.fs().write(caPath, ca);
+    if (ca) await sandbox.fs().write(caPath, ca);
     const doors = Object.values(DOORS)
       .map(([vsock, port]) => `setsid socat TCP-LISTEN:${port},fork,reuseaddr,bind=127.0.0.1 VSOCK-CONNECT:2:${vsock} >/dev/null 2>&1 </dev/null &`)
       .join("\n");
     // The SSH key is root-only, and ssh reaches speaker through the vsock door, never a network.
     const ssh = `umask 077\nmkdir -p /run/speaker\ncat > ${GUEST_SSH.key} <<'KEY'\n${key.private}KEY\nprintf 'Host *\\n  ProxyCommand socat - VSOCK-CONNECT:2:${SSH_VSOCK}\\n  ServerAliveInterval 5\\n  ServerAliveCountMax 2\\n' > ${GUEST_SSH.config}\n`;
-    const started = await sandbox.shell(`set -e\necho '127.0.0.1 ${config.modelHost}' >> /etc/hosts\nupdate-ca-certificates >/dev/null\n${ssh}${doors}`);
+    const started = await sandbox.shell(
+      `set -e\necho '127.0.0.1 ${config.modelHost}' >> /etc/hosts\n${ca ? "update-ca-certificates >/dev/null\n" : ""}${ssh}${doors}`,
+    );
     if (started.code !== 0) throw new Error(`guest setup failed: ${started.stderr()}`);
     const sync = folderSync(live, guestFolders(sandbox, config, speaker.agentToken));
     folders = setInterval(() => void sync(), 1_000);

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   discoverOAuthServerInfo,
   exchangeAuthorization,
@@ -7,13 +7,16 @@ import {
   startAuthorization,
   type AuthorizationServerMetadata,
   type OAuthClientInformationMixed,
+  type OAuthTokens,
 } from '@modelcontextprotocol/client'
-import type { Context } from 'hono'
-import { getCookie } from 'hono/cookie'
+import type { Hono } from 'hono'
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { idSchema } from '../../grants.ts'
-import { httpResourceMeta, type AuthDriver, type ResolvedAuth } from '../types.ts'
+import type { AuthDriver, KindEnv, ResolvedAuth } from '../types.ts'
+import { singleFlight } from './single-flight.ts'
+import { bearerToken } from './static.ts'
 
 const oauth2Schema = z
   .object({
@@ -23,13 +26,10 @@ const oauth2Schema = z
     tokenUrl: z.url().optional(),
     clientId: z.string().optional(),
   })
-  .check((ctx) => {
-    const c = ctx.value
-    const hasAny = c.authorizeUrl !== undefined || c.tokenUrl !== undefined || c.clientId !== undefined
-    const hasAll = c.authorizeUrl !== undefined && c.tokenUrl !== undefined && c.clientId !== undefined
-    if (hasAny && !hasAll)
-      ctx.issues.push({ code: 'custom', input: c, message: 'Set authorizeUrl, tokenUrl, and clientId together' })
-  })
+  .refine(({ authorizeUrl, tokenUrl, clientId }) => {
+    const count = [authorizeUrl, tokenUrl, clientId].filter((value) => value !== undefined).length
+    return count === 0 || count === 3
+  }, 'Set authorizeUrl, tokenUrl, and clientId together')
 
 type OAuth2Config = z.infer<typeof oauth2Schema>
 type Target = {
@@ -42,26 +42,42 @@ type Target = {
 type PendingState = Target & {
   id: string
   credId: string
-  sessionHash: string
+  session: string
+  nonce: string
   codeVerifier: string
   redirectUrl: string
   expiresAt: number
 }
 
-const sessionHashOf = (c: Context): string | undefined => {
-  const session = getCookie(c, 'speaker_session')
-  return session ? createHash('sha256').update(session).digest('hex') : undefined
+const sameHash = (a: string, b: string) => {
+  const left = Buffer.from(a)
+  const right = Buffer.from(b)
+  return left.length === right.length && timingSafeEqual(left, right)
 }
-const sameHash = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b))
+
+const callback = '/kinds/http/oauth/callback'
+const cookie = 'speaker_oauth'
+
+function oauthResource(env: KindEnv, id: string) {
+  const raw = env.configOf(id)
+  if (raw?.kind !== 'http') return
+  const cfg = oauth2Schema.safeParse(raw.auth)
+  const credId = idSchema.safeParse(raw.credential ?? id)
+  if (cfg.success && credId.success)
+    return { cfg: cfg.data, credId: credId.data, baseUrl: typeof raw.baseUrl === 'string' ? raw.baseUrl : undefined }
+}
 
 const pending = new Map<string, PendingState>()
 const tokenCache = new Map<string, { accessToken: string; expiresAt: number; refreshToken: string }>()
-const inflight = new Map<string, Promise<ResolvedAuth>>()
+const refreshOnce = singleFlight<ResolvedAuth>()
 
-const asAuth = (accessToken: string): ResolvedAuth => ({
-  proxySecret: accessToken,
-  apply: (headers) => headers.set('authorization', `Bearer ${accessToken}`),
-})
+function rememberToken(key: string, refreshToken: string, tokens: OAuthTokens) {
+  tokenCache.set(key, {
+    accessToken: tokens.access_token,
+    expiresAt: Date.now() + (tokens.expires_in ?? 3600) * 1000,
+    refreshToken,
+  })
+}
 
 const clientInfo = (clientId: string, clientSecret?: string): OAuthClientInformationMixed => ({
   client_id: clientId,
@@ -139,23 +155,20 @@ export const oauth2Auth = {
   adminRoutes(admin, env) {
     admin.get('/kinds/http/oauth/start', async (c) => {
       if (!env.isUnlocked()) throw new HTTPException(409, { message: 'Unlock speaker first' })
-      const sessionHash = sessionHashOf(c)
-      if (!sessionHash) throw new HTTPException(401, { message: 'Sign in at /admin' })
-      const parsedId = idSchema.safeParse(c.req.query('id'))
-      const id = parsedId.success ? parsedId.data : ''
-      const resources = env.resources()
-      const meta = id && Object.hasOwn(resources, id) ? httpResourceMeta(resources[id]) : undefined
-      if (!meta || meta.auth.type !== 'oauth2') throw new HTTPException(404, { message: 'Unknown OAuth2 resource' })
-      const cfg = meta.auth as OAuth2Config
-      const credId = meta.credential ?? id
-      if (!idSchema.safeParse(credId).success) throw new HTTPException(400, { message: 'Invalid credential id' })
-      const redirectUrl = `${env.publicUrl.replace(/\/$/, '')}/admin/kinds/http/oauth/callback`
+      const session = getCookie(c, 'speaker_session')
+      if (!session) throw new HTTPException(401, { message: 'Sign in at /admin' })
+      const id = c.req.query('id') ?? ''
+      const resource = oauthResource(env, id)
+      if (!resource) throw new HTTPException(404, { message: 'Unknown OAuth2 resource' })
+      const { cfg, credId, baseUrl } = resource
+      const redirectUrl = `${env.publicUrl.replace(/\/$/, '')}/admin${callback}`
       const now = Date.now()
       for (const [k, v] of pending) if (v.expiresAt <= now) pending.delete(k)
       const state = randomBytes(24).toString('base64url')
+      const nonce = randomBytes(24).toString('base64url')
       const scope = cfg.scopes?.join(' ')
       try {
-        const target = await oauthTarget(id, cfg, env.secretsOf(credId), meta.baseUrl, redirectUrl)
+        const target = await oauthTarget(id, cfg, env.secretsOf(credId), baseUrl, redirectUrl)
         const { authorizationUrl, codeVerifier } = await startAuthorization(target.serverUrl, {
           metadata: target.metadata,
           clientInformation: target.clientInformation,
@@ -168,73 +181,20 @@ export const oauth2Auth = {
           ...target,
           id,
           credId,
-          sessionHash,
+          session,
+          nonce,
           codeVerifier,
           redirectUrl,
           expiresAt: now + 600_000,
         })
-        return c.redirect(authorizationUrl.toString(), 302)
-      } catch (err) {
-        if (err instanceof HTTPException) throw err
-        throw new HTTPException(400, { message: (err as Error).message })
-      }
-    })
-
-    admin.get('/kinds/http/oauth/callback', async (c) => {
-      if (!env.isUnlocked()) throw new HTTPException(409, { message: 'Unlock speaker first' })
-      const sessionHash = sessionHashOf(c)
-      if (!sessionHash) throw new HTTPException(401, { message: 'Sign in at /admin' })
-      const { state, code, iss, error, error_description } = c.req.query()
-      const entry = state ? pending.get(state) : undefined
-      if (!entry || entry.expiresAt <= Date.now()) {
-        if (state) pending.delete(state)
-        throw new HTTPException(400, { message: 'Invalid or expired OAuth state' })
-      }
-      if (!sameHash(entry.sessionHash, sessionHash))
-        throw new HTTPException(400, { message: 'Invalid or expired OAuth state' })
-      pending.delete(state!)
-      const resources = env.resources()
-      const meta =
-        idSchema.safeParse(entry.id).success && Object.hasOwn(resources, entry.id)
-          ? httpResourceMeta(resources[entry.id])
-          : undefined
-      if (
-        !idSchema.safeParse(entry.credId).success ||
-        !meta ||
-        meta.auth.type !== 'oauth2' ||
-        (meta.credential ?? entry.id) !== entry.credId
-      )
-        throw new HTTPException(400, { message: 'OAuth2 resource is no longer configured' })
-      if (error) {
-        if (iss && entry.metadata?.issuer && iss !== entry.metadata.issuer)
-          throw new HTTPException(400, { message: 'OAuth issuer mismatch' })
-        throw new HTTPException(400, { message: error_description || error })
-      }
-      if (!code) throw new HTTPException(400, { message: 'Missing authorization code' })
-      try {
-        const tokens = await exchangeAuthorization(entry.serverUrl, {
-          metadata: entry.metadata,
-          clientInformation: entry.clientInformation,
-          authorizationCode: code,
-          iss,
-          codeVerifier: entry.codeVerifier,
-          redirectUri: entry.redirectUrl,
-          ...(entry.resource ? { resource: entry.resource } : {}),
+        setCookie(c, cookie, nonce, {
+          httpOnly: true,
+          sameSite: 'Lax',
+          secure: new URL(env.publicUrl).protocol === 'https:',
+          path: `/admin${callback}`,
+          maxAge: 600,
         })
-        const nextSecrets = {
-          ...env.secretsOf(entry.credId),
-          ...entry.dynamicClient,
-          ...(tokens.refresh_token ? { refreshToken: tokens.refresh_token } : {}),
-        }
-        await env.saveSecrets(entry.credId, nextSecrets)
-        if (nextSecrets.refreshToken)
-          tokenCache.set(entry.credId, {
-            accessToken: tokens.access_token,
-            expiresAt: Date.now() + (tokens.expires_in ?? 3600) * 1000,
-            refreshToken: nextSecrets.refreshToken,
-          })
-        env.audit('oauth_connected', { resource: entry.id })
-        return c.redirect('/admin?section=services', 303)
+        return c.redirect(authorizationUrl.toString(), 302)
       } catch (err) {
         if (err instanceof HTTPException) throw err
         throw new HTTPException(400, { message: (err as Error).message })
@@ -245,30 +205,69 @@ export const oauth2Auth = {
     const key = credId ?? id
     const cached = tokenCache.get(key)
     if (cached && cached.refreshToken === secrets.refreshToken && cached.expiresAt - Date.now() > 60_000)
-      return asAuth(cached.accessToken)
-    let job = inflight.get(key)
-    if (!job) {
-      job = (async () => {
-        if (!secrets.refreshToken) throw new Error(`OAuth2 resource "${id}" has no refreshToken`)
-        const target = await oauthTarget(id, cfg, secrets, baseUrl)
-        const tokens = await refreshAuthorization(target.serverUrl, {
-          metadata: target.metadata,
-          clientInformation: target.clientInformation,
-          refreshToken: secrets.refreshToken,
-          ...(cfg.scopes?.length ? { scope: cfg.scopes.join(' ') } : {}),
-          ...(target.resource ? { resource: target.resource } : {}),
-        })
-        const nextRefresh = tokens.refresh_token ?? secrets.refreshToken
-        if (nextRefresh !== secrets.refreshToken) await saveSecrets({ ...secrets, refreshToken: nextRefresh })
-        tokenCache.set(key, {
-          accessToken: tokens.access_token,
-          expiresAt: Date.now() + (tokens.expires_in ?? 3600) * 1000,
-          refreshToken: nextRefresh,
-        })
-        return asAuth(tokens.access_token)
-      })().finally(() => inflight.delete(key))
-      inflight.set(key, job)
-    }
-    return job
+      return bearerToken(cached.accessToken)
+    return refreshOnce(key, async () => {
+      if (!secrets.refreshToken) throw new Error(`OAuth2 resource "${id}" has no refreshToken`)
+      const target = await oauthTarget(id, cfg, secrets, baseUrl)
+      const tokens = await refreshAuthorization(target.serverUrl, {
+        metadata: target.metadata,
+        clientInformation: target.clientInformation,
+        refreshToken: secrets.refreshToken,
+        ...(cfg.scopes?.length ? { scope: cfg.scopes.join(' ') } : {}),
+        ...(target.resource ? { resource: target.resource } : {}),
+      })
+      const nextRefresh = tokens.refresh_token ?? secrets.refreshToken
+      if (nextRefresh !== secrets.refreshToken) await saveSecrets({ ...secrets, refreshToken: nextRefresh })
+      rememberToken(key, nextRefresh, tokens)
+      return bearerToken(tokens.access_token)
+    })
   },
 } satisfies AuthDriver<OAuth2Config> & { schema: typeof oauth2Schema }
+
+export function mountOAuthCallback(admin: Hono, env: KindEnv, isSessionLive: (session: string) => boolean): void {
+  admin.get(callback, async (c) => {
+    if (!env.isUnlocked()) throw new HTTPException(409, { message: 'Unlock speaker first' })
+    const nonce = getCookie(c, cookie)
+    const { state, code, iss, error, error_description } = c.req.query()
+    const entry = state ? pending.get(state) : undefined
+    if (!entry || entry.expiresAt <= Date.now()) {
+      if (state) pending.delete(state)
+      throw new HTTPException(400, { message: 'Invalid or expired OAuth state' })
+    }
+    if (!nonce || !sameHash(entry.nonce, nonce) || !isSessionLive(entry.session))
+      throw new HTTPException(400, { message: 'Invalid or expired OAuth state' })
+    pending.delete(state!)
+    deleteCookie(c, cookie, { path: `/admin${callback}` })
+    if (oauthResource(env, entry.id)?.credId !== entry.credId)
+      throw new HTTPException(400, { message: 'OAuth2 resource is no longer configured' })
+    if (error) {
+      if (iss && entry.metadata?.issuer && iss !== entry.metadata.issuer)
+        throw new HTTPException(400, { message: 'OAuth issuer mismatch' })
+      throw new HTTPException(400, { message: error_description || error })
+    }
+    if (!code) throw new HTTPException(400, { message: 'Missing authorization code' })
+    try {
+      const tokens = await exchangeAuthorization(entry.serverUrl, {
+        metadata: entry.metadata,
+        clientInformation: entry.clientInformation,
+        authorizationCode: code,
+        iss,
+        codeVerifier: entry.codeVerifier,
+        redirectUri: entry.redirectUrl,
+        ...(entry.resource ? { resource: entry.resource } : {}),
+      })
+      const nextSecrets = {
+        ...env.secretsOf(entry.credId),
+        ...entry.dynamicClient,
+        ...(tokens.refresh_token ? { refreshToken: tokens.refresh_token } : {}),
+      }
+      await env.saveSecrets(entry.credId, nextSecrets)
+      if (nextSecrets.refreshToken) rememberToken(entry.credId, nextSecrets.refreshToken, tokens)
+      env.audit('oauth_connected', { resource: entry.id })
+      return c.redirect('/admin/setup', 303)
+    } catch (err) {
+      if (err instanceof HTTPException) throw err
+      throw new HTTPException(400, { message: (err as Error).message })
+    }
+  })
+}

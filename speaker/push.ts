@@ -2,6 +2,7 @@
 // subscriptions live inside the encrypted vault in store.json, so endpoint credentials never sit in plain config.
 import { generateVAPIDKeys, sendNotification } from 'web-push'
 import { z } from 'zod'
+import type { Engine } from './engine.ts'
 import type { PushSubscriptionRecord, Store } from './store.ts'
 
 export const pushSubscriptionSchema = z.object({
@@ -10,6 +11,16 @@ export const pushSubscriptionSchema = z.object({
 })
 
 export type PushPayload = { title: string; body: string; url: string; tag: string }
+
+export function requestAlert(card: ReturnType<Engine['cards']>[number]): PushPayload {
+  const items = card.items.map((item) => item.item).join(', ')
+  return {
+    title: `${card.who.label} asks for access`,
+    body: card.reason ? `${items} — ${card.reason}` : items,
+    url: `/admin?request=${card.id}#request-${card.id}`,
+    tag: `speaker-${card.id}`,
+  }
+}
 
 const vapidSubject = (publicUrl: string) =>
   publicUrl.startsWith('https://') ? publicUrl : 'mailto:owner@speaker.local'

@@ -26,12 +26,11 @@
       "readPolicy": "ask",
       "writePolicy": "ask",
       "read": ["POST /get_items"],
-      "targets": [["body.entity_id", "body.area_id", "body.device_id", "body.label_id"]],
       "scopes": {
         "list": {
           "type": "atom",
           "example": "todo.shopping",
-          "allow": ["/**", "body.entity_id={list}"]
+          "allow": ["/**", "body.entity_id={list}", "body.area_id=!", "body.device_id=!", "body.label_id=!"]
         }
       }
     },

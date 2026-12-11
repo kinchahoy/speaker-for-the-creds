@@ -32,13 +32,13 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # 2. mise (checksum from the release SHASUMS256.txt) and the `base` lines: Node, which the browser layer needs, and uv. `mise use -g` writes
 # /etc/mise/config.toml; the later layers add their tools as /etc/mise/conf.d/*.toml. Shims are on PATH.
 RUN if [ "$(dpkg --print-architecture)" = arm64 ]; then \
-      MISE_BIN="mise-v2026.10.25-linux-arm64"; \
-      MISE_SHA="bb09e88b13164ca90691a5cc042726d079f0ba26ab55527344cb173c2e83c998"; \
+      MISE_BIN="mise-v2026.12.6-linux-arm64"; \
+      MISE_SHA="1ce80ad2b79f13e322c33ae25ecb221b1951fc25c85d5c52a19d05d5d6772395"; \
     else \
-      MISE_BIN="mise-v2026.10.25-linux-x64"; \
-      MISE_SHA="5d362ecc578dc7c146679b841dda949d6472cbf86ff5635db7afdca1b6b3fd87"; \
+      MISE_BIN="mise-v2026.12.6-linux-x64"; \
+      MISE_SHA="78c52668fc94bc7e4b82a902f9a192f80296edd7a04990c4ff4da47d174ccdef"; \
     fi \
- && curl -fsSL -o /usr/local/bin/mise "https://github.com/jdx/mise/releases/download/v2026.10.25/$MISE_BIN" \
+ && curl -fsSL -o /usr/local/bin/mise "https://github.com/jdx/mise/releases/download/v2026.12.6/$MISE_BIN" \
  && echo "$MISE_SHA  /usr/local/bin/mise" | sha256sum -c - \
  && chmod 755 /usr/local/bin/mise
 ENV MISE_DATA_DIR=/opt/mise \

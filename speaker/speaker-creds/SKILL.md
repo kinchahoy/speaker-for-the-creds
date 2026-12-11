@@ -13,7 +13,7 @@ description: "Get timeboxed, owner-approved access through speaker-creds: HTTP A
 ```sh
 curl -fsSL "$SPEAKER_URL/_speaker/enroll.sh" | sh -s -- "<task in <=8 words>" "<model · app>"
 ```
-This writes `${XDG_STATE_HOME:-$HOME/.local/state}/speaker/header` (`Authorization: Bearer <token>`, mode 600), `ca-bundle.pem`, and the `with-proxy` wrapper, then prints what this speaker offers.
+This writes `${XDG_STATE_HOME:-$HOME/.local/state}/speaker/header` (`Authorization: Bearer <token>`, mode 600) and prints what this speaker offers. When the credential proxy is enabled, it also installs `ca-bundle.pem` and the `with-proxy` wrapper.
 
 **Without `sh` (WASM, Python, JS, PowerShell):** generate 32 random hex bytes `t`, keep `Authorization: Bearer <t>` private (valid only from your IP), `POST {"label":"<task>","agent":"<model · app>","tokenHash":"<sha256-hex(t)>"}` to `$SPEAKER_URL/_speaker/agents`, then `GET $SPEAKER_URL/_speaker/catalog?format=text` with that `Authorization` header.
 
@@ -30,7 +30,7 @@ curl -s -m 70 -H @"$H" -H 'Speaker-Agent: <task-id>' -H 'Speaker-Wait: 60' \
   -d '{"want":["<resource>.read"],"reason":"<one sentence>","duration":"2h"}' \
   "$SPEAKER_URL/_speaker/requests"
 
-# Or ask inline on an HTTP call (Speaker-Reason is required to file a card; optional Speaker-Grant narrows it):
+# Or ask inline on an HTTP call (Speaker-Reason is required to file a card):
 curl -s -m 70 -H @"$H" -H 'Speaker-Agent: <task-id>' \
   -H 'Speaker-Reason: <one sentence>' -H 'Speaker-Wait: 60' \
   "$SPEAKER_URL/<resource>/<path>"
@@ -59,7 +59,6 @@ Durations: `30m` | `1h` | `2h` | `1d` | `30d`. Posting the same items again join
 
 ## 3. Self-limiting & errors
 
-- **Single-call self-limiting:** Send `Speaker-Grant: <shorthand or JSON>` on an HTTP call to restrict that call to a narrower subset of a held grant.
 - **Errors** return JSON `{ error, message, next?, tell_user? }` (scope refusals return `{ error: "denied", held, failed, need?, hint? }`):
   - `enroll` (401): missing or expired token (restarts clear grants) — enroll again.
   - `approval_required` (403; 401 for an unapproved sandbox host): `POST /_speaker/requests`, or retry with `Speaker-Reason` + `Speaker-Wait: 60`, or share `tell_user`. Calls without `Speaker-Reason` do not create an approval card.

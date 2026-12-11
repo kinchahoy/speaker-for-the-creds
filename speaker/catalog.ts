@@ -2,8 +2,7 @@ import type { Context } from 'hono'
 import type { Agent, Core } from './core.ts'
 import type { Approval, Request } from './engine.ts'
 import { parseGrantInput } from './grants.ts'
-import type { HttpConfig } from './kinds/http.ts'
-import type { CompiledResource, GrantInput, GrantSpec } from './kinds/types.ts'
+import type { GrantInput, GrantSpec } from './kinds/types.ts'
 import { say } from './messages.ts'
 
 // What an agent sees of its own standing: GET /_speaker/catalog, as JSON.
@@ -21,62 +20,15 @@ export const visibleHttpResources = (core: Core, agent: Agent) => {
   if (!core.allowedKinds(agent).includes('http')) return []
   const mine = core.engine.grants(agent.id)
   return [...core.compiled.values()].filter((compiled) => {
-    if (compiled.kind !== 'http') return false
-    const raw = core.resources()[compiled.id]
-    if (typeof raw?.baseUrl !== 'string') return false
+    if (!compiled.http?.config.baseUrl) return false
     const held = mine.some((g) => g.grant.resource === compiled.id)
     if (held) return true
     return compiled.actions.some((a) => ['ask', 'open'].includes(compiled.admission(a, core.kindEnv).to))
   })
 }
 
-function resourceUsage(
-  core: Core,
-  agent: Agent,
-  compiled: CompiledResource,
-  heldGrants: Approval[],
-  raw: Record<string, unknown> | undefined,
-  base: string,
-  jumpCommands: ReturnType<Core['jump']['commands']>,
-) {
-  if (compiled.kind === 'http' && raw) {
-    const cfg = raw as unknown as HttpConfig
-    const firstPlaceholder = heldGrants.find((g) => g.proxyPlaceholder)?.proxyPlaceholder
-    const proxyGrants = cfg.env
-      ? heldGrants
-          .filter((g) => g.proxyPlaceholder)
-          .map((g) => ({ key: g.key, env: { [cfg.env!]: g.proxyPlaceholder! } }))
-      : []
-    return {
-      ...(cfg.baseUrl ? { url: `${base}/${compiled.id}`, help: `${base}/_speaker/help/${compiled.id}` } : {}),
-      ...(cfg.env && firstPlaceholder
-        ? {
-            env: { [cfg.env]: firstPlaceholder },
-            ...(agent.host
-              ? {}
-              : {
-                  command: `\${XDG_STATE_HOME:-$HOME/.local/state}/speaker/with-proxy ${cfg.env}=${firstPlaceholder} <command>`,
-                }),
-          }
-        : {}),
-      ...(proxyGrants.length > 1 ? { grants: proxyGrants } : {}),
-    }
-  }
-  if (compiled.kind === 'secret') return { url: `${base}/_speaker/secrets/${compiled.id}` }
-  if (compiled.kind === 'browser')
-    return {
-      url: `${base}/_speaker/browser/${compiled.id}`,
-      use: say('browser_use', { base, site: compiled.id }),
-    }
-  if (compiled.kind === 'ssh' || compiled.kind === 'folder') {
-    const jump = jumpCommands.filter((j) => j.grant.resource === compiled.id)
-    return jump.length ? { commands: jump.flatMap((j) => j.commands), knownHosts: jump[0].knownHosts } : undefined
-  }
-  return undefined
-}
-
 export function catalogView(core: Core, c: Context, agent: Agent, outcome: (request: Request) => object) {
-  const { engine, connections, jump, baseOf, enforcementOf } = core
+  const { engine, hostLink, jump, baseOf, enforcementOf } = core
   const mine = engine.grants(agent.id)
   const allowed = new Set(core.allowedKinds(agent))
   const base = baseOf(c)
@@ -84,6 +36,15 @@ export function catalogView(core: Core, c: Context, agent: Agent, outcome: (requ
   const compiledMap = core.compiledResources()
   const requests = [...engine.requests.values()].filter((request) => request.subject === agent.id)
   const ssh = jump.commands(agent.id, new URL(base).hostname.replace(/^\[|\]$/g, ''))
+  const grantView = (g: Approval) => ({
+    id: g.id,
+    key: g.key,
+    grant: g.grant,
+    expiresAt: g.expiresAt,
+    ...(g.remaining !== undefined ? { remaining: g.remaining } : {}),
+    ...(g.proxyPlaceholder ? { proxyPlaceholder: g.proxyPlaceholder } : {}),
+    ...(enforcementOf(g) === 'enforced' ? {} : { applying: true }),
+  })
 
   const resources = [...core.compiled.values()].flatMap((compiled) => {
     if (core.kinds[compiled.kind]?.singleton || !allowed.has(compiled.kind)) return []
@@ -93,9 +54,10 @@ export function catalogView(core: Core, c: Context, agent: Agent, outcome: (requ
     if (!heldGrants.length && Object.values(admissions).every((to) => to === 'never' || to === 'unavailable')) return []
 
     const raw = Object.hasOwn(rawResources, compiled.id) ? rawResources[compiled.id] : undefined
-    const cfg = compiled.kind === 'http' ? (raw as unknown as HttpConfig | undefined) : undefined
+    const cfg = compiled.http?.config
+    const proxyHosts = core.credentialProxy && cfg?.env ? cfg.hosts : undefined
     const about = aboutText(raw)
-    const howToUse = heldGrants.length ? resourceUsage(core, agent, compiled, heldGrants, raw, base, ssh) : undefined
+    const howToUse = heldGrants.length ? compiled.catalogUsage?.(agent, heldGrants, base, core.kindEnv) : undefined
     return [
       {
         id: compiled.id,
@@ -104,20 +66,11 @@ export function catalogView(core: Core, c: Context, agent: Agent, outcome: (requ
         actions: compiled.actions,
         admissions,
         params: compiled.params,
-        held: heldGrants.map((g) => ({
-          id: g.id,
-          key: g.key,
-          grant: g.grant,
-          expiresAt: g.expiresAt,
-          ...(g.remaining !== undefined ? { remaining: g.remaining } : {}),
-          ...(g.proxyPlaceholder ? { proxyPlaceholder: g.proxyPlaceholder } : {}),
-          ...(enforcementOf(g) === 'enforced' ? {} : { applying: true }),
-        })),
+        held: heldGrants.map(grantView),
         ...(about ? { about } : {}),
         ...(cfg?.mcp ? { mcp: true } : {}),
         ...(cfg?.baseUrl ? { hasBaseUrl: true } : {}),
-        ...(cfg?.hosts?.length ? { hosts: cfg.hosts } : {}),
-        ...(cfg?.env ? { env: cfg.env } : {}),
+        ...(proxyHosts?.length ? { hosts: proxyHosts, env: cfg?.env } : {}),
         ...(compiled.kind === 'browser' ? { open: core.browser.live(compiled.id) } : {}),
         ...(howToUse && Object.keys(howToUse).length ? { howToUse } : {}),
       },
@@ -157,7 +110,7 @@ export function catalogView(core: Core, c: Context, agent: Agent, outcome: (requ
     }),
   )
 
-  const reported = connections.get(agent.host ?? '')?.catalog
+  const reported = hostLink.catalog(agent.host ?? '')
   const offered = (kind: 'ext' | 'mcp', list: { id: string }[] = []) =>
     Object.fromEntries(
       list.map(({ id, ...rest }) => {
@@ -172,16 +125,7 @@ export function catalogView(core: Core, c: Context, agent: Agent, outcome: (requ
       status: mine.length ? 'active' : requests.some((r) => engine.statusOf(r) === 'pending') ? 'pending' : 'idle',
     },
     resources,
-    grants: mine.map((grant) => ({
-      id: grant.id,
-      item: grant.item,
-      key: grant.key,
-      grant: grant.grant,
-      expiresAt: grant.expiresAt,
-      ...(grant.remaining !== undefined ? { remaining: grant.remaining } : {}),
-      ...(grant.proxyPlaceholder ? { proxyPlaceholder: grant.proxyPlaceholder } : {}),
-      ...(enforcementOf(grant) === 'enforced' ? {} : { applying: true }),
-    })),
+    grants: mine.map((grant) => ({ ...grantView(grant), item: grant.key })),
     ...(agent.host ? { extensions: offered('ext', reported?.extensions), mcp: offered('mcp', reported?.mcps) } : {}),
     ssh,
     groups,

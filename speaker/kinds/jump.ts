@@ -10,9 +10,6 @@ export const sshConfigSchema = z.object({
   account: z.string().regex(/^[a-z_][a-z0-9_.-]*\$?$/i, 'Use a plain login name'),
   hostKey: z.string().min(1),
   from: z.string().regex(/^[0-9A-Za-z.:/*?!_-]+(,[0-9A-Za-z.:/*?!_-]+)*$/, 'Use comma-separated addresses'),
-  sudo: z.boolean().default(false),
-  home: z.string().default(''),
-  sftp: z.string().optional(),
   allowedArgv: z.array(z.array(z.string().min(1)).min(1)).optional(),
 })
 
@@ -46,14 +43,13 @@ export const sshKind: ResourceKind<SshConfig> = {
       title: cfg.title ?? id,
       listed: false,
       where: 'speaker',
+      isPrivate: true,
       actions: ['run'],
       params: { argv: { type: 'argv', example: ['journalctl', '-u', 'caddy', '-n', '*'] } },
       admission: () => ({ to: 'ask' }),
       validateRequest: (_grant, agent) => requireSshKey(agent),
-      describe(grant) {
-        const argv = grant.params.argv
-        const doors = argv ? [] : ['arbitrary-shell', ...(cfg.sudo ? ['passwordless-sudo'] : [])]
-        return { summary: at, reach: [at], doors, risk: 'SSH' }
+      describe() {
+        return { summary: at, reach: [at], risk: 'SSH', tier: 'sensitive' }
       },
     }
   },
@@ -76,12 +72,13 @@ export const folderKind: ResourceKind<FolderConfig> = {
       title: cfg.title ?? id,
       listed: false,
       where: 'both',
+      isPrivate: true,
       actions: ['read', 'write'],
       params: {
         subpath: { type: 'slug', prefix: true, example: 'src' },
         exclude: { type: 'set', mode: 'exclude' },
       },
-      admission: () => (target.sftp ? { to: 'ask' } : { to: 'unavailable', why: say('share_no_sftp', { name: id }) }),
+      admission: () => ({ to: 'ask' }),
       validateRequest: (_grant, agent) => requireSshKey(agent),
       describe(grant) {
         const sub = typeof grant.params.subpath === 'string' ? `/${grant.params.subpath}` : ''
@@ -89,6 +86,8 @@ export const folderKind: ResourceKind<FolderConfig> = {
           summary: `${cfg.target}:${cfg.path}${sub}`,
           reach: [`${at}:${cfg.path}${sub}`],
           risk: grant.action === 'write' ? 'read/write' : undefined,
+          readOnly: grant.action === 'read',
+          tier: grant.action === 'write' ? 'notable' : 'routine',
         }
       },
       hostSnapshot: (approval) => ({

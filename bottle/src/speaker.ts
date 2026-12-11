@@ -16,12 +16,12 @@ const GrantSpec = z.object({
   max: z.number().int().positive().optional(),
 });
 
-/** A grant as speaker sends it: a canonical key (`site:x`, `docs.write`, `ext:id`, `obsidian.read`) for one agent. */
+/** Speaker sends the structured grant and its display key for one agent. */
 const Grant = z.object({
   id: z.string(),
   agentId: z.string(),
   item: z.string(),
-  grant: GrantSpec.optional(),
+  grant: GrantSpec,
   expiresAt: z.string().nullable(),
   /** An `http` grant names the hosts speaker's proxy terminates (never the credentials). */
   proxyHosts: z.array(z.string().toLowerCase()).optional(),
@@ -37,10 +37,12 @@ const Snapshot = z.object({
   type: z.literal("snapshot"),
   grants: z.array(Grant),
   requests: z.array(RequestStatus.extend({ agentId: z.string(), what: z.string(), reason: z.string() })),
+  ready: z.array(z.string()),
 });
 export type Snapshot = {
   grants: Grant[];
   requests: z.infer<typeof Snapshot>["requests"];
+  ready: string[];
 };
 const SpeakerAgent = z.object({ id: z.string(), token: z.string() }).transform(({ id, token }) => ({ id, agentToken: token }));
 /** `template`: identifies the launch template on the card. */
@@ -78,7 +80,7 @@ const checked = async <R extends Pick<Response, "ok" | "status" | "text">>(what:
   return res;
 };
 
-const Registered = z.object({ id: z.string(), proxyPort: z.number(), sshPort: z.number() });
+const Registered = z.object({ id: z.string(), proxyPort: z.number().optional(), sshPort: z.number() });
 
 /**
  * Registers this machine as a sandbox host: writes a fresh token to the state directory, asks speaker to list the host
@@ -110,8 +112,13 @@ export const speakerClient = (config: Config, hostToken: string) => {
   const json = async <R extends Pick<Response, "ok" | "status" | "text" | "json">>(what: string, call: Promise<R>) => (await checked(what, await call)).json();
   return {
     /** `launched`: the extensions the template gave at launch; `template`: the launch template id. */
-    createAgent: async (label: string, agent: string, launched: string[] = [], template?: string) =>
-      SpeakerAgent.parse(await json("POST hosts/agents", api.hosts.agents.$post({ json: { label, agent, launched, ...(template ? { template } : {}) } }))),
+    createAgent: async (label: string, agent: string, launched: string[] = [], template?: string, startupNeeds?: GrantInput[]) =>
+      SpeakerAgent.parse(
+        await json(
+          "POST hosts/agents",
+          api.hosts.agents.$post({ json: { label, agent, launched, ...(template ? { template } : {}), ...(startupNeeds?.length ? { startupNeeds } : {}) } }),
+        ),
+      ),
     deleteAgent: async (id: string) => json(`DELETE hosts/agents/${id}`, api.hosts.agents[":id"].$delete({ param: { id } })),
     request: async (body: RequestBody) => RequestStatus.parse(await json("POST requests", api.requests.$post({ json: body }))),
   };
@@ -193,8 +200,8 @@ export const watchGrants = (
     socket.onmessage = (event) => {
       heardAt = Date.now();
       dropped = false;
-      const { grants, requests } = Snapshot.parse(JSON.parse(String(event.data)));
-      onSnapshot({ grants, requests });
+      const { grants, requests, ready } = Snapshot.parse(JSON.parse(String(event.data)));
+      onSnapshot({ grants, requests, ready });
     };
     socket.onerror = (event) => {
       lastError = (event as ErrorEvent).message || "connection failed";
@@ -220,7 +227,7 @@ export const watchGrants = (
       if (dropped || Date.now() - heardAt < dropMs) return;
       dropped = true;
       console.error(`no word from speaker for ${dropMs / 1000} s; all grants dropped until it is back`);
-      onSnapshot({ grants: [], requests: [] });
+      onSnapshot({ grants: [], requests: [], ready: [] });
     },
     Math.min(1_000, dropMs / 4),
   ).unref();

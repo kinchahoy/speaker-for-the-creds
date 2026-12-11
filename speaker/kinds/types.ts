@@ -2,6 +2,9 @@
 import type { Hono } from 'hono'
 import type { z } from 'zod'
 import type { ApprovalState } from '../lifecycle.ts'
+import type { Env } from '../core.ts'
+import type { AgentRouteContext } from './agent-routes.ts'
+import type { HttpResource } from './http.ts'
 
 export type ParamSpec =
   | { type: 'atom'; label?: string; example?: string; required?: boolean }
@@ -42,10 +45,9 @@ export type Approval = {
   grantedMs?: number
   grantedAt?: number
   reach: string[]
-  doors?: string[]
   remaining?: number
+  proxyPlaceholder?: string
   parentGrantId?: string
-  resolved?: Record<string, string>
   uses: number
   lastUsedAt: number | null
 }
@@ -69,12 +71,8 @@ export type HostCatalog = {
 
 export type CardParamView = {
   name: string
-  type: ParamSpec['type']
   // undefined means unscoped (`ANY`).
   value?: string | string[]
-  example?: string | string[]
-  // Previous value on an active narrower grant held by the same agent, if escalating.
-  was?: string | string[]
 }
 
 export type ResolvedAuth = {
@@ -120,15 +118,25 @@ export type CompiledResource = {
   ): {
     summary: string
     reach: string[]
-    doors?: string[]
     risk?: 'read/write' | 'secret' | 'SSH' | 'browser'
+    readOnly?: boolean
+    tier?: Tier
   }
-  onGranted?(approval: Approval, env: KindEnv): Promise<void> | void
+  isPrivate?: boolean
+  catalogUsage?(
+    agent: AgentInfo,
+    grants: Approval[],
+    baseUrl: string,
+    env: KindEnv,
+  ): Record<string, unknown> | undefined
+  http?: HttpResource
+  prepareGrant?(approval: Approval, env: KindEnv): Promise<void> | void
   onEnded?(approval: Approval, env: KindEnv): Promise<void> | void
   hostSnapshot?(approval: Approval, env: KindEnv): Record<string, unknown>
 }
 
 export type KindEnv = {
+  cliProxy: boolean
   publicUrl: string
   isUnlocked: () => boolean
   secretsOf: (credId: string) => Record<string, string>
@@ -136,7 +144,7 @@ export type KindEnv = {
   audit: (event: string, fields?: Record<string, unknown>) => void
   agentById: (id: string) => AgentInfo | undefined
   hostCatalog: (hostId: string) => HostCatalog | undefined
-  resources: () => Record<string, CompiledResource>
+  configOf: (id: string) => Record<string, unknown> | undefined
 }
 
 export type ResourceKind<Cfg = unknown> = {
@@ -147,12 +155,12 @@ export type ResourceKind<Cfg = unknown> = {
   singleton?: boolean
   configSchema: z.ZodType<Cfg>
   secretsSchema?: z.ZodObject<Record<string, z.ZodType<string>>>
+  secretsSchemaFor?(cfg: Cfg): z.ZodObject<Record<string, z.ZodType<string | undefined>>> | undefined
+  ready?(cfg: Cfg, secrets: Record<string, string>): boolean
+  setupBadges?(cfg: Cfg): { letter: string; value: string; warn?: boolean }[]
+  secretFieldRules?: Record<string, string[]>
   compile(id: string, cfg: Cfg, allResources: Record<string, unknown>): CompiledResource
   setupActions?(id: string, cfg: Cfg, secrets: Record<string, string>): SetupAction[]
+  agentRoutes?(api: Hono<Env>, ctx: AgentRouteContext): void
   adminRoutes?(admin: Hono, env: KindEnv): void
 }
-
-export type HttpResourceMeta = { baseUrl?: string; credential?: string; auth: { type: string } }
-const httpMeta = new WeakMap<CompiledResource, HttpResourceMeta>()
-export const registerHttpResource = (res: CompiledResource, meta: HttpResourceMeta) => httpMeta.set(res, meta)
-export const httpResourceMeta = (res: CompiledResource | undefined) => (res ? httpMeta.get(res) : undefined)

@@ -1,9 +1,9 @@
 // The approval engine. Everything asked of the owner is an Approval (one GrantSpec, one resource kind, one subject: an
 // agent or a sandbox host) in one lifecycle (approvalTable). This file never inspects resource protocols; each
-// CompiledResource provides admission, describe, onGranted, and onEnded.
+// CompiledResource provides admission, describe, prepareGrant, and onEnded.
 import { randomBytes } from 'node:crypto'
 import { HTTPException } from 'hono/http-exception'
-import { canonicalGrantKey, durationNames, durations, formatScopeLabel, grantCovers, paramCovers } from './grants.ts'
+import { canonicalGrantKey, durationNames, durations, formatScopeLabel, grantCovers } from './grants.ts'
 import type {
   Admission,
   Approval as KindApproval,
@@ -29,10 +29,8 @@ export type SubjectRules = {
 }
 
 export type Approval = KindApproval & {
-  item: string
   subjectType: SubjectType
   reason?: string
-  proxyPlaceholder?: string
 }
 
 export type CardItem = {
@@ -43,7 +41,6 @@ export type CardItem = {
   title: string
   summary: string
   params: CardParamView[]
-  escalates?: { fromAction: string; toAction: string }
   wider: boolean
   tier: Tier
   warning?: string
@@ -81,20 +78,23 @@ const broadWarning = (reach: string[]) => {
 
 export function createEngine(env: {
   kindEnv: KindEnv
+  resourceOf: (id: string) => CompiledResource | undefined
   subjects: Record<SubjectType, SubjectRules>
   tiers?: () => Record<string, Tier>
-  hasEnv?: (resourceId: string) => boolean
+  prepareGrant?: (approval: Approval) => Promise<void> | void
   cardExtra?: (approval: Approval) => { warning?: string; hint?: string } | undefined
-  onGranted?: (approval: Approval) => Promise<void> | void
+  onGranted?: (approval: Approval) => void
   onEnded?: (approval: Approval) => Promise<void> | void
   audit(event: string, fields: Record<string, unknown>): void
+  grantChanged?(approval: Approval): void
+  requestCreated?(id: string): void
   changed(): void
 }) {
   const approvals = new Map<string, Approval>()
   const requests = new Map<string, Request>()
   const strikes = new Map<string, number[]>()
   const rid = () => randomBytes(16).toString('hex')
-  const resourceOf = (resource: string): CompiledResource | undefined => env.kindEnv.resources()[resource]
+  const { resourceOf } = env
   const rulesOf = (approval: Approval) => env.subjects[approval.subjectType]
   const named = (approval: Approval) => ({ [rulesOf(approval).field]: approval.subject })
   const live = (a: Approval) => a.state === 'granted' && (a.expiresAt === null || Date.parse(a.expiresAt) > Date.now())
@@ -126,7 +126,7 @@ export function createEngine(env: {
     const all = of(request)
     const approved = all.filter((a) => a.grantedAt !== undefined)
     const ends = approved.map((a) => (a.expiresAt === null ? Infinity : Date.parse(a.expiresAt)))
-    const items = (keep: (a: Approval) => boolean) => all.filter(keep).map((a) => a.item)
+    const items = (keep: (a: Approval) => boolean) => all.filter(keep).map((a) => a.key)
     return {
       granted: items((a) => a.grantedAt !== undefined || a.state === 'open'),
       denied: items((a) => a.grantedAt === undefined && ['denied', 'revoked'].includes(a.state)),
@@ -154,7 +154,7 @@ export function createEngine(env: {
     return until ? new Date(until).toISOString() : undefined
   }
 
-  function tierOf(a: Approval, desc: { risk?: CardItem['risk'] }, wider: boolean, warning?: string): Tier {
+  function tierOf(a: Approval, desc: { risk?: CardItem['risk']; tier?: Tier }, wider: boolean, warning?: string): Tier {
     const tiers = env.tiers?.() ?? {}
     const actionKey = `${a.grant.resource}.${a.grant.action}`
     for (const candidate of [a.key, actionKey, a.grant.resource]) {
@@ -164,12 +164,7 @@ export function createEngine(env: {
       .filter((k) => a.key.startsWith(k))
       .sort((x, y) => y.length - x.length)[0]
     if (prefix) return tiers[prefix]
-    const base: Tier =
-      a.kind === 'ssh' || a.kind === 'secret' || a.kind === 'host'
-        ? 'sensitive'
-        : desc.risk === 'read/write' || desc.risk === 'browser'
-          ? 'notable'
-          : 'routine'
+    const base: Tier = desc.tier ?? (desc.risk === 'read/write' || desc.risk === 'browser' ? 'notable' : 'routine')
     return !warning && !wider ? base : base === 'routine' ? 'notable' : 'sensitive'
   }
 
@@ -177,69 +172,29 @@ export function createEngine(env: {
     const compiled = resourceOf(a.grant.resource)
     const desc = compiled ? compiled.describe(a.grant, env.kindEnv, a.subject) : { summary: a.key, reach: [] }
     const existing = grants(a.subject).filter((g) => g.grant.resource === a.grant.resource)
-    const covered = compiled ? existing.some((g) => grantCovers(compiled, g, a.grant)) : false
-    let escalates: CardItem['escalates']
-    if (compiled && existing.length && !covered) {
-      const targetIdx = compiled.actions.indexOf(a.grant.action)
-      const lower = existing
-        .map((g) => ({ action: g.grant.action, idx: compiled.actions.indexOf(g.grant.action) }))
-        .filter((x) => x.idx !== -1 && x.idx < targetIdx)
-        .sort((x, y) => y.idx - x.idx)[0]
-      if (lower) escalates = { fromAction: lower.action, toAction: a.grant.action }
-    }
-    const params: CardParamView[] = compiled
-      ? Object.entries(compiled.params).map(([name, spec]) => {
-          const val = a.grant.params[name]
-          let was: string | string[] | undefined
-          if (!covered && existing.length) {
-            for (const g of existing) {
-              const prev = g.grant.params[name]
-              if (prev === undefined) continue
-              const widenedToAny = val === undefined
-              const widenedVal =
-                val !== undefined && JSON.stringify(val) !== JSON.stringify(prev) && paramCovers(spec, val, prev)
-              if (widenedToAny || widenedVal) {
-                was = prev
-                break
-              }
-            }
-          }
-          return {
-            name,
-            type: spec.type,
-            ...(val !== undefined ? { value: val } : {}),
-            ...(spec.example !== undefined ? { example: spec.example } : {}),
-            ...(was !== undefined ? { was } : {}),
-          }
-        })
-      : []
+    const addsAccess = compiled && existing.length > 0 && !existing.some((g) => grantCovers(compiled, g, a.grant))
+    const params: CardParamView[] = Object.keys(compiled?.params ?? {}).map((name) => ({
+      name,
+      value: a.grant.params[name],
+    }))
     const wider =
-      Boolean(escalates) ||
-      params.some((p) => p.was !== undefined) ||
+      Boolean(addsAccess) ||
       (a.grant.action === 'write' &&
-        Boolean(compiled) &&
-        params.some((p) => p.value === undefined && !compiled!.params[p.name]?.required))
+        params.some(({ name, value }) => value === undefined && !compiled?.params[name]?.required))
     const extra = env.cardExtra?.(a)
+    const isSecret = desc.risk === 'secret'
     const warning =
       extra?.warning ??
       broadWarning(desc.reach) ??
-      (desc.doors?.includes('raw-secret-released')
-        ? 'agent receives the value'
-        : escalates || params.some((p) => p.was !== undefined)
-          ? 'wider than held'
-          : undefined)
+      (isSecret ? 'agent receives the value' : addsAccess ? 'wider than held' : undefined)
     const hint =
-      extra?.hint ??
-      (desc.doors?.includes('raw-secret-released')
-        ? 'Revoking stops further reads but cannot take back a value already read.'
-        : undefined)
+      extra?.hint ?? (isSecret ? 'Revoking stops further reads but cannot take back a value already read.' : undefined)
     const tier = tierOf(a, desc, wider, warning)
-    const readOnly = (a.kind === 'http' || a.kind === 'folder') && a.grant.action === 'read'
+    const readOnly = Boolean(desc.readOnly)
     return {
       compiled,
       desc,
       params,
-      escalates,
       wider,
       tier,
       warning,
@@ -269,9 +224,10 @@ export function createEngine(env: {
       env.audit(`grant_${approval.state}`, {
         grant: approval.id,
         ...named(approval),
-        item: approval.item,
+        item: approval.key,
         ...(why ? { why } : {}),
       })
+    if (was === 'granted') env.grantChanged?.(approval)
     const compiled = resourceOf(approval.grant.resource)
     void Promise.resolve(compiled?.onEnded?.(approval, env.kindEnv)).catch(() => undefined)
     void Promise.resolve(env.onEnded?.(approval)).catch(() => undefined)
@@ -288,13 +244,10 @@ export function createEngine(env: {
       grantedMs: duration === 'permanent' ? undefined : durations[duration],
       grantedAt: at,
       reach: desc.reach,
-      doors: desc.doors?.length ? [...desc.doors] : undefined,
-      ...(env.hasEnv?.(approval.grant.resource) && !approval.proxyPlaceholder
-        ? { proxyPlaceholder: `spk_${randomBytes(16).toString('hex')}` }
-        : {}),
     })
     approval.state = transition('approval', approvalTable, approval.state, 'grant')
     for (const previous of replaced) end(previous, 'revoke', 'replaced')
+    env.grantChanged?.(approval)
   }
 
   function request(
@@ -359,7 +312,6 @@ export function createEngine(env: {
         subject,
         grant,
         key,
-        item: key,
         state: 'pending',
         requestId: req.id,
         expiresAt: null,
@@ -384,18 +336,13 @@ export function createEngine(env: {
       trigger: input.trigger,
     })
     settle(req)
+    env.requestCreated?.(req.id)
     env.changed()
     return req
   }
 
-  // Grants the ticked items (applying any inline narrowing overrides) and denies the other shown ones.
-  function decide(
-    id: string,
-    approved: string[],
-    shown: string[],
-    duration: Duration,
-    overrides?: Map<string, GrantSpec>,
-  ) {
+  // Grants the ticked items and denies the other shown ones.
+  function decide(id: string, approved: string[], shown: string[], duration: Duration) {
     return serial(async () => {
       const req = requests.get(id)
       if (!req) throw new HTTPException(404, { message: 'Request not found' })
@@ -407,44 +354,41 @@ export function createEngine(env: {
       const yes = pending.filter((a) => approved.includes(a.key))
       const no = pending.filter((a) => !approved.includes(a.key))
       if (!pending.length) throw new HTTPException(409, { message: 'None of the shown items are pending' })
-      const at = Date.now()
-      for (const a of yes) {
-        const narrowed = overrides?.get(a.key)
-        if (narrowed) {
-          const compiled = resourceOf(narrowed.resource)
-          const nextKey = canonicalGrantKey(narrowed, compiled?.params)
-          a.grant = narrowed
-          a.key = nextKey
-          a.item = nextKey
-          a.remaining = narrowed.max
-        }
-        applyGrant(a, span, at)
-      }
-      for (const a of no) {
-        strikes.set(strikeKey(a.subject, a.key), [...recentStrikes(strikeKey(a.subject, a.key)), Date.now()])
-        end(a, 'deny')
-      }
+      const failed: string[] = []
       try {
-        await Promise.all(
-          yes.map(async (a) => {
-            try {
-              await resourceOf(a.grant.resource)?.onGranted?.(a, env.kindEnv)
-              await env.onGranted?.(a)
-            } finally {
-              env.audit('grant_created', {
-                grant: a.id,
-                ...named(a),
-                item: a.item,
-                expiresAt: a.expiresAt,
-                ...(a.doors?.length ? { doors: a.doors } : {}),
-              })
+        for (const a of yes) {
+          if (a.state !== 'pending') continue
+          const resource = resourceOf(a.grant.resource)
+          try {
+            await env.prepareGrant?.(a)
+            await resource?.prepareGrant?.(a, env.kindEnv)
+            if (a.state !== 'pending' || resource !== resourceOf(a.grant.resource)) {
+              await resource?.onEnded?.(a, env.kindEnv)
+              throw new Error('The request or resource changed during preparation')
             }
-          }),
-        )
+          } catch {
+            failed.push(a.key)
+            env.grantChanged?.(a)
+            env.audit('grant_prepare_failed', { ...named(a), request: id, item: a.key })
+            continue
+          }
+          applyGrant(a, span, Date.now())
+          env.onGranted?.(a)
+          env.audit('grant_created', { grant: a.id, ...named(a), item: a.key, expiresAt: a.expiresAt })
+        }
+        for (const a of no) {
+          if (a.state !== 'pending') continue
+          strikes.set(strikeKey(a.subject, a.key), [...recentStrikes(strikeKey(a.subject, a.key)), Date.now()])
+          end(a, 'deny')
+        }
       } finally {
         settle(req)
         env.changed()
       }
+      if (failed.length)
+        throw new HTTPException(502, {
+          message: `Could not prepare ${failed.join(', ')}. Check the resource setup and try again.`,
+        })
     })
   }
 
@@ -462,6 +406,7 @@ export function createEngine(env: {
       Math.max(Date.parse(approval.expiresAt), Date.now()) + approval.grantedMs,
     ).toISOString()
     env.audit('grant_extended', { grant: id, ...named(approval), expiresAt: approval.expiresAt })
+    env.grantChanged?.(approval)
     env.changed()
   }
   function revoke(id: string) {
@@ -516,6 +461,7 @@ export function createEngine(env: {
         if (Date.now() - req.createdAt < env.subjects[req.type].wait) continue
         for (const a of pendingOf(req)) end(a, 'expire')
         settle(req)
+        ended = true
       } else if (Date.now() - (req.decidedAt ?? req.createdAt) >= keepDecided) {
         requests.delete(id)
         for (const a of of(req)) if (a.state !== 'granted') approvals.delete(a.id)
@@ -545,12 +491,11 @@ export function createEngine(env: {
           return {
             key: a.key,
             grant: a.grant,
-            item: a.item,
+            item: a.key,
             kind: a.kind,
             title: info.compiled?.title ?? a.grant.resource,
             summary: info.desc.summary,
             params: info.params,
-            ...(info.escalates ? { escalates: info.escalates } : {}),
             wider: info.wider,
             tier: info.tier,
             ...(info.warning ? { warning: info.warning } : {}),
@@ -589,6 +534,7 @@ export function createEngine(env: {
         ...info.desc,
         text: info.desc.summary,
         tier: info.tier,
+        readOnly: info.readOnly,
         ...(info.warning ? { warning: info.warning } : {}),
         ...(info.hint ? { hint: info.hint } : {}),
       }

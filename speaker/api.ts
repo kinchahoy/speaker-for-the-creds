@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto'
+import { Readable } from 'node:stream'
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { upgradeWebSocket } from '@hono/node-server'
 import type { Context, Hono, MiddlewareHandler } from 'hono'
@@ -8,7 +10,6 @@ import { HTTPException } from 'hono/http-exception'
 import { proxy } from 'hono/proxy'
 import { rateLimiter } from 'hono-rate-limiter'
 import { z } from 'zod'
-import { browserCommandSchema, browserUsage, parseJson } from './browser.ts'
 import { catalogView, offerText, visibleHttpResources } from './catalog.ts'
 import {
   type Agent,
@@ -25,15 +26,14 @@ import {
   noCounts,
   requestSchema,
   same,
-  titleSchema,
   demoSecret,
 } from './core.ts'
 import type { Approval, Request } from './engine.ts'
-import { canonicalGrantKey, type ErrorFields, grantCovers, grantInputSchema, hostPatternSchema } from './grants.ts'
-import { type HttpConfig, httpNeedsBody, matchHttpCall, type MatchResult } from './kinds/http.ts'
+import { canonicalGrantKey, type ErrorFields, grantCovers } from './grants.ts'
+import { consumeHttpGrant, hopAndOverrideHeaders, httpRefusal, PolicyBodyError, readPolicyBody } from './http-call.ts'
+import type { MatchResult } from './kinds/http.ts'
 import type { CompiledResource, GrantInput, GrantSpec, ResolvedAuth } from './kinds/types.ts'
 import { say } from './messages.ts'
-import { hopAndOverrideHeaders } from './proxy.ts'
 import { frontPage } from './ui.ts'
 
 export type SpeakerApi = ReturnType<typeof agentApi>
@@ -60,7 +60,10 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
     const base = core.baseOf(c)
     return text
       .replaceAll('$SPEAKER_URL', base)
-      .replaceAll('$SPEAKER_PROXY_DEFAULT', `${new URL(base).hostname}:${core.config.PROXY_PORT}`)
+      .replaceAll(
+        '$SPEAKER_PROXY_DEFAULT',
+        core.credentialProxy ? `${new URL(base).hostname}:${core.credentialProxy.port}` : '',
+      )
   }
   const unauthorized = (
     c: Context,
@@ -157,7 +160,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
     const status = core.engine.statusOf(request),
       { granted, denied, expiresAt } = core.engine.outcomeOf(request)
     const retry = core.engine.retryAfter(request.subject, denied)
-    const waiting = applying(request).map((grant) => grant.item)
+    const waiting = applying(request).map((grant) => grant.key)
     return {
       id: request.id,
       status,
@@ -261,26 +264,6 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         })
   }
 
-  function parseSpeakerGrant(c: Context, resourceId: string): GrantSpec | undefined {
-    const raw = c.req.header('speaker-grant')?.trim()
-    if (!raw) return undefined
-    let input: GrantInput
-    try {
-      input = raw.startsWith('{') ? (JSON.parse(raw) as GrantInput) : raw
-    } catch {
-      throw invalid('Speaker-Grant header must be valid JSON or a grant shorthand')
-    }
-    let specs: GrantSpec[]
-    try {
-      specs = core.parseWants([grantInputSchema.parse(input)])
-    } catch (error) {
-      throw invalid((error as Error).message, undefined, 400, catalogHint)
-    }
-    if (specs.length !== 1 || specs[0].resource !== resourceId)
-      throw invalid(`Speaker-Grant must target "${resourceId}"`)
-    return specs[0]
-  }
-
   const json =
     <T>(): MiddlewareHandler<Env, string, { in: { json: T } }> =>
     (_c, next) =>
@@ -299,9 +282,12 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
   const api = app
     .use('/_speaker/*', bodyLimit({ maxSize: 1024 * 1024 }))
     .get('/_speaker/health', (c) => c.json({ ok: true, startedAt }))
-    .get('/_speaker/proxy/ca.pem', locked, async (c) =>
-      c.text((await core.certificateAuthority()).cert, 200, { 'content-type': 'application/x-pem-file' }),
-    )
+    .get('/_speaker/proxy/ca.pem', locked, async (c) => {
+      if (!core.credentialProxy) return agentError(c, 404, 'not_found', 'The credential proxy is disabled')
+      return c.text((await core.credentialProxy.certificateAuthority()).cert, 200, {
+        'content-type': 'application/x-pem-file',
+      })
+    })
     .use('/_speaker/help', etag())
     .get('/_speaker/help', (c) => c.text(withAddress(c, core.skill), 200, markdown))
     .get('/_speaker/enroll.sh', (c) => c.text(withAddress(c, core.enroll), 200, { 'content-type': 'text/plain' }))
@@ -332,7 +318,12 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       core.audit('host_registered', { host: host.id, name: host.name })
       core.registerHost(host)
       return c.json(
-        { id: host.id, status: 'pending' as const, proxyPort: core.config.PROXY_PORT, sshPort: core.config.SSH_PORT },
+        {
+          id: host.id,
+          status: 'pending' as const,
+          proxyPort: core.credentialProxy?.port,
+          sshPort: core.config.SSH_PORT,
+        },
         201,
       )
     })
@@ -356,53 +347,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         hostCaller(c)
         await next()
       },
-      upgradeWebSocket((c) => {
-        const id = hostCaller(c).id
-        return {
-          onOpen: (_event, ws) => {
-            core.connections.get(id)?.ws.close(1000, 'replaced')
-            core.connections.set(id, { ws, applied: new Set() })
-            ws.send(JSON.stringify(core.snapshot(id)))
-          },
-          onMessage: (event, ws) => {
-            const connection = core.connections.get(id)
-            if (connection?.ws !== ws) return
-            const message = z
-              .object({
-                type: z.literal('state'),
-                catalog: z.object({
-                  mcps: z.array(z.object({ id: idSchema, label: z.string(), tools: z.array(z.string()) })),
-                  extensions: z.array(
-                    z.object({
-                      id: idSchema,
-                      label: z.string(),
-                      description: z.string(),
-                      tools: z.array(z.string()),
-                      sites: z.array(hostPatternSchema),
-                    }),
-                  ),
-                }),
-                applied: z.array(z.string()),
-                titles: z.record(z.string(), titleSchema),
-              })
-              .parse(JSON.parse(String(event.data)))
-            if (JSON.stringify(connection.catalog) !== JSON.stringify(message.catalog)) {
-              connection.catalog = message.catalog
-              core.audit('host_catalog', {
-                host: id,
-                mcps: message.catalog.mcps.length,
-                extensions: message.catalog.extensions.length,
-              })
-              core.engine.reconcile()
-            }
-            connection.applied = new Set(message.applied)
-            core.setTitles(id, message.titles)
-          },
-          onClose: (_event, ws) => {
-            if (core.connections.get(id)?.ws === ws) core.connections.delete(id)
-          },
-        }
-      }),
+      upgradeWebSocket((c) => core.hostLink.listen(hostCaller(c).id)),
     )
     .get('/_speaker/hosts/self', (c) => {
       const caller = c.get('caller')
@@ -411,9 +356,14 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
     })
     .post('/_speaker/hosts/agents', json<z.input<typeof hostAgentSchema>>(), async (c) => {
       const host = hostCaller(c)
-      const identity = hostAgentSchema.parse(await c.req.json())
+      const { startupNeeds, ...identity } = hostAgentSchema.parse(await c.req.json())
       const token = randomBytes(32).toString('base64url')
-      const agent = newAgent(c, { ...identity, tokenHash: hash(token), host: host.id })
+      const agent = newAgent(c, {
+        ...identity,
+        tokenHash: hash(token),
+        host: host.id,
+        startupNeeds: core.parseWants(startupNeeds),
+      })
       core.agents.set(agent.id, agent)
       core.audit('agent_created', {
         agent: agent.id,
@@ -460,120 +410,9 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       const result = outcome(c, request)
       return c.json(result, result.status === 'pending' ? 202 : 200)
     })
-    .get('/_speaker/help/:name', (c) => {
-      const agent = agentCaller(c)
-      const name = c.req.param('name')
-      const raw = Object.hasOwn(core.resources(), name) ? core.resources()[name] : undefined
-      if (!raw || (raw.kind !== 'http' && typeof raw.notes !== 'string'))
-        throw invalid(say('unknown_service'), undefined, 404)
-      const direct = !agent.host
-      const notes = typeof raw.notes === 'string' ? raw.notes.trim() : undefined
-      if (raw.kind !== 'http') {
-        return c.text(
-          `${say('service_help', {
-            name,
-            direct: false,
-            hasBaseUrl: false,
-            hosts: undefined,
-            env: '',
-            readPaths: undefined,
-            read: '',
-            write: '',
-            mcp: false,
-            notes,
-          })}\n`,
-          200,
-          { 'content-type': 'text/markdown; charset=utf-8' },
-        )
-      }
-      const cfg = raw as unknown as HttpConfig
-      const access = (write: boolean) => {
-        const rule = write ? cfg.writePolicy : cfg.readPolicy
-        const grants = core.engine
-          .grants(agent.id)
-          .filter(
-            (g) =>
-              g.grant.resource === name &&
-              (write ? g.grant.action === 'write' : ['read', 'write'].includes(g.grant.action)),
-          )
-        const grant = grants.find((g) => Object.keys(g.grant.params).length === 0) ?? grants[0]
-        return say('access', { rule, grant, item: `${name}.${write ? 'write' : 'read'}` })
-      }
-      const text = `${say('service_help', {
-        name,
-        direct,
-        hasBaseUrl: Boolean(cfg.baseUrl),
-        hosts: cfg.hosts?.join(', '),
-        env: cfg.env ?? '',
-        readPaths: cfg.read?.join(', '),
-        read: access(false),
-        write: access(true),
-        mcp: Boolean(cfg.mcp),
-        notes,
-      })}\n`
-      return c.text(direct ? withAddress(c, text) : text, 200, { 'content-type': 'text/markdown; charset=utf-8' })
-    })
-    .get('/_speaker/secrets/:id', (c) => {
-      const agent = agentCaller(c)
-      const id = c.req.param('id')
-      const compiled = core.compiled.get(id)
-      const value = core.secretsOf(id).value
-      if (compiled?.kind !== 'secret' || !value)
-        return agentError(c, 404, 'not_found', say('unknown_route'), { next: say('secrets_next') })
-      const grant = core.engine.coveringGrant(agent.id, { resource: id, action: 'read', params: {} })
-      if (!grant) return agentError(c, 403, 'denied', say('secret_not_granted', { name: id }), { next: catalogHint })
-      if (grant.remaining !== undefined && grant.remaining <= 0)
-        return agentError(c, 403, 'denied', say('scope_max', { max: grant.grant.max ?? 0 }))
-      if (grant.remaining !== undefined) grant.remaining--
-      core.useOf(grant)
-      core.useOf(agent)
-      core.audit('secret_released', { agent: agent.id, as: selfName(c), secret: id })
-      return c.text(value, 200, { 'cache-control': 'no-store' })
-    })
-    .post('/_speaker/browser/:id', async (c) => {
-      const agent = agentCaller(c)
-      const id = c.req.param('id')
-      const compiled = core.compiled.get(id)
-      if (compiled?.kind !== 'browser')
-        return agentError(c, 404, 'not_found', say('no_browser_site', { site: id }), { next: catalogHint })
-      const { args } = browserCommandSchema.parse(await c.req.json())
-      const wrong = core.browser.check(id, args)
-      if (wrong)
-        throw invalid(
-          wrong,
-          browserUsage,
-          400,
-          ['click', 'fill', 'type'].includes(args[0]) ? say('browser_refs_next') : undefined,
-        )
-      const spec: GrantSpec = { resource: id, action: 'use', params: {} }
-      const held = core.engine.coveringGrant(agent.id, spec)
-      const gated = held
-        ? { grant: held }
-        : await requestInline(c, agent, spec, compiled, `browser ${id}`, `browser ${id} ${args[0]}`)
-      if (gated instanceof Response) return gated
-      if (gated.grant.remaining !== undefined && gated.grant.remaining <= 0)
-        return agentError(c, 403, 'denied', say('scope_max', { max: gated.grant.grant.max ?? 0 }))
-      if (!core.browser.ready)
-        return agentError(c, 503, 'upstream_unavailable', say('browser_not_set_up'), {
-          tell_user: say('browser_not_set_up_tell'),
-        })
-      if (!core.browser.live(id))
-        return agentError(c, 409, 'conflict', say('browser_closed', { site: id }), {
-          next: say('browser_closed_next'),
-          tell_user: say('browser_closed_tell', { site: id, base: core.baseOf(c) }),
-        })
-      const result = await core.browser.run(['--session', id, ...args], args[0] === 'screenshot')
-      core.browser.touch(id)
-      if (gated.grant.remaining !== undefined) gated.grant.remaining--
-      core.useOf(gated.grant)
-      core.useOf(agent)
-      core.audit('browser_command', { agent: agent.id, as: selfName(c), site: id, command: args[0], ok: result.ok })
-      if (!result.ok) return agentError(c, 422, 'invalid', String(result.error), { next: say('browser_failed_next') })
-      if (result.png) return c.body(Buffer.from(result.png, 'base64'), 200, { 'content-type': 'image/png' })
-      const data = result.data ?? {}
-      const text = [data.snapshot, data.text, data.url, data.title].find((value) => typeof value === 'string')
-      return c.text(text ?? say('browser_ok', { command: args[0] }))
-    })
+
+  const routeContext = { core, agentCaller, selfName, withAddress, requestInline, invalid }
+  for (const kind of Object.values(core.kinds)) kind.agentRoutes?.(api, routeContext)
 
   return api
     .all('/_speaker/*', (c) =>
@@ -582,11 +421,11 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
     .all('*', async (c) => {
       const incoming = new URL(c.req.url)
       const [resourceId, ...parts] = incoming.pathname.slice(1).split('/')
-      const raw = Object.hasOwn(core.resources(), resourceId) ? core.resources()[resourceId] : undefined
       const compiled = core.compiled.get(resourceId)
+      const http = compiled?.http
       const agent = agentCaller(c)
-      const baseUrl = raw?.kind === 'http' && typeof raw.baseUrl === 'string' ? raw.baseUrl : undefined
-      if (!baseUrl || !compiled) {
+      const baseUrl = http?.config.baseUrl
+      if (!baseUrl || !http || !compiled) {
         const seen = visibleHttpResources(core, agent).map((r) => r.id)
         const held = seen.filter((id) => core.engine.grants(agent.id).some((g) => g.grant.resource === id))
         const typed = resourceId.toLowerCase()
@@ -595,35 +434,30 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
           next: say('no_such_service_next', { held }),
         })
       }
-      const cfg = raw as unknown as HttpConfig
+      const cfg = http.config
       const method = c.req.method.toUpperCase()
       const path = `/${parts.join('/')}`
-      const selfLimit = parseSpeakerGrant(c, resourceId)
       const liveGrants = core.engine.grants(agent.id).filter((g) => g.grant.resource === resourceId)
-      const needsBody =
-        !['GET', 'HEAD'].includes(method) &&
-        (Boolean(cfg.mcp) || httpNeedsBody(cfg, selfLimit) || liveGrants.some((g) => httpNeedsBody(cfg, g)))
+      const needsBody = !['GET', 'HEAD'].includes(method) && http.needsBody(liveGrants)
 
-      let body: ReadableStream<Uint8Array> | ArrayBuffer | string | null = ['GET', 'HEAD'].includes(method)
-        ? null
-        : c.req.raw.body
+      let body: RequestInit['body'] = ['GET', 'HEAD'].includes(method) ? null : c.req.raw.body
       let jsonBody: unknown
       let mcpReadOnlyTools: ReadonlySet<string> | undefined
-      if (cfg.mcp && method === 'POST') {
-        if (Number(c.req.header('content-length') ?? 0) > 1_048_576)
-          return agentError(c, 413, 'invalid', say('mcp_too_large'), { next: say('mcp_too_large_next') })
-        const text = await c.req.text()
-        if (Buffer.byteLength(text) > 1_048_576)
-          return agentError(c, 413, 'invalid', say('mcp_too_large'), { next: say('mcp_too_large_next') })
-        body = text
-        jsonBody = parseJson(text)
-        mcpReadOnlyTools = await core.mcpReadOnlyTools(resourceId, jsonBody)
-      } else if (needsBody) {
-        if (c.req.header('content-encoding'))
-          return agentError(c, 403, 'denied', say('encoded_body'), { next: say('encoded_body_next') })
-        const buf = await c.req.arrayBuffer()
-        body = buf
-        jsonBody = parseJson(new TextDecoder().decode(buf))
+      if (needsBody) {
+        try {
+          const chunks = c.req.raw.body
+            ? Readable.fromWeb(c.req.raw.body as NodeReadableStream<Uint8Array>)
+            : Readable.from([])
+          const parsed = await readPolicyBody(chunks, c.req.header('content-encoding'), c.req.header('content-length'))
+          body = new Uint8Array(parsed.bytes)
+          jsonBody = parsed.json
+          if (cfg.mcp && method === 'POST') mcpReadOnlyTools = await core.mcpReadOnlyTools(resourceId, jsonBody)
+        } catch (error) {
+          if (!(error instanceof PolicyBodyError)) throw error
+          return error.status === 413
+            ? agentError(c, 413, 'invalid', error.message, { next: say('mcp_too_large_next') })
+            : agentError(c, 403, 'denied', error.message, { next: say('encoded_body_next') })
+        }
       }
       const query: Record<string, string> = {}
       for (const [key, value] of incoming.searchParams) query[key] ??= value
@@ -636,7 +470,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         mcpReadOnlyTools,
       }
 
-      const pre = matchHttpCall(cfg, undefined, call)
+      const pre = http.match(undefined, call)
       if (!pre.ok && pre.reason === 'path_hygiene') {
         core.tally(agent, 'blocked', `${method} ${resourceId}: ${say('scope_encoded_path')}`)
         return agentError(c, 403, 'denied', say('scope_encoded_path'))
@@ -662,16 +496,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
 
       const scopeRefusal = (held: GrantSpec, res: Extract<MatchResult, { ok: false }>) => {
         core.tally(agent, 'blocked', `${method} ${resourceId}: ${res.failed ?? res.reason}`)
-        return c.json(
-          {
-            error: 'denied',
-            held,
-            ...(res.failed ? { failed: res.failed } : {}),
-            ...(res.need ? { need: res.need } : {}),
-            ...(res.hint ? { hint: res.hint } : {}),
-          },
-          403,
-        )
+        return c.json(httpRefusal(held, res), 403)
       }
 
       const tryGrants = async (
@@ -681,25 +506,9 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         | { refusal: { held: GrantSpec; res: Extract<MatchResult, { ok: false }> } }
         | undefined
       > => {
-        if (selfLimit) {
-          const covering = grants.find((g) => grantCovers(compiled, g, selfLimit))
-          if (!covering) return undefined
-          const auth = await core.resolveHttpAuth(resourceId, covering)
-          const res = matchHttpCall(cfg, selfLimit, call, { nativelyScoped: auth.nativelyScoped })
-          if (!res.ok) return { refusal: { held: selfLimit, res } }
-          if (!res.ambient && covering.remaining !== undefined && covering.remaining <= 0)
-            return {
-              refusal: {
-                held: covering.grant,
-                res: { ok: false, reason: 'budget', action, failed: `${method} ${path}` },
-              },
-            }
-          return { grant: covering, auth, ambient: res.ambient }
-        }
         let lastRefusal: { held: GrantSpec; res: Extract<MatchResult, { ok: false }> } | undefined
         for (const g of grants) {
-          const auth = await core.resolveHttpAuth(resourceId, g)
-          const res = matchHttpCall(cfg, g, call, { nativelyScoped: auth.nativelyScoped })
+          const { auth, result: res } = await http.authorize(core.kindEnv, g, call)
           if (res.ok) return { grant: g, auth, ambient: res.ambient }
           if (res.reason === 'scope' || res.reason === 'budget') lastRefusal = { held: g.grant, res }
         }
@@ -711,19 +520,16 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       let ambient = false
       let asked = false
 
-      if (
-        admission.to === 'open' &&
-        (!selfLimit || (selfLimit.action === 'read' && !Object.keys(selfLimit.params).length))
-      ) {
-        resolvedAuth = await core.resolveHttpAuth(resourceId)
+      if (admission.to === 'open') {
+        resolvedAuth = await http.resolveAuth(core.kindEnv)
       } else {
         const match = await tryGrants(liveGrants)
         if (match && 'grant' in match) {
           ;({ grant, auth: resolvedAuth, ambient = false } = match)
-        } else if (match && 'refusal' in match && !c.req.header('speaker-reason')?.trim()) {
+        } else if (match && 'refusal' in match) {
           return scopeRefusal(match.refusal.held, match.refusal.res)
         } else {
-          const wantSpec = selfLimit ?? { resource: resourceId, action, params: {} }
+          const wantSpec = { resource: resourceId, action, params: {} }
           const gated = await requestInline(
             c,
             agent,
@@ -750,10 +556,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       target.pathname = parts.length ? `${basePath}/${parts.join('/')}` : basePath || '/'
       target.search = incoming.search
 
-      if (grant) {
-        if (!ambient && grant.remaining !== undefined) grant.remaining--
-        core.useOf(grant)
-      }
+      if (grant) consumeHttpGrant(grant, ambient, () => core.useOf(grant))
       core.useOf(agent)
 
       const headers = new Headers(c.req.raw.headers)
@@ -814,7 +617,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         if (redacted !== location) upstream.headers.set('location', redacted)
       }
       upstream.headers.set('speaker-upstream', resourceId)
-      if (asked && grant) upstream.headers.set('speaker-granted', grant.item)
+      if (asked && grant) upstream.headers.set('speaker-granted', grant.key)
       if (upstream.status >= 400) {
         const displayPath = pathSecret
           ? target.pathname.replaceAll(encodeURIComponent(pathSecret), '<secret>').replaceAll(pathSecret, '<secret>')

@@ -1,5 +1,4 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { z } from "zod";
 import { StatusError } from "../grants.ts";
 import { defineModule, type LocalModelStatus, type ModelSwitchState } from "../module.ts";
 import { createLocalUpstream, localModelSchema } from "./local-model.ts";
@@ -7,45 +6,34 @@ import { createLocalUpstream, localModelSchema } from "./local-model.ts";
 type LlamaModelRow = {
   id?: string;
   source?: string;
-  status?: { value?: string; active_requests?: number; idle_ms?: number };
+  status?: { value?: string; active_requests?: number };
 };
 type LlamaSlot = { is_processing?: boolean };
 
 const normalizeStatus = (value?: string): LocalModelStatus["status"] =>
   value === "loaded" || value === "loading" || value === "sleeping" ? value : "unloaded";
 
-const formatAge = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1_000))}s` : `${Math.round(ms / 60_000)}m`);
-
-const localLlamaSchema = localModelSchema
-  .extend({
-    /** Optional soft-lock window (seconds) after the last request on the active model; blocks switching unless forced. */
-    cooldownSeconds: z.number().nonnegative().default(0),
-  })
-  .strict();
-
 /**
  * A llama.cpp router-mode server (`llama-server --models-preset ...`) on the owner's machines.
- * Reuses local-model's upstream/wake/routing and adds preset discovery, `/slots` + `active_requests`/`idle_ms` busy detection, and `POST /models/load`.
+ * Reuses local-model's upstream/wake/routing and adds preset discovery, `/slots` and `active_requests` busy detection, and `POST /models/load`.
  */
 export default defineModule({
-  schema: localLlamaSchema,
+  schema: localModelSchema,
   create: (options) => {
     const { base, ready, modelSource, hooks } = createLocalUpstream(options);
     const labels = new Map(options.models.map(({ id, label }) => [id, label]));
-    const fallback = (): LocalModelStatus[] => options.models.map(({ id, label }) => ({ id, label, status: "unloaded" }));
+
+    const readPresets = async () => {
+      const res = await fetch(`${base}/models`, { signal: AbortSignal.timeout(2_000) });
+      if (!res.ok) throw new Error(`llama /models answered ${res.status}`);
+      const { data } = (await res.json()) as { data?: LlamaModelRow[] };
+      const rows = Array.isArray(data) ? data : [];
+      return rows.some((row) => row.source === "preset") ? rows.filter((row) => row.source === "preset") : rows;
+    };
 
     const status = async (): Promise<ModelSwitchState> => {
-      let rows: LlamaModelRow[];
-      try {
-        const res = await fetch(`${base}/models`, { signal: AbortSignal.timeout(2_000) });
-        if (!res.ok) return { up: false, upstream: options.upstream, models: fallback() };
-        const body = (await res.json()) as { data?: LlamaModelRow[] };
-        rows = Array.isArray(body.data) ? body.data : [];
-      } catch {
-        return { up: false, upstream: options.upstream, models: fallback() };
-      }
-
-      const presets = rows.some((row) => row.source === "preset") ? rows.filter((row) => row.source === "preset") : rows;
+      const presets = await readPresets().catch(() => undefined);
+      if (!presets) return { up: false, upstream: options.upstream, models: [] };
       const models: LocalModelStatus[] = presets
         .filter((row): row is LlamaModelRow & { id: string } => typeof row.id === "string" && row.id.length > 0)
         .map((row) => ({
@@ -57,39 +45,21 @@ export default defineModule({
       const activeEntry = models.find((m) => m.status === "loaded" || m.status === "loading");
       const activeRow = activeEntry ? presets.find((row) => row.id === activeEntry.id) : undefined;
       const activeRequests = activeRow?.status?.active_requests ?? 0;
-      const idleMs = typeof activeRow?.status?.idle_ms === "number" ? activeRow.status.idle_ms : undefined;
-
-      let inferencing = activeRequests > 0;
-      let busy = inferencing;
       let busyReason = activeRequests > 0 ? `serving ${activeRequests} request${activeRequests > 1 ? "s" : ""} on ${activeEntry?.id}` : undefined;
-      if (!busy && activeEntry?.status === "loaded") {
-        try {
-          const slotsRes = await fetch(`${base}/slots?model=${encodeURIComponent(activeEntry.id)}`, { signal: AbortSignal.timeout(2_000) });
-          if (slotsRes.ok) {
-            const slots = (await slotsRes.json()) as LlamaSlot[];
-            if (Array.isArray(slots) && slots.some((slot) => slot.is_processing === true)) {
-              inferencing = true;
-              busy = true;
-              busyReason = `serving a request on ${activeEntry.id}`;
-            }
-          }
-        } catch {
-          // If /slots is disabled or unreachable, fall back to active_requests / llama-server's own in-flight guard.
-        }
-      }
-      if (!busy && activeEntry?.status === "loaded" && options.cooldownSeconds > 0 && idleMs !== undefined && idleMs < options.cooldownSeconds * 1_000) {
-        busy = true;
-        busyReason = `${activeEntry.id} used ${formatAge(idleMs)} ago`;
+      if (!busyReason && activeEntry?.status === "loaded") {
+        const response = await fetch(`${base}/slots?model=${encodeURIComponent(activeEntry.id)}`, { signal: AbortSignal.timeout(2_000) })
+          .then((res) => (res.ok ? (res.json() as Promise<LlamaSlot[]>) : undefined))
+          .catch(() => undefined);
+        if (Array.isArray(response) && response.some((slot) => slot.is_processing === true)) busyReason = `serving a request on ${activeEntry.id}`;
       }
 
       return {
         up: true,
         upstream: options.upstream,
         ...(activeEntry && { active: activeEntry.id }),
-        inferencing,
-        busy,
+        inferencing: Boolean(busyReason),
+        busy: Boolean(busyReason),
         ...(busyReason && { busyReason }),
-        ...(idleMs !== undefined && { idleMs }),
         models,
       };
     };
@@ -97,6 +67,7 @@ export default defineModule({
     const switchTo = async (model: string, opts?: { force?: boolean }) => {
       if (!(await ready())) throw new StatusError(502, `local llama server ${options.upstream} is not answering`);
       const current = await status();
+      if (!current.up) throw new StatusError(502, `could not read presets from llama server ${options.upstream}`);
       const target = current.models.find((m) => m.id === model);
       if (!target) {
         const names = current.models.map((m) => m.id).join(", ");
@@ -128,10 +99,10 @@ export default defineModule({
 
       // POST /models/load spawns the child asynchronously; wait until llama-server reports it loaded.
       for (const deadline = Date.now() + 120_000; Date.now() < deadline; await sleep(1_000)) {
-        const next = await status();
-        const entry = next.models.find((m) => m.id === model);
-        if (entry?.status === "loaded") return;
-        if (!next.up || entry?.status === "unloaded") throw new StatusError(502, `llama server failed to load "${model}"`);
+        const presets = await readPresets().catch(() => undefined);
+        const entry = presets?.find((row) => row.id === model);
+        if (entry?.status?.value === "loaded") return;
+        if (!presets || (entry && normalizeStatus(entry.status?.value) === "unloaded")) throw new StatusError(502, `llama server failed to load "${model}"`);
       }
       throw new StatusError(502, `timed out waiting for llama server to load "${model}"`);
     };

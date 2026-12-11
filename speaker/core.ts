@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
-import { appendFileSync, renameSync, statSync, watchFile } from 'node:fs'
+import { appendFileSync, renameSync, statSync, unwatchFile, watchFile } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { join, resolve } from 'node:path'
@@ -9,13 +9,11 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
-import type { WSContext } from 'hono/ws'
 import writeFile from 'write-file-atomic'
 import { z } from 'zod'
 import { createBrowser } from './browser.ts'
 import { type Approval, createEngine, type Engine } from './engine.ts'
 import {
-  covers,
   durationNames,
   errorBody,
   type ErrorCode,
@@ -25,14 +23,12 @@ import {
   parseGrantInput,
   urlSchema,
 } from './grants.ts'
+import { createHostLink } from './host-link.ts'
 import { createJump } from './jump.ts'
-import type { HttpConfig } from './kinds/http.ts'
-import { driverOf } from './kinds/http-auth/index.ts'
 import { builtinKinds } from './kinds/index.ts'
-import type { CompiledResource, GrantInput, GrantSpec, HostCatalog, KindEnv, ResolvedAuth } from './kinds/types.ts'
+import type { CompiledResource, GrantInput, GrantSpec, HostCatalog, KindEnv } from './kinds/types.ts'
 import { say } from './messages.ts'
-import { createCa, createProxy, Refusal } from './proxy.ts'
-import { addSubscription, removeSubscription, sendPush, vapidKeys } from './push.ts'
+import { addSubscription, removeSubscription, requestAlert, sendPush, vapidKeys } from './push.ts'
 import { newSshKey } from './sshkey.ts'
 import { createStore, openStore, type PushSubscriptionRecord, type Store, type Vault } from './store.ts'
 
@@ -113,6 +109,7 @@ export const hostAgentSchema = identitySchema.extend({
     .max(50)
     .default([]),
   template: idSchema.optional(),
+  startupNeeds: z.array(grantInputSchema).max(50).default([]),
 })
 export const requestSchema = z.object({
   want: z.array(grantInputSchema).min(1).max(50),
@@ -170,6 +167,7 @@ export type Agent = Usage & {
   host?: string
   launched?: string[]
   template?: string
+  startupNeeds?: GrantSpec[]
   sshKey?: string
   createdAt: number
   lastSeen: number
@@ -177,18 +175,14 @@ export type Agent = Usage & {
 
 type Enforcement = 'enforced' | 'sent' | 'host-offline'
 export type GrantView = Approval & {
+  item: string
   label: string
   agent: string
   enforcement: Enforcement
   detail: ReturnType<Engine['describe']>
 }
-export type Connection = {
-  ws: WSContext
-  applied: Set<string>
-  catalog?: HostCatalog
-}
 type VaultState = { state: 'unset' } | { state: 'locked' } | { state: 'unlocked'; store: Store }
-type AgentView = Agent & { sandboxHost?: string; grants: number; requests: number; granted: number; denied: number }
+type AgentView = Agent & { sandboxHost?: string; requests: number; granted: number; denied: number }
 export type View = {
   hosts: (Host & { grant?: string })[]
   agents: AgentView[]
@@ -212,7 +206,7 @@ export function readConfig(environment: NodeJS.ProcessEnv = process.env) {
       PORT: z.coerce.number().int().min(1).max(65535).default(3000),
       BIND: z.enum(['127.0.0.1', '0.0.0.0']).default('127.0.0.1'),
       PUBLIC_URL: urlSchema,
-      PROXY_PORT: z.coerce.number().int().min(1).max(65535),
+      PROXY_PORT: z.coerce.number().int().min(1).max(65535).optional(),
       SSH_PORT: z.coerce.number().int().min(1).max(65535),
       TRUSTED_PROXY: z.union([z.ipv4(), z.ipv6(), z.hostname()]).optional(),
       BROWSER_BROKER_URL: z.url().optional(),
@@ -253,22 +247,21 @@ export const invalid = (message: string, accepted?: string[], status: 400 | 404 
     message,
   })
 
-function compileResources(rawResources: Record<string, Record<string, unknown>>): Map<string, CompiledResource> {
-  const next = new Map<string, CompiledResource>()
-  for (const [kindName, kind] of Object.entries(builtinKinds)) {
-    if (kind.singleton) next.set(kindName, kind.compile(kindName, {}, rawResources))
-  }
-  for (const [id, raw] of Object.entries(rawResources)) {
-    const kindName = raw?.kind
-    const kind =
-      typeof kindName === 'string' && Object.hasOwn(builtinKinds, kindName) && !builtinKinds[kindName].singleton
-        ? builtinKinds[kindName]
-        : undefined
-    if (!kind) throw new Error(`Unknown resource kind "${String(kindName)}" on "${id}"`)
-    const parsed = kind.configSchema.parse(raw)
-    next.set(id, kind.compile(id, parsed, rawResources))
-  }
-  return next
+function compileResources(input: OwnerConfig['resources']) {
+  const resources: OwnerConfig['resources'] = Object.fromEntries(
+    Object.entries(input).map(([id, raw]) => {
+      const kind = Object.hasOwn(builtinKinds, raw.kind) ? builtinKinds[raw.kind] : undefined
+      if (!kind || kind.singleton) throw new Error(`Unknown resource kind "${raw.kind}" on "${id}"`)
+      const notes = typeof raw.notes === 'string' ? { notes: raw.notes } : {}
+      return [id, { ...notes, ...(kind.configSchema.parse(raw) as Record<string, unknown>), kind: raw.kind }]
+    }),
+  )
+  const compiled = new Map<string, CompiledResource>()
+  for (const [id, kind] of Object.entries(builtinKinds))
+    if (kind.singleton) compiled.set(id, kind.compile(id, {}, resources))
+  for (const [id, cfg] of Object.entries(resources))
+    compiled.set(id, builtinKinds[cfg.kind].compile(id, cfg, resources))
+  return { resources, compiled }
 }
 
 export async function createCore(config: ReturnType<typeof readConfig>) {
@@ -294,10 +287,16 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   }
   const stored = await json(configFile)
   const ownerConfig = configSchema.parse(stored ?? (await starter()))
+  const initial = compileResources(ownerConfig.resources)
+  let { compiled } = initial
+  const installResources = (next: ReturnType<typeof compileResources>) => {
+    ownerConfig.resources = next.resources
+    compiled = next.compiled
+  }
+  installResources(initial)
   const saveConfig = () => save(configFile, ownerConfig)
   if (!stored) await saveConfig()
   const { groups } = ownerConfig
-  const compiled = compileResources(ownerConfig.resources)
   const resourcesMap = (): Record<string, CompiledResource> => Object.fromEntries(compiled)
 
   const hostsFile = file('hosts.json')
@@ -324,6 +323,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   const unlock = async (opened: Store) => {
     vault = { state: 'unlocked', store: opened }
     await jump.start(opened.vault.ssh)
+    for (const card of engine.cards()) notifyRequest(card.id)
   }
   const lockNotice = (base = config.PUBLIC_URL.replace(/\/$/, '')) =>
     vault.state === 'unlocked'
@@ -355,7 +355,25 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     agent.lastSeen = Date.now()
     return { agent }
   }
-  const connections = new Map<string, Connection>()
+  const ownerListeners = new Set<() => void>()
+  const ownerChanged = () => {
+    for (const listener of ownerListeners) listener()
+  }
+  const onChange = (listener: () => void) => {
+    ownerListeners.add(listener)
+    return () => void ownerListeners.delete(listener)
+  }
+  const hostLink = createHostLink({
+    agentById,
+    agents: enrolled,
+    approved: (id) => Boolean(hostGrant(id)),
+    engine: () => engine,
+    kindEnv: () => kindEnv,
+    resourceOf: (id) => compiled.get(id),
+    titleSchema,
+    audit: (event, fields) => audit(event, fields),
+    ownerChanged,
+  })
   const rid = () => randomBytes(16).toString('hex')
   const tally = (agent: Agent, field: 'refused' | 'blocked', message: string) => {
     agent.counts[field]++
@@ -395,28 +413,11 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   }
 
   const mcpTools = new Map<string, Set<string>>()
-  async function resolveHttpAuth(id: string, grant?: Approval): Promise<ResolvedAuth> {
-    const raw = ownerConfig.resources[id]
-    if (raw?.kind !== 'http') throw new Error(`Resource "${id}" is not an http service`)
-    const cfg = raw as unknown as HttpConfig
-    const credId = cfg.credential ?? id
-    const driver = driverOf(cfg.auth)
-    if (!driver || !driver.ready(cfg.auth, secretsOf(credId))) throw new Error(`${id} has no credentials configured`)
-    return driver.resolve({
-      id,
-      cfg: cfg.auth,
-      secrets: secretsOf(credId),
-      saveSecrets: (next) => saveSecrets(credId, next),
-      grant,
-      baseUrl: cfg.baseUrl,
-      credId,
-    })
-  }
   async function listMcpTools(id: string) {
-    const raw = ownerConfig.resources[id]
-    if (raw?.kind !== 'http' || typeof raw.baseUrl !== 'string') throw new Error('MCP resource missing baseUrl')
-    const auth = await resolveHttpAuth(id)
-    const url = new URL(raw.baseUrl)
+    const http = compiled.get(id)?.http
+    if (!http?.config.baseUrl) throw new Error('MCP resource missing baseUrl')
+    const auth = await http.resolveAuth(kindEnv)
+    const url = new URL(http.config.baseUrl)
     const headers = new Headers()
     auth.apply(headers, url)
     const client = new Client({ name: 'speaker', version: '1' })
@@ -460,7 +461,8 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     }
   }
   await resolveProxy()
-  if (config.TRUSTED_PROXY && !isIP(config.TRUSTED_PROXY)) setInterval(resolveProxy, 30_000).unref()
+  const proxyTimer =
+    config.TRUSTED_PROXY && !isIP(config.TRUSTED_PROXY) ? setInterval(resolveProxy, 30_000).unref() : undefined
   const trusted = (peer: string | undefined) =>
     peer === undefined ? config.TRUSTED_PROXY === undefined : proxyAddresses.has(peer)
   const sourceOf = (c: Context) => {
@@ -522,21 +524,23 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
 
   const kindEnv: KindEnv = {
     publicUrl: config.PUBLIC_URL,
+    cliProxy: config.PROXY_PORT !== undefined,
     isUnlocked: () => vault.state === 'unlocked',
     secretsOf,
     saveSecrets,
     audit,
     agentById,
-    hostCatalog: (hostId) => connections.get(hostId)?.catalog,
-    resources: resourcesMap,
+    hostCatalog: hostLink.catalog,
+    configOf: (id) => (Object.hasOwn(ownerConfig.resources, id) ? ownerConfig.resources[id] : undefined),
   }
 
   const engine = createEngine({
     kindEnv,
+    resourceOf: (id) => compiled.get(id),
     tiers: () => ownerConfig.tiers,
-    hasEnv: (id) => {
-      const r = ownerConfig.resources[id]
-      return Boolean(r && typeof r.env === 'string' && r.env.length > 0)
+    prepareGrant(approval) {
+      credentialProxy?.prepareGrant(approval)
+      if (approval.kind === 'ssh' || approval.kind === 'folder') return jump.prepare()
     },
     cardExtra(approval) {
       if (approval.kind !== 'host') return undefined
@@ -556,8 +560,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
           }
         : undefined
     },
-    async onGranted(approval) {
-      if (approval.kind === 'ssh' || approval.kind === 'folder') await jump.sync()
+    onGranted(approval) {
       if (approval.kind === 'host') {
         const host = hosts.get(approval.subject) as Host
         audit('host_approved', { host: host.id })
@@ -575,12 +578,19 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       if (!host) return
       hosts.delete(host.id)
       for (const agent of enrolled()) if (agent.host === host.id) endAgent(agent.id)
-      connections.get(host.id)?.ws.close(1008, 'removed')
+      hostLink.remove(host.id)
       saveHosts()
       audit('host_removed', { host: host.id })
     },
     audit,
-    changed: () => push(),
+    grantChanged(approval) {
+      if (approval.kind === 'ssh' || approval.kind === 'folder') syncJump()
+    },
+    requestCreated: notifyRequest,
+    changed() {
+      hostLink.publish()
+      ownerChanged()
+    },
     subjects: {
       agent: {
         durations: [...durationNames, 'permanent'],
@@ -616,22 +626,16 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
 
   async function saveResource(id: string, cfg: Record<string, unknown>, secrets?: Record<string, string>) {
     idSchema.parse(id)
-    const kindName = cfg.kind
-    const kind =
-      typeof kindName === 'string' && Object.hasOwn(builtinKinds, kindName) && !builtinKinds[kindName].singleton
-        ? builtinKinds[kindName]
-        : undefined
-    if (!kind) throw new HTTPException(400, { message: `Unknown resource kind "${String(kindName)}"` })
-    const parsed = kind.configSchema.parse(cfg) as Record<string, unknown>
-    const storedCfg = { kind: kind.kind, ...parsed }
-    const nextResources = { ...ownerConfig.resources, [id]: storedCfg }
-    const nextCompiled = compileResources(nextResources)
+    const kindName = z.string().parse(cfg.kind)
+    const next = compileResources({ ...ownerConfig.resources, [id]: { ...cfg, kind: kindName } })
+    const parsed = next.resources[id]
+    const kind = builtinKinds[parsed.kind]
 
     if (secrets !== undefined) {
       const credId = typeof parsed.credential === 'string' ? parsed.credential : id
       let nextSecrets = secrets
       if (Object.keys(secrets).length > 0) {
-        const schema = kind.kind === 'http' ? driverOf((parsed as HttpConfig).auth)?.secretsSchema : kind.secretsSchema
+        const schema = kind.secretsSchemaFor?.(parsed) ?? kind.secretsSchema
         if (schema)
           nextSecrets = Object.fromEntries(
             Object.entries(schema.parse(secrets)).filter((entry): entry is [string, string] => entry[1] !== undefined),
@@ -640,9 +644,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       await saveSecrets(credId, nextSecrets)
     }
 
-    ownerConfig.resources[id] = storedCfg
-    compiled.clear()
-    for (const [k, v] of nextCompiled) compiled.set(k, v)
+    installResources(next)
     mcpTools.delete(id)
     await saveConfig()
     audit('resource_saved', { resource: id, kind: kind.kind })
@@ -654,10 +656,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     const removed = ownerConfig.resources[id]
     const nextResources = { ...ownerConfig.resources }
     delete nextResources[id]
-    const nextCompiled = compileResources(nextResources)
-    delete ownerConfig.resources[id]
-    compiled.clear()
-    for (const [k, v] of nextCompiled) compiled.set(k, v)
+    installResources(compileResources(nextResources))
     mcpTools.delete(id)
     const credId = typeof removed.credential === 'string' ? removed.credential : id
     const stillUsed = Object.entries(nextResources).some(
@@ -688,73 +687,13 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     saveHosts()
   }
 
-  const snapshot = (hostId: string) => ({
-    type: 'snapshot',
-    grants: engine
-      .grants()
-      .filter((grant) => {
-        if (agentById(grant.subject)?.host !== hostId) return false
-        const res = compiled.get(grant.grant.resource)
-        return res !== undefined && res.where !== 'speaker'
-      })
-      .map((grant) => {
-        const res = compiled.get(grant.grant.resource)!
-        const snap = res.hostSnapshot?.(grant, kindEnv) ?? {}
-        return {
-          ...snap,
-          id: grant.id,
-          agentId: grant.subject,
-          item: grant.item,
-          grant: grant.grant,
-          expiresAt: grant.expiresAt,
-        }
-      }),
-    requests: [...engine.requests.values()]
-      .filter((request) => agentById(request.subject)?.host === hostId)
-      .map((request) => ({
-        id: request.id,
-        agentId: request.subject,
-        status: engine.statusOf(request),
-        what: engine.outcomeOf(request).pending.join(', '),
-        reason: request.reason,
-      })),
-  })
-
-  const eventListeners = new Set<() => void>()
-  const onChange = (listener: () => void) => {
-    eventListeners.add(listener)
-    return () => void eventListeners.delete(listener)
-  }
-  const notifiedCards = new Set<string>(engine.cards().map((card) => card.id))
-  function notifyNewCards() {
-    const cards = engine.cards()
-    const currentIds = new Set(cards.map((card) => card.id))
-    for (const id of notifiedCards) if (!currentIds.has(id)) notifiedCards.delete(id)
-    if (vault.state !== 'unlocked') return
-    const opened = vault.store
-    for (const card of cards) {
-      if (notifiedCards.has(card.id)) continue
-      notifiedCards.add(card.id)
-      if (!opened.vault.pushSubscriptions?.length) continue
-      const body = card.items.map((i) => i.item).join(', ')
-      void sendPush(
-        opened,
-        config.PUBLIC_URL,
-        {
-          title: `${card.who.label} asks for access`,
-          body: card.reason ? `${body} — ${card.reason}` : body,
-          url: `/admin#request-${card.id}`,
-          tag: `speaker-${card.id}`,
-        },
-        (endpoint, error) => audit('push_failed', { endpoint, error }),
+  function notifyRequest(id: string) {
+    if (vault.state !== 'unlocked' || !vault.store.vault.pushSubscriptions?.length) return
+    const card = engine.cards().find((item) => item.id === id)
+    if (card)
+      void sendPush(vault.store, config.PUBLIC_URL, requestAlert(card), (endpoint, error) =>
+        audit('push_failed', { endpoint, error }),
       )
-    }
-  }
-  function push() {
-    syncJump()
-    for (const [id, { ws }] of connections) ws.send(JSON.stringify(snapshot(id)))
-    for (const listener of eventListeners) listener()
-    notifyNewCards()
   }
   for (const id of hosts.keys()) askHost(id)
 
@@ -783,37 +722,15 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     )
     if (errors.length) throw new HTTPException(502, { message: `Push failed: ${errors[0]}` })
   }
-  setInterval(() => {
+  // Refresh usage and session displays even when no approval changed.
+  const ownerTimer = setInterval(() => {
     sweep()
-    push()
+    ownerChanged()
   }, 10_000).unref()
 
-  let authority: Promise<{ cert: string; key: string }> | undefined
-  const certificateAuthority = () => {
-    const opened = unlocked()
-    authority ??= (async () => {
-      if (!opened.vault.ca) {
-        opened.vault.ca = await createCa()
-        await opened.save()
-      }
-      return opened.vault.ca
-    })().catch((error) => {
-      authority = undefined
-      throw error
-    })
-    return authority
-  }
   const useOf = (target: Usage) => {
     target.uses++
     target.lastUsedAt = Date.now()
-  }
-  const enforcementOf = (grant: Approval): Enforcement => {
-    const hostId = agentById(grant.subject)?.host
-    const where = compiled.get(grant.grant.resource)?.where
-    if (!hostId || where !== 'host') return 'enforced'
-    const connection = connections.get(hostId)
-    if (!connection) return 'host-offline'
-    return connection.applied.has(grant.id) ? 'enforced' : 'sent'
   }
   const view = (): View => ({
     hosts: [...hosts.values()].map((host) => ({ ...host, grant: hostGrant(host.id)?.id })),
@@ -823,7 +740,6 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       return {
         ...agent,
         sandboxHost: hostOf(agent)?.name,
-        grants: engine.grants(agent.id).length,
         requests: outcomes.length,
         granted: items('granted'),
         denied: items('denied'),
@@ -837,20 +753,15 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
         const agent = agentById(grant.subject)
         return {
           ...grant,
+          item: grant.key,
           label: agent?.label ?? '',
           agent: agent?.agent ?? '',
-          enforcement: enforcementOf(grant),
+          enforcement: hostLink.enforcement(grant),
           detail: engine.describe(grant),
         }
       }),
     sessions: jump.sessions(),
   })
-  const setTitles = (hostId: string, titles: Record<string, string>) => {
-    for (const [id, title] of Object.entries(titles)) {
-      const agent = agentById(id)
-      if (agent?.host === hostId) agent.title = title
-    }
-  }
   function endAgent(id: string) {
     const agent = agentById(id)
     if (!agent) throw new HTTPException(404, { message: 'Agent not found' })
@@ -859,53 +770,24 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     audit('agent_revoked', { agent: id, label: agent.label })
   }
 
-  const proxy = createProxy({
-    authenticate(token, source) {
-      const notice = lockNotice()
-      if (notice) throw new Refusal(503, say('proxy_locked', notice))
-      const found = resolveAgent(token, source)
-      if ('agent' in found) return { agent: found.agent.id }
-      if (found.refused === 'revoked') throw new Refusal(403, say('proxy_revoked'))
-      throw new Refusal(407, say('proxy_unknown_token'))
-    },
-    grants(agentId) {
-      return engine
-        .grants(agentId)
-        .filter((a) => a.kind === 'http' && a.proxyPlaceholder)
-        .flatMap((approval) => {
-          const raw = ownerConfig.resources[approval.grant.resource]
-          if (raw?.kind !== 'http') return []
-          const cfg = raw as unknown as HttpConfig
-          if (!cfg.hosts?.length) return []
-          const credId = cfg.credential ?? approval.grant.resource
-          const driver = driverOf(cfg.auth)
-          if (!driver || !driver.ready(cfg.auth, secretsOf(credId))) return []
-          return [
-            {
-              approval,
-              cfg,
-              hosts: cfg.hosts,
-              placeholder: approval.proxyPlaceholder!,
-              ...(cfg.auth.type === 'header' ? { headerName: cfg.auth.headerName.toLowerCase() } : {}),
-              resolveAuth: () => resolveHttpAuth(approval.grant.resource, approval),
-              readOnlyTools: (body?: unknown) =>
-                cfg.mcp ? mcpReadOnlyTools(approval.grant.resource, body) : Promise.resolve(undefined),
-            },
-          ]
+  const credentialProxy =
+    config.PROXY_PORT === undefined
+      ? undefined
+      : (await import('./proxy.ts')).createCredentialProxy(config.PROXY_PORT, {
+          unlocked,
+          lockNotice,
+          resolveAgent,
+          grants: engine.grants,
+          httpResource: (id) => compiled.get(id)?.http,
+          kindEnv,
+          mcpReadOnlyTools,
+          audit,
+          onGrantUsed(approval, agentId) {
+            useOf(approval)
+            const agent = agentById(agentId)
+            if (agent) useOf(agent)
+          },
         })
-    },
-    allowsSite: (agentId, host) =>
-      engine
-        .grants(agentId)
-        .some((a) => a.kind === 'site' && typeof a.grant.params.host === 'string' && covers(a.grant.params.host, host)),
-    ca: certificateAuthority,
-    log: audit,
-    onGrantUsed(approval, agentId) {
-      useOf(approval)
-      const agent = agentById(agentId)
-      if (agent) useOf(agent)
-    },
-  })
 
   const createOwnerStore = (password: string) =>
     engine.serial(async () => {
@@ -918,25 +800,25 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   }
   const checkPassword = (password: string) => openStore(storeFile, password)
 
-  watchFile(configFile, { interval: 2_000 }, async (now) => {
+  const reload = async (now: { mtimeMs: number }) => {
     if (!now.mtimeMs) return
     try {
       const next = configSchema.parse(await json(configFile))
-      if (isDeepStrictEqual(next, ownerConfig)) return
-      const nextCompiled = compileResources(next.resources)
-      for (const key of ['resources', 'groups', 'tiers'] as const) {
+      const resources = compileResources(next.resources)
+      if (isDeepStrictEqual({ ...next, resources: resources.resources }, ownerConfig)) return
+      for (const key of ['groups', 'tiers'] as const) {
         for (const name of Object.keys(ownerConfig[key])) delete ownerConfig[key][name]
         Object.assign(ownerConfig[key], next[key])
       }
-      compiled.clear()
-      for (const [k, v] of nextCompiled) compiled.set(k, v)
+      installResources(resources)
       mcpTools.clear()
       engine.reconcile()
       audit('config_reloaded')
     } catch (error) {
       audit('config_reload_failed', { why: String(error) })
     }
-  }).unref()
+  }
+  watchFile(configFile, { interval: 2_000 }, reload).unref()
 
   return {
     config,
@@ -945,7 +827,9 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     presets,
     ownerConfig,
     resources: () => ownerConfig.resources,
-    compiled,
+    get compiled() {
+      return compiled
+    },
     compiledResources: resourcesMap,
     groups,
     kinds: builtinKinds,
@@ -956,14 +840,13 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     agentByToken,
     resolveAgent,
     engine,
-    connections,
+    hostLink,
     sessions,
     readLog,
     mcpReadOnlyTools,
-    resolveHttpAuth,
     jump,
     browser,
-    proxy,
+    credentialProxy,
     get vault() {
       return vault
     },
@@ -987,20 +870,24 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     pushSubscriptionCount,
     sendTestPush,
     syncJump,
-    snapshot,
     allowedKinds,
     parseWants,
-    certificateAuthority,
     useOf,
     tally,
     hostGrant,
     registerHost,
     sourceOf,
     baseOf,
-    enforcementOf,
+    enforcementOf: hostLink.enforcement,
     view,
-    setTitles,
     endAgent,
+    async stop() {
+      clearInterval(ownerTimer)
+      if (proxyTimer) clearInterval(proxyTimer)
+      unwatchFile(configFile, reload)
+      hostLink.stop()
+      await Promise.all([credentialProxy?.stop(), jump.stop(), browser.stop()])
+    },
   }
 }
 export type Core = Awaited<ReturnType<typeof createCore>>

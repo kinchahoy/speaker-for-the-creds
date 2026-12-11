@@ -20,41 +20,16 @@ const { checking, setBadge } = herdr as typeof herdr & {
 
 type Color = `#${string}`;
 type Settings = { url?: string; bottle?: string; machine?: string };
-type PendingItem = {
-  item: string;
-  kind?: string;
-  label?: string;
-  readOnly?: boolean;
-  scopeLabel?: string;
-  diff?: string;
-  text?: string;
-  warning?: string;
-  risk?: string;
-};
 type PendingCard = {
   id: string;
-  subject: string;
-  type: string;
-  template?: string;
-  who: { label: string; agent?: string; via?: string; source?: string };
-  items: PendingItem[];
+  who: { label: string };
+  items: { item: string }[];
   reason?: string;
-  duration: string;
-  durations: string[];
   createdAt: number;
 };
 type ActiveGrant = {
-  id: string;
-  kind: string;
   subject: string;
-  item: string;
-  label?: string;
-  readOnly?: boolean;
-  scopeLabel?: string;
   expiresAt: string | null;
-  grantedMs?: number;
-  text?: string;
-  warning?: string;
 };
 type BottleAgent = {
   id: string;
@@ -83,18 +58,6 @@ type LocalModelState = {
   lockReason?: string;
   models: { id: string; label: string; status: string }[];
 };
-type GridEntry = {
-  item: string;
-  kind?: string;
-  label?: string;
-  readOnly?: boolean;
-  scopeLabel?: string;
-  diff?: string;
-  expiresAt?: string | null;
-  text?: string;
-  warning?: string;
-};
-
 const settings = () => shared("speaker.settings") as Settings | undefined;
 const dismissedIds = () => new Set((shared("speaker.dismissedFailures") as string[] | undefined) ?? []);
 const shortModel = (id?: string) => (id ? (id.split("/").pop() ?? id) : "");
@@ -205,7 +168,6 @@ const span = (ms: number) =>
         : `${Math.floor(ms / 86_400_000)}d`;
 const since = (when: number | string) => span(Date.now() - (typeof when === "string" ? Date.parse(when) : when)); // epoch ms or ISO
 const ago = (when: number | string) => `${since(when)} ago`;
-const left = (iso: string | null) => (iso ? `${span(Math.max(0, Date.parse(iso) - Date.now()))} left` : "until revoked");
 const plain = (text: string) =>
   text
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -215,15 +177,6 @@ const plain = (text: string) =>
 // bottle run -d can outlast exec's 30 s limit, so it runs in a bottle-space terminal (removed on success; on failure it waits for Enter).
 const startScript = 'bottle "$@" || { echo; echo "bottle run failed; press Enter to close"; read -r _; }';
 
-const kindOrder = ["ssh", "secret", "browser", "folder", "http", "service", "mcp", "ext", "site", "host"] as const;
-const kindLabel = (k: string) => (k === "site" ? "web" : k === "http" ? "service" : k);
-const baseOf = (item: string) => item.replace(/\[.*\]$/s, "");
-const kindOfItem = (item: string) => {
-  const m = /^(site|secret|ssh|folder|mcp|ext|group|host|browser):/.exec(baseOf(item));
-  return m ? m[1] : "service";
-};
-const sharedLeft = (grants: ActiveGrant[]) =>
-  grants.length && grants.every((g) => g.expiresAt === grants[0].expiresAt) ? left(grants[0].expiresAt) : undefined;
 const toggle = (set: Set<string>, key: string, cx: ViewContext) => {
   set[set.has(key) ? "delete" : "add"](key);
   cx.notify();
@@ -240,10 +193,8 @@ export default class Speaker extends View {
   models: BottleModel[];
   localModel: LocalModelState | undefined;
   highlight: Set<string>;
-  chosen: Record<string, string>;
   seen: Set<string>;
   shown: Set<string>;
-  openWeb: Set<string>;
   wasActive: boolean;
   view: string | undefined;
   h: ReturnType<ViewContext["focus_handle"]>;
@@ -283,10 +234,8 @@ export default class Speaker extends View {
     this.templates = [];
     this.models = [];
     this.highlight = new Set(); // request ids whose cards are marked (from an agent's "waiting for approval")
-    this.chosen = {}; // request id -> duration
     this.seen = new Set();
     this.shown = new Set(settings()?.url ? [] : ["conn"]); // open disclosures
-    this.openWeb = new Set(); // expanded +N web lists
     this.wasActive = true;
     if (this.inbox) {
       this.view = props().view;
@@ -604,11 +553,10 @@ export default class Speaker extends View {
     });
   }
 
-  decide(cx: ViewContext, r: PendingCard, verb: "approve" | "deny") {
-    this.act(cx, () => api(`/requests/${r.id}/${verb}`, verb === "approve" ? { duration: this.chosen[r.id] ?? r.duration } : {}));
+  review(cx: ViewContext, request: PendingCard) {
+    if (publicUrl) cx.open_url(`${publicUrl.replace(/\/$/, "")}/admin?request=${request.id}#request-${request.id}`);
   }
 
-  // a approves and d denies the top card, n opens New agent, Esc steps back or closes. Letters only count while no text field has the keyboard.
   key(e: { key: string; keystroke: string }, cx: ViewContext) {
     if (e.key === "escape") {
       if (this.view) {
@@ -621,8 +569,7 @@ export default class Speaker extends View {
     if (e.key === "n") {
       this.view = "new";
       cx.notify();
-    } else if (this.top && e.key === "a") this.decide(cx, this.top, "approve");
-    else if (this.top && e.key === "d") this.decide(cx, this.top, "deny");
+    } else if (this.top && e.key === "r") this.review(cx, this.top);
   }
 
   // The template's name; the short id tells open agents with equal names apart.
@@ -746,104 +693,8 @@ export default class Speaker extends View {
         .font_medium()
         .text_color(t.muted)
         .child(tplId);
-    const tokEl = (entry: GridEntry) => {
-      const ro = Boolean(entry.readOnly);
-      const lbl = entry.label ?? entry.item;
-      const diff = entry.diff && !entry.warning?.includes(entry.diff) ? entry.diff : undefined;
-      const tip = [entry.item, entry.expiresAt !== undefined && left(entry.expiresAt), entry.text, entry.warning, diff].filter(Boolean).join(" · ");
-      return h_flex()
-        .items_center()
-        .px(2)
-        .tooltip(tip)
-        .child(
-          div()
-            .text_color(ro ? t.muted : t.foreground)
-            .child(lbl),
-        )
-        .when(Boolean(entry.scopeLabel), (el) => el.child(div().text_size(11).text_color(t.dim).child(` ${entry.scopeLabel}`)))
-        .when(ro, (el) => el.child(svg("mods/speaker/pencil-off.svg").size(12).ml(3).text_color(t.dim)));
-    };
-    const kindGrid = (key: string, entries: GridEntry[], ask = false) => {
-      const byKind = new Map<string, GridEntry[]>();
-      for (const e of entries) {
-        const k = e.kind ?? kindOfItem(e.item);
-        byKind.set(k, [...(byKind.get(k) ?? []), e]);
-      }
-      const unknownKinds = [...byKind.keys()].filter((k) => !(kindOrder as readonly string[]).includes(k));
-      const cells: { span: boolean; el: AnyElement }[] = [];
-      for (const k of [...kindOrder, ...unknownKinds]) {
-        const list = byKind.get(k) ?? [];
-        if (!list.length) continue;
-        const span = k === "site" || ((k === "http" || k === "service") && list.length > 1);
-        const collapsible = k === "site" && list.length > 4;
-        const expanded = collapsible && this.openWeb.has(key);
-        const shown = collapsible && !expanded ? list.slice(0, 4) : list;
-        const extra = list.length - shown.length;
-        const vals = h_flex()
-          .flex_1()
-          .min_w(0)
-          .flex_wrap()
-          .items_center()
-          .gap(2)
-          .children(shown.flatMap((e, idx) => [...(idx ? [div().text_color(t.dim).mr(3).child(",")] : []), tokEl(e)]))
-          .when(collapsible, (el) =>
-            el.child(
-              div()
-                .id(`more-${key}`)
-                .ml(4)
-                .px(4)
-                .rounded(4)
-                .text_size(11.5)
-                .text_color(t.muted)
-                .cursor_pointer()
-                .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                .on_click((_e, cx) => toggle(this.openWeb, key, cx))
-                .child(expanded ? "less" : `+${extra}`),
-            ),
-          );
-        const cell = h_flex()
-          .flex_1()
-          .min_w(0)
-          .items_baseline()
-          .gap(6)
-          .child(div().w(48).flex_none().text_size(11.5).font_medium().text_color(t.muted).child(kindLabel(k)))
-          .child(vals);
-        cells.push({ span, el: cell });
-      }
-      if (!cells.length) return undefined;
-      const rows: AnyElement[] = [];
-      let pair: AnyElement[] = [];
-      for (const c of cells) {
-        if (c.span) {
-          if (pair.length) {
-            rows.push(h_flex().gap(14).items_baseline().children(pair));
-            pair = [];
-          }
-          rows.push(c.el);
-        } else {
-          pair.push(c.el);
-          if (pair.length === 2) {
-            rows.push(h_flex().gap(14).items_baseline().children(pair));
-            pair = [];
-          }
-        }
-      }
-      if (pair.length)
-        rows.push(
-          h_flex()
-            .gap(14)
-            .items_baseline()
-            .children([...pair, div().flex_1()]),
-        );
-      const grid = v_flex().flex_1().min_w(0).gap(2).children(rows);
-      return ask ? h_flex().gap(6).items_start().child(div().text_size(12).font_semibold().text_color(t.done).child("+")).child(grid) : grid;
-    };
-    const card = (r: PendingCard, first: boolean) => {
-      const ag = this.agents.find((a) => a.speakerAgentId === r.subject);
-      const tplId = r.template || ag?.template;
-      const grid = kindGrid(`req-${r.id}`, r.items, true);
-      const alerts = r.items.filter((i) => i.warning || i.risk || i.diff);
-      return v_flex()
+    const card = (r: PendingCard, first: boolean) =>
+      v_flex()
         .gap(6)
         .p(11)
         .rounded(9)
@@ -854,61 +705,17 @@ export default class Speaker extends View {
           h_flex()
             .justify_between()
             .items_center()
-            .child(
-              h_flex()
-                .gap(6)
-                .items_center()
-                .min_w(0)
-                .child(div().truncate().font_semibold().child(r.who.label))
-                .when(Boolean(tplId), (el) => el.child(tplBadge(tplId!))),
-            )
+            .child(div().truncate().font_semibold().child(r.who.label))
             .child(div().text_color(t.dim).text_size(11.5).flex_none().child(ago(r.createdAt))),
         )
-        .child(note([r.who.agent, r.who.via && `via ${r.who.via}`, `from ${r.who.source || "unknown address"}`].filter(Boolean).join(" · ")))
-        .when(Boolean(grid), (el) => el.child(grid!))
-        .children(
-          alerts.map((i) => {
-            const diff = i.diff && !i.warning?.includes(i.diff) ? i.diff : undefined;
-            return note(`${i.item}: ${[i.risk, i.warning, diff].filter(Boolean).join(" · ")}`, t.blocked);
-          }),
-        )
-        .when(r.type === "agent", (el) =>
-          el.child(
-            div()
-              .text_color(r.reason ? t.muted : t.dim)
-              .child(r.reason ? `“${r.reason}”` : "No reason given"),
-          ),
-        )
-        .when(r.durations.length > 1, (el) =>
-          el.child(
-            chips(
-              `d-${r.id}`,
-              r.durations.map((d) => [d, d]),
-              this.chosen[r.id] ?? r.duration,
-              (d, cx) => {
-                this.chosen[r.id] = d;
-                cx.notify();
-              },
-            ),
-          ),
-        )
-        .child(
-          h_flex()
-            .gap(8)
-            .pt(2)
-            .child(button(`a-${r.id}`, `Approve · ${this.chosen[r.id] ?? r.duration}`, true, (_e, cx) => this.decide(cx, r, "approve"), first && "a"))
-            .child(button(`n-${r.id}`, "Deny", false, (_e, cx) => this.decide(cx, r, "deny"), first && "d"))
-            .child(button(`b-${r.id}`, "Items…", false, web(`#request-${r.id}`))),
-        );
-    };
+        .child(note(r.reason || "No reason given"))
+        .child(button(`review-${r.id}`, "Review in browser", true, (_e, cx) => this.review(cx, r), first && "r"));
     const grantsOf = (subject?: string) => (subject ? this.grants.filter((g) => g.subject === subject) : []);
     const agent = (a: BottleAgent) => {
       const waits = a.pendingRequests.length > 0;
       const mine = grantsOf(a.speakerAgentId);
       const line = plain(a.title ?? a.summary ?? "");
-      const common = sharedLeft(mine);
-      const metaStatus = [this.status(a), !waits && common].filter(Boolean).join(" · ");
-      const grid = kindGrid(`ag-${a.id}`, mine);
+      const metaStatus = [this.status(a), mine.length && `${mine.length} accesses`].filter(Boolean).join(" · ");
       return v_flex()
         .gap(4)
         .py(7)
@@ -950,7 +757,7 @@ export default class Speaker extends View {
             ),
         )
         .when(Boolean(line), (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(line.slice(0, 120))))
-        .when(Boolean(grid), (el) => el.child(grid!))
+        .when(Boolean(a.speakerAgentId), (el) => el.child(button(`browser-${a.id}`, "Open in browser", false, web(`#agent-${a.speakerAgentId}`))))
         .when(this.menu === a.id, (el) =>
           el.child(
             v_flex()
@@ -1263,7 +1070,7 @@ export default class Speaker extends View {
         )
         .when(Boolean(this.note), (el) => el.child(note(this.note!, t.muted)))
         .when(signedOut, (el) =>
-          el.child(heading("Sign in to decide requests")).child(
+          el.child(heading("Sign in to see requests")).child(
             withButton(
               this.password,
               button("reveal", this.revealed ? "Hide" : "Show", false, (_e, cx) => {
@@ -1286,7 +1093,7 @@ export default class Speaker extends View {
           const loading = lm.models.some((m) => m.status === "loading");
           const active = Boolean(lm.inferencing || loading);
           const color = !lm.up ? t.blocked : active ? t.working : lm.active ? t.done : t.dim;
-          const stateText = !lm.up ? "down" : loading ? "loading" : lm.inferencing ? "inferencing" : lm.active ? "idle" : "no model";
+          const stateText = !lm.up ? "Model server unavailable" : loading ? "loading" : lm.inferencing ? "inferencing" : lm.active ? "idle" : "no model";
           const serverRow = h_flex()
             .gap(8)
             .px(10)

@@ -3,9 +3,10 @@
 // with its CA, enforces `matchHttpCall()`, swaps the placeholder for the real credential in memory, and forwards to the
 // real host. Unauthenticated requests carrying no placeholder pass through when the agent holds `site:<host>` (after
 // verifying public DNS via BlockList). Built on Node's http, https, tls, net, and @peculiar/x509.
-import { createPrivateKey, KeyObject } from 'node:crypto'
+import { createPrivateKey, KeyObject, randomBytes } from 'node:crypto'
 import type { LookupAddress } from 'node:dns'
 import { lookup } from 'node:dns/promises'
+import { once } from 'node:events'
 import {
   createServer,
   type IncomingMessage,
@@ -19,9 +20,12 @@ import { BlockList, isIP, type LookupFunction, type Socket } from 'node:net'
 import 'reflect-metadata'
 import * as x509 from '@peculiar/x509'
 import { z } from 'zod'
-import { coversAny } from './grants.ts'
-import { type HttpConfig, httpNeedsBody, matchHttpCall } from './kinds/http.ts'
-import type { Approval, ResolvedAuth } from './kinds/types.ts'
+import { covers, coversAny } from './grants.ts'
+import { consumeHttpGrant, hopAndOverrideHeaders, httpRefusal, PolicyBodyError, readPolicyBody } from './http-call.ts'
+import type { HttpCall, HttpResource } from './kinds/http.ts'
+import type { Approval } from './engine.ts'
+import type { KindEnv } from './kinds/types.ts'
+import type { Store } from './store.ts'
 import { say } from './messages.ts'
 
 // `Proxy-Authorization: Basic base64(<user>:<token>)`; the user part is ignored, so the token is all after the first colon.
@@ -36,7 +40,6 @@ const { subtle } = globalThis.crypto
 const algorithm = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' }
 const exportKey = (key: CryptoKey) => KeyObject.from(key).export({ type: 'pkcs8', format: 'pem' }) as string
 const year = 365 * 86_400_000
-const maxBufferedBody = 1_048_576
 
 const privateIps = new BlockList()
 privateIps.addSubnet('0.0.0.0', 8, 'ipv4')
@@ -71,11 +74,11 @@ async function resolvePublicAddrs(host: string): Promise<LookupAddress[] | undef
 export type Ca = { cert: string; key: string }
 export type ProxyGrant = {
   approval: Approval
-  cfg: HttpConfig
+  http: HttpResource
   hosts: string[]
   placeholder: string
   headerName?: string
-  resolveAuth: () => Promise<ResolvedAuth>
+  authorize: (call: HttpCall) => ReturnType<HttpResource['authorize']>
   readOnlyTools: (body?: unknown) => Promise<ReadonlySet<string> | undefined>
 }
 
@@ -113,21 +116,6 @@ export async function createCa(): Promise<Ca> {
   return { cert: cert.toString('pem'), key: exportKey(keys.privateKey) }
 }
 
-export const hopAndOverrideHeaders = new Set([
-  'connection',
-  'proxy-connection',
-  'proxy-authenticate',
-  'proxy-authorization',
-  'keep-alive',
-  'upgrade',
-  'te',
-  'trailer',
-  'trailers',
-  'x-http-method-override',
-  'x-http-method',
-  'x-method-override',
-])
-
 function cleanHeaders(incoming: IncomingMessage['headers'], hostHeader: string): OutgoingHttpHeaders {
   const headers: OutgoingHttpHeaders = { ...incoming, host: hostHeader }
   const conn = typeof incoming.connection === 'string' ? incoming.connection : ''
@@ -158,7 +146,7 @@ function matchesGrant(reqHeaders: IncomingMessage['headers'], grant: ProxyGrant)
   if (grant.headerName) {
     const val = reqHeaders[grant.headerName]
     if (typeof val === 'string') {
-      const prefix = grant.cfg.auth.type === 'header' ? grant.cfg.auth.prefix : ''
+      const prefix = grant.http.config.auth.type === 'header' ? grant.http.config.auth.prefix : ''
       if (val === grant.placeholder || (prefix && val === `${prefix}${grant.placeholder}`)) return true
     }
   }
@@ -179,18 +167,6 @@ const swapInAuth = (value: string, placeholder: string, secret: string) => {
   return basic === undefined
     ? value.replaceAll(placeholder, secret)
     : `Basic ${Buffer.from(Buffer.from(basic, 'base64').toString('utf8').replaceAll(placeholder, secret)).toString('base64')}`
-}
-
-async function readBody(req: IncomingMessage): Promise<Buffer> {
-  const chunks: Buffer[] = []
-  let total = 0
-  for await (const chunk of req) {
-    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer)
-    total += buf.length
-    if (total > maxBufferedBody) throw new Refusal(413, say('mcp_too_large'))
-    chunks.push(buf)
-  }
-  return Buffer.concat(chunks)
 }
 
 const refuse = (socket: Socket, status: number, message: string) =>
@@ -310,48 +286,27 @@ export function createProxy(hooks: ProxyHooks): Server {
           return forward(rawUrl, headers, undefined, addrs)
         }
 
-        let buffered: Buffer | undefined
-        let jsonBody: unknown
-        if (httpNeedsBody(matched.cfg, matched.approval)) {
-          if (req.headers['content-encoding']) return answerJson(403, { error: 'denied', message: say('encoded_body') })
-          buffered = await readBody(req)
-          if (buffered.length) {
-            try {
-              jsonBody = JSON.parse(buffered.toString('utf8'))
-            } catch {
-              jsonBody = undefined
-            }
-          }
-        }
-
-        const auth = await matched.resolveAuth()
-        const mcpReadOnlyTools = matched.cfg.mcp ? await matched.readOnlyTools(jsonBody) : undefined
-        const result = matchHttpCall(
-          matched.cfg,
-          matched.approval,
-          {
-            method,
-            host,
-            path: rawPath,
-            query,
-            ...(buffered !== undefined ? { body: { json: jsonBody } } : {}),
-            mcp: matched.cfg.mcp,
-            mcpReadOnlyTools,
-          },
-          { nativelyScoped: auth.nativelyScoped },
-        )
-        if (!result.ok) {
-          return answerJson(403, {
-            error: 'denied',
-            held: matched.approval.grant,
-            ...(result.failed ? { failed: result.failed } : {}),
-            ...(result.need ? { need: result.need } : {}),
-            ...(result.hint ? { hint: result.hint } : {}),
-          })
-        }
-
-        if (!result.ambient && matched.approval.remaining !== undefined) matched.approval.remaining--
-        hooks.onGrantUsed?.(matched.approval, agent)
+        const { http, approval } = matched
+        const { mcp } = http.config
+        const parsed = http.needsBody([approval])
+          ? await readPolicyBody(
+              req.iterator({ destroyOnReturn: false }),
+              req.headers['content-encoding'],
+              req.headers['content-length'],
+            )
+          : undefined
+        const mcpReadOnlyTools = mcp ? await matched.readOnlyTools(parsed?.json) : undefined
+        const { auth, result } = await matched.authorize({
+          method,
+          host,
+          path: rawPath,
+          query,
+          body: parsed,
+          mcp,
+          mcpReadOnlyTools,
+        })
+        if (!result.ok) return answerJson(403, httpRefusal(approval.grant, result))
+        consumeHttpGrant(approval, result.ambient, () => hooks.onGrantUsed?.(approval, agent))
 
         const targetUrl = new URL(rawUrl, `https://${hostHeader}`)
         const authHeaders = new Headers()
@@ -360,16 +315,21 @@ export function createProxy(hooks: ProxyHooks): Server {
         const authHadPlaceholder =
           typeof headers.authorization === 'string' &&
           extractAuthTokens(headers.authorization).includes(matched.placeholder)
-        if (authHadPlaceholder && auth.proxySecret && matched.cfg.auth.type !== 'header') {
+        if (authHadPlaceholder && auth.proxySecret && matched.http.config.auth.type !== 'header') {
           headers.authorization = swapInAuth(headers.authorization as string, matched.placeholder, auth.proxySecret)
         } else {
           if (authHadPlaceholder) delete headers.authorization
           for (const [k, v] of authHeaders.entries()) headers[k] = v
         }
         const outPath = `${targetUrl.pathname}${targetUrl.search}`
-        if (buffered !== undefined) delete headers['transfer-encoding']
-        forward(outPath, headers, buffered)
+        if (parsed) delete headers['transfer-encoding']
+        forward(outPath, headers, parsed?.bytes)
       } catch (error) {
+        if (error instanceof PolicyBodyError)
+          return answerJson(error.status, {
+            error: error.status === 403 ? 'denied' : 'invalid',
+            message: error.message,
+          })
         if (error instanceof Refusal) return answer(error.status, error.message, 'secret_proxy_refused')
         if (!res.headersSent) answer(502, say('proxy_failed', { why: (error as Error).message }))
       }
@@ -406,4 +366,101 @@ export function createProxy(hooks: ProxyHooks): Server {
     }
   })
   return proxy
+}
+
+// The optional CLI transport uses the same live grants and HTTP policy as the API.
+export function createCredentialProxy(
+  port: number,
+  env: {
+    unlocked(): Store
+    lockNotice(): { message: string; tell_user: string } | undefined
+    resolveAgent(token: string, source: string | undefined): { agent: { id: string } } | { refused: string }
+    grants(agentId: string): Approval[]
+    httpResource(id: string): HttpResource | undefined
+    kindEnv: KindEnv
+    mcpReadOnlyTools(id: string, body?: unknown): Promise<ReadonlySet<string> | undefined>
+    audit: ProxyHooks['log']
+    onGrantUsed: NonNullable<ProxyHooks['onGrantUsed']>
+  },
+) {
+  let authority: Promise<Ca> | undefined
+  const certificateAuthority = () => {
+    const opened = env.unlocked()
+    return (authority ??= (async () => {
+      if (!opened.vault.ca) {
+        opened.vault.ca = await createCa()
+        await opened.save()
+      }
+      return opened.vault.ca
+    })().catch((error) => {
+      authority = undefined
+      throw error
+    }))
+  }
+  const server = createProxy({
+    authenticate(token, source) {
+      const notice = env.lockNotice()
+      if (notice) throw new Refusal(503, say('proxy_locked', notice))
+      const found = env.resolveAgent(token, source)
+      if ('agent' in found) return { agent: found.agent.id }
+      if (found.refused === 'revoked') throw new Refusal(403, say('proxy_revoked'))
+      throw new Refusal(407, say('proxy_unknown_token'))
+    },
+    grants: (agent) =>
+      env.grants(agent).flatMap((approval) => {
+        const {
+          proxyPlaceholder: placeholder,
+          grant: { resource: id },
+        } = approval
+        if (!placeholder) return []
+        const http = env.httpResource(id)
+        const cfg = http?.config
+        if (!http || !cfg?.hosts?.length || !cfg.env || !http.ready(env.kindEnv)) return []
+        return [
+          {
+            approval,
+            http,
+            hosts: cfg.hosts,
+            placeholder,
+            ...(cfg.auth.type === 'header' ? { headerName: cfg.auth.headerName.toLowerCase() } : {}),
+            authorize: (call: HttpCall) => http.authorize(env.kindEnv, approval, call),
+            readOnlyTools: (body?: unknown) => env.mcpReadOnlyTools(id, body),
+          },
+        ]
+      }),
+    allowsSite: (agent, host) =>
+      env
+        .grants(agent)
+        .some(
+          ({ kind, grant }) =>
+            kind === 'site' && typeof grant.params.host === 'string' && covers(grant.params.host, host),
+        ),
+    ca: certificateAuthority,
+    log: env.audit,
+    onGrantUsed: env.onGrantUsed,
+  })
+  const sockets = new Set<Socket>()
+  server.on('connection', (socket) => {
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+  })
+  return {
+    port,
+    certificateAuthority,
+    prepareGrant(approval: Approval) {
+      const cfg = env.httpResource(approval.grant.resource)?.config
+      if (cfg?.hosts?.length && cfg.env) approval.proxyPlaceholder ??= `spk_${randomBytes(16).toString('hex')}`
+    },
+    async start(bind: string) {
+      const listening = once(server, 'listening')
+      server.listen(port, bind)
+      await listening
+    },
+    async stop() {
+      if (!server.listening) return
+      const closed = new Promise<void>((done) => server.close(() => done()))
+      for (const socket of sockets) socket.destroy()
+      await closed
+    },
+  }
 }

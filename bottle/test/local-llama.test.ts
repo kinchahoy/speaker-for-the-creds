@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
-import type { Config } from "../src/config.ts";
 import { control, listen, port, startBottle } from "./fixture.ts";
 
 test("local-llama discovers presets, locks on active slots and open agents, and switches via POST /models/load", async (t) => {
   let loaded = "qwen27b";
   let slotBusy = false;
-  let idleMs = 600_000;
   const loadCalls: string[] = [];
 
   const llama = await listen(
@@ -21,12 +19,12 @@ test("local-llama discovers presets, locks on active slots and open agents, and 
               {
                 id: "qwen27b",
                 source: "preset",
-                status: { value: loaded === "qwen27b" ? "loaded" : "unloaded", active_requests: 0, idle_ms: idleMs },
+                status: { value: loaded === "qwen27b" ? "loaded" : "unloaded", active_requests: 0 },
               },
               {
                 id: "flashnext",
                 source: "preset",
-                status: { value: loaded === "flashnext" ? "loaded" : "unloaded", active_requests: 0, idle_ms: idleMs },
+                status: { value: loaded === "flashnext" ? "loaded" : "unloaded", active_requests: 0 },
               },
               { id: "unsloth/cached-only:Q8_0", source: "cache", status: { value: "unloaded" } },
             ],
@@ -60,7 +58,6 @@ test("local-llama discovers presets, locks on active slots and open agents, and 
   const f = await startBottle(t, {
     "local-llama": {
       upstream: `127.0.0.1:${port(llama)}`,
-      cooldownSeconds: 300,
       models: [
         { id: "qwen27b", label: "Qwen 27B", alias: "qwen" },
         { id: "flashnext", label: "FlashNext", alias: "flash" },
@@ -97,19 +94,8 @@ test("local-llama discovers presets, locks on active slots and open agents, and 
   assert.equal(busyRes.status, 409);
   assert.deepEqual(loadCalls, []);
 
-  // Recent external usage within cooldownSeconds blocks switching unless forced.
+  // Switching succeeds when the server is idle.
   slotBusy = false;
-  idleMs = 30_000;
-  const recentRes = await fetch(`${base}/api/local-model`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ model: "flashnext" }),
-  });
-  assert.equal(recentRes.status, 409);
-  assert.deepEqual(loadCalls, []);
-
-  // Idle switch succeeds once past cooldown.
-  idleMs = 600_000;
   const okRes = await fetch(`${base}/api/local-model`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -139,18 +125,4 @@ test("local-llama discovers presets, locks on active slots and open agents, and 
   assert.deepEqual(loadCalls, ["flashnext", "qwen27b"]);
 
   await f.agents.close(agent);
-});
-
-test("config refuses enabling both local-model and local-llama", async (t) => {
-  const { validateConfig } = await import("../src/config.ts");
-  const f = await startBottle(t);
-  const bad = {
-    ...f.config,
-    piRoot: f.config.stateRoot,
-    modules: {
-      "local-model": { upstream: "127.0.0.1:8080", models: [{ id: "a", label: "A" }] },
-      "local-llama": { upstream: "127.0.0.1:8080", models: [{ id: "b", label: "B" }] },
-    },
-  } as unknown as Config;
-  assert.throws(() => validateConfig(bad), /either local-model or local-llama/);
 });

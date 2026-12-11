@@ -105,9 +105,6 @@ export const launchRequest = (template: Template, agentId: string, extra: GrantI
 export type Timed = { expiresAt: string | null };
 export const unexpired = <T extends Timed>(entries: T[]) => entries.filter((entry) => entry.expiresAt === null || Date.parse(entry.expiresAt) > Date.now());
 
-/** What follows an item's kind prefix: `example.com` for `site:example.com`; a resource item is its own ref. */
-export const refOf = (item: string) => item.slice(item.indexOf(":") + 1);
-
 /** Speaker owns approvals and the grant grammar (speaker/grants.ts); bottle adds the stricter shape of a site ref. */
 const host = z.hostname().refine((value) => value === value.toLowerCase());
 export const siteRef = z.union([

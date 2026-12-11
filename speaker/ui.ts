@@ -1,12 +1,10 @@
 // The owner's pages: Hono's html templates styled by Pico CSS (indigo) and a small stylesheet, with htmx for the live
-// Agents panel, confirmations and form posts. The panel updates via SSE (with a 30s fallback) and is morphed
+// Agents panel, confirmations and form posts. The panel updates via SSE and is morphed
 // (idiomorph), so open disclosures and focus stay.
 import { html, raw } from 'hono/html'
 import { marked } from 'marked'
 import { type Group, identityFields, type LogEntry, plural, type View } from './core.ts'
 import { formatScopeLabel } from './grants.ts'
-import type { HttpConfig } from './kinds/http.ts'
-import { driverOf } from './kinds/http-auth/index.ts'
 import type { CompiledResource, GrantSpec, ResourceKind, SetupAction } from './kinds/types.ts'
 import { brokerMissing, lifetimes } from './browser.ts'
 import type { SshSetup } from './jump.ts'
@@ -43,10 +41,10 @@ h2{display:flex;align-items:baseline;flex-wrap:wrap;gap:10px;font-size:1.2rem;fo
 .reason{margin:8px 0;color:var(--pico-muted-color);font-size:.9rem}.reason q{quotes:"\\201C" "\\201D"}
 .context-note{display:flex;align-items:center;gap:7px;margin:6px 0;padding:6px 10px;border-radius:.45rem;background:var(--surface-2);color:var(--pico-muted-color);font-size:.82rem;line-height:1.35}.context-note .ic{width:15px;height:15px}
 .stub{margin:10px 0 0;padding:10px 0 0;border-top:1px solid var(--line)}
-.list article,.panel>article{margin:0;padding:9px 0;background:none;border:0;box-shadow:none;border-radius:0}.list article+article{border-top:1px solid var(--line)}.panel>article>header,.list article>header{margin:0;padding:0;background:none;border:0}.alert{display:flex;align-items:center;gap:7px;margin:5px 0;font-size:.84rem;color:var(--warn)}.alert .mark{width:20px;height:20px}.alert .mark .ic{width:13px;height:13px}.alert code{background:none;padding:0;font-weight:650}
+.list article,.panel>article{margin:0;padding:9px 0;background:none;border:0;box-shadow:none;border-radius:0}.list article+article{border-top:1px solid var(--line)}.panel>article>header,.list article>header{margin:0;padding:0;background:none;border:0}
 .tbadge{display:inline-flex;align-items:center;padding:0 7px;min-height:20px;height:20px;border-radius:5px;border:1px solid var(--line);background:var(--surface-2);color:var(--pico-muted-color);font-size:.76rem;font-weight:600;vertical-align:middle}
 .af{margin-top:6px;display:flex;flex-direction:column;gap:3px;font-size:.88rem;line-height:1.45}
-.afr{display:flex;align-items:baseline;gap:7px}.afr .plus{color:var(--ok);font:700 .84rem var(--pico-font-family-monospace);flex:none}.afr .av{flex:1;min-width:0}
+.afr{display:flex;align-items:baseline;gap:7px}.afr .av{flex:1;min-width:0}
 .kgrid{display:grid;grid-template-columns:1fr 1fr;gap:3px 16px;width:100%}.kcell{display:grid;grid-template-columns:3.4rem 1fr;gap:0 8px;align-items:baseline;min-width:0}.kcell.span{grid-column:1 / -1}
 .lk{color:var(--pico-muted-color);font-size:.78rem;font-weight:600;user-select:none}
 .tok{display:inline;padding:1px 3px;margin:0 -3px;border:0;background:none;color:var(--pico-color);font:inherit;line-height:inherit;border-radius:4px;cursor:pointer;min-height:0;vertical-align:baseline;text-align:left}
@@ -66,7 +64,6 @@ label{font-size:.88rem;font-weight:600}label:has(input[type=checkbox]){display:f
 .pick-row.tier-notable{background:color-mix(in oklch,var(--t2) 5%,transparent);border-color:color-mix(in oklch,var(--t2) 20%,transparent)}.pick-row.tier-notable:hover{background:color-mix(in oklch,var(--t2) 9%,transparent)}
 .pick-row.tier-sensitive{background:color-mix(in oklch,var(--t3) 7%,transparent);border-color:color-mix(in oklch,var(--t3) 26%,transparent)}.pick-row.tier-sensitive:hover{background:color-mix(in oklch,var(--t3) 11%,transparent)}
 .pick-params{margin:4px 0 2px 32px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:.84rem}.pick-param{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}
-.narrow-input{width:auto;min-width:140px;max-width:240px;min-height:30px;padding:2px 8px;margin:0;font:400 .82rem var(--pico-font-family-monospace)}
 textarea.json-cfg{font:.82rem/1.45 var(--pico-font-family-monospace)}
 button,.action-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:auto;min-height:44px;padding:0 16px;margin:0;font-size:.92rem;font-weight:650;white-space:nowrap;text-decoration:none}button.approve{background:var(--ok-btn);border-color:var(--ok-btn);color:#fff;font-weight:750}button.approve:hover{filter:brightness(.94)}button.secondary,.action-btn{background:var(--surface);color:var(--fg);border:1px solid var(--line)}button.secondary:hover,.action-btn:hover{background:var(--surface-2)}button.deny{background:transparent;color:var(--bad);border:1px solid var(--bad-line)}button.deny:hover{background:var(--bad-bg)}.stub button.deny{color:var(--fg);border-color:var(--line);font-weight:600}.stub button.deny:hover{background:var(--surface-2);border-color:color-mix(in oklch,var(--pico-color) 24%,var(--line))}form.htmx-request{opacity:.55}
 .ib{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:44px;min-height:44px;padding:0 6px;border:0;background:transparent;color:var(--pico-muted-color);font:650 .8rem var(--pico-font-family-monospace);border-radius:.4rem;text-decoration:none}.ib:hover{background:var(--surface-2);color:var(--fg)}.ib.revoke:hover,.ib.del:hover{color:var(--bad)}form:has(>.ib){display:contents}
@@ -126,17 +123,18 @@ const mark = (kind: string, tier?: string, label?: string) =>
 
 const pageScript = `const units = [['d', 86400], ['h', 3600], ['m', 60]]
 Idiomorph.defaults.callbacks.beforeAttributeUpdated = (name) => name !== 'open'
-Idiomorph.defaults.callbacks.beforeNodeMorphed = (node) => !node.getAttribute?.('id')?.startsWith('request-')
-const secretFieldsFor = (cfg) => {
+Idiomorph.defaults.callbacks.beforeNodeMorphed = (old, next) =>
+  !old.hasAttribute?.('data-card-version') || old.dataset.cardVersion !== next.getAttribute?.('data-card-version')
+const secretFieldsFor = (cfg, rules) => {
   if (!cfg || typeof cfg !== 'object') return ['token', 'value']
-  if (cfg.kind === 'secret') return ['value']
-  if (cfg.kind !== 'http') return []
-  return { bearer: ['token'], basic: ['password'], header: ['value'], path: ['segment'], oauth2: ['clientSecret'], github_app: ['privateKeyPem'] }[cfg.auth?.type] ?? []
+  const byKind = rules?.[cfg.kind]
+  if (!byKind) return []
+  return byKind[cfg.auth?.type] ?? byKind['*'] ?? []
 }
 const syncAddSecrets = (form) => {
   if (!form) return
   let fields = ['token', 'value']
-  try { fields = secretFieldsFor(JSON.parse(form.elements.config.value)) } catch {}
+  try { fields = secretFieldsFor(JSON.parse(form.elements.config.value), JSON.parse(form.dataset.secretRules || '{}')) } catch {}
   form.querySelectorAll('[data-secret-field]').forEach((el) => { el.hidden = !fields.includes(el.dataset.secretField) })
 }
 const syncHeaderField = () => {
@@ -171,9 +169,16 @@ const tick = () => {
     t.textContent = 'rel' in t.dataset ? (unit ? Math.trunc(Math.abs(secs) / size) + unit + (secs < 0 ? ' ago' : '') : 'now') : 'short' in t.dataset ? day + clock : full
     if ('rel' in t.dataset || 'short' in t.dataset) t.title = (t.dataset.rel ?? '') + full
   })
+  document.querySelectorAll('[data-all]').forEach((box) => {
+    const fields = [...box.closest('fieldset').querySelectorAll('[name=items]')]
+    const selected = fields.filter((field) => field.checked).length
+    box.checked = selected === fields.length
+    box.indeterminate = selected > 0 && !box.checked
+  })
   document.querySelectorAll('button[data-sync]').forEach((b) => {
     const d = b.form.elements.duration.value
     b.classList.toggle('secondary', ['1d', '30d', 'permanent'].includes(d) || !!b.form.querySelector('.tier-sensitive [name=items]:checked'))
+    b.disabled = !b.form.querySelector('[name=items]:checked')
     b.textContent = 'Approve' + (b.form.querySelector('[name=items]:not(:checked)') ? ' selected' : '') + (d === 'permanent' ? ' until revoked' : ' for ' + d)
   })
   const pending = document.getElementById('agents')?.dataset.pending
@@ -241,14 +246,14 @@ document.addEventListener('htmx:beforeSwap', (e) => {
   const { xhr, target } = e.detail
   if (xhr.status < 400 || target?.id !== 'agents') return
   e.detail.shouldSwap = false
-  say(xhr.responseText.trim().slice(0, 100) || 'Request failed', true)
+  const error = e.detail.requestConfig?.elt?.querySelector('[data-decision-error]')
+  if (error && xhr.status === 502) {
+    error.textContent = xhr.responseText
+    error.hidden = false
+  } else say(xhr.responseText.trim().slice(0, 100) || 'Request failed', true)
 })
 document.addEventListener('input', (e) => {
   if (e.target.matches('form[data-add-resource] [name=config]')) syncAddSecrets(e.target.form)
-  if (e.target.matches('input[name^="narrow."]') && e.target.value.trim()) {
-    const cb = e.target.closest('.pick-row')?.querySelector('input[name=items]')
-    if (cb) cb.checked = true
-  }
   tick()
 })
 document.addEventListener('htmx:afterSwap', tick)
@@ -331,7 +336,7 @@ const head = (nonce = '') =>
 const sections = [
   ['agents', 'Agents', '/admin'],
   ['log', 'Activity', '/admin/log'],
-  ['services', 'Setup', '/admin?section=services'],
+  ['setup', 'Setup', '/admin/setup'],
 ] as const
 export type Section = (typeof sections)[number][0]
 const kinds: Record<string, string> = {
@@ -370,24 +375,24 @@ const password = (name: string, label: string, autocomplete: string) =>
 export const frontPage = (help: string) =>
   html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><link rel="stylesheet" href="/admin/assets/pico.css"><style>${raw(css)}.front{max-width:46rem;margin:0 auto;padding:clamp(20px,5vw,56px) 20px 64px}.front>header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:20px;margin-bottom:28px;border-bottom:1px solid var(--line)}.front .auth-brand{margin:0;justify-content:flex-start}.front>header{flex-wrap:wrap}.front>header a[role=button]{margin:0;padding:.45em .9em;font-size:.9rem;white-space:nowrap}.front .auth-brand{white-space:nowrap;font-size:clamp(1.05rem,4vw,1.3rem)}.doc h1{position:static;clip-path:none;width:auto;height:auto;overflow:visible;font-size:1.6rem;white-space:normal;margin:0 0 .6em}.doc{line-height:1.6}.doc h2{font-size:1.15rem;margin-top:2em}.doc h3{font-size:1rem}.doc pre{padding:12px 14px;border:1px solid var(--line);border-radius:.45rem;background:var(--surface-2);font-size:.82rem}.doc :not(pre)>code{padding:.05em .3em;font-size:.86em;overflow-wrap:anywhere}.doc hr{margin:2.4em 0}</style></head><body><main class="front"><header><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><a href="/admin" role="button" class="secondary">Owner sign-in</a></header><article class="doc">${raw(marked.parse(help.replace(/^---\n[\s\S]*?\n---\n/, ''), { async: false }))}</article></main></body></html>`
 
-export const signInPage = (exposed: boolean, moved?: string, error?: string) =>
+export const signInPage = (exposed: boolean, moved?: string, error?: string, request?: string) =>
   authPage(
     'Sign in',
     'Signing in unlocks the keys speaker stores.',
     password('password', 'Owner password', 'current-password'),
     'Sign in',
-    '/admin/signin',
+    request ? `/admin/signin?request=${request}` : '/admin/signin',
     exposed,
     moved,
     error,
   )
-export const setPasswordPage = (exposed: boolean, moved?: string, error?: string) =>
+export const setPasswordPage = (exposed: boolean, moved?: string, error?: string, request?: string) =>
   authPage(
     'Set the owner password',
     'It protects every key speaker stores, and the owner signs in with it after each restart. Use at least 8 characters.',
     html`${password('password', 'Owner password', 'new-password')}${password('confirm', 'Repeat the password', 'new-password')}`,
     'Set password',
-    '/admin/setup',
+    request ? `/admin/setup?request=${request}` : '/admin/setup',
     exposed,
     moved,
     error,
@@ -434,7 +439,7 @@ const span = (ms: number) =>
       : `${Math.round(ms / 60_000)}m`
 const addr = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 const fmtVal = (v: string | string[]) => (Array.isArray(v) ? v.join(', ') : v)
-const chipLabel = (grant: GrantSpec) =>
+export const chipLabel = (grant: GrantSpec) =>
   grant.resource === 'site' && typeof grant.params.host === 'string'
     ? grant.params.host.replace(/^\*\./, '')
     : ['ext', 'mcp', 'host'].includes(grant.resource) && typeof grant.params.id === 'string'
@@ -447,7 +452,7 @@ export function agents(
   { hosts, agents: all, cards, grants, sessions }: View,
   groups: Record<string, Group>,
   connected: Set<string>,
-  resources: Record<string, Record<string, unknown>>,
+  compiled: Record<string, CompiledResource>,
 ) {
   const byId = new Map(all.map((a) => [a.id, a]))
   const title = (a: View['agents'][number]) => (a.title ? html` <small>${a.title}</small>` : '')
@@ -470,26 +475,22 @@ export function agents(
     const icon = (kind === 'http' || kind === 'folder') && action === 'write' ? `${kind}-rw` : kind
     return [icon, iconOf(icon)[2] ?? '']
   }
+  const scopeNames: Record<string, string> = { repo: 'repository', argv: 'command', subpath: 'subfolder' }
   const pick = (i: Card['items'][number]) => {
     const [icon, label] = itemIcon(i.kind, i.grant.action)
     const tier = i.tier ?? 'routine'
-    const showParams = i.params.length > 0 || Boolean(i.escalates)
-    return html`<div class="pick-row tier-${tier}"><label><input type="checkbox" name="items" value="${i.key}" ${raw(i.wider ? '' : 'checked')}>${mark(icon, tier, tier === 'sensitive' ? `${label}, sensitive` : label)}<span><strong>${i.grant.action} ${i.grant.resource}</strong> <small>${i.title}</small>${tier === 'sensitive' ? html` <small>sensitive</small>` : ''}${i.kind === 'browser' ? html` <a href="/admin?section=services#setup-browsers" hx-boost="false">Open it to log in</a>` : ''}${i.warning ? html` <mark title="${i.hint ?? ''}">${i.warning}</mark>` : ''}</span></label>${
-      showParams
-        ? html`<div class="pick-params">${
-            i.escalates ? html`<mark>action: ${i.escalates.fromAction} -> ${i.escalates.toAction}</mark>` : ''
-          }${i.params.map((p) =>
-            p.value !== undefined
-              ? html`<span class="pick-param"><code>${p.name}: ${fmtVal(p.value)}</code>${p.was !== undefined ? html`<mark>was ${fmtVal(p.was)} -> ${fmtVal(p.value)}</mark>` : ''}</span>`
-              : html`<span class="pick-param"><mark>${p.name}: ANY</mark>${p.was !== undefined ? html`<mark>was ${fmtVal(p.was)} -> ANY</mark>` : ''}<input class="narrow-input" type="text" name="narrow.${i.key}.${p.name}" placeholder="${p.example === undefined ? '' : fmtVal(p.example)}" aria-label="Narrow ${p.name} for ${i.key}"></span>`,
-          )}</div>`
+    const title = ['site', 'ext', 'mcp'].includes(i.kind) ? chipLabel(i.grant) : `${i.grant.action} ${i.grant.resource}`
+    return html`<div class="pick-row tier-${tier}"><label><input type="checkbox" name="items" value="${i.key}" ${raw(i.wider ? '' : 'checked')}>${mark(icon, tier, tier === 'sensitive' ? `${label}, sensitive` : label)}<span><strong>${title}</strong> ${i.summary && i.summary !== title ? html`<small>${i.summary}</small>` : ''}${i.warning ? html` <mark title="${i.hint ?? ''}">${i.warning}</mark>` : ''}</span></label>${
+      i.params.length || i.grant.max
+        ? html`<div class="pick-params">${i.params.map(({ name, value }) =>
+            value === undefined
+              ? html`<mark>Any ${scopeNames[name] ?? name}</mark>`
+              : html`<code>${scopeNames[name] ?? name}: ${fmtVal(value)}</code>`,
+          )}${i.grant.max ? html`<code>${plural(i.grant.max, 'call', 'calls')} max</code>` : ''}</div>`
         : ''
-    }</div>`
+    }${i.kind === 'browser' ? html`<small class="pick-params"><a href="/admin/setup#setup-resources" hx-boost="false">Open browser session to sign in</a></small>` : ''}</div>`
   }
-  const isPrivate = (kind: string, resource: string) =>
-    kind === 'http'
-      ? (resources[resource] as HttpConfig | undefined)?.auth?.type !== 'none'
-      : ['folder', 'ssh', 'browser', 'secret'].includes(kind)
+  const isPrivate = (resource: string) => Boolean(compiled[resource]?.isPrivate)
   const isWeb = (kind: string, reach?: string[]) => kind === 'site' || (kind === 'ext' && (reach?.length ?? 0) > 1)
   const meta = ({ who, type, subject }: Card) =>
     type === 'host'
@@ -506,7 +507,7 @@ export function agents(
     title?: string
     badge?: string
   }
-  const kindGrid = (entries: GridEntry[], ask = false) => {
+  const kindGrid = (entries: GridEntry[]) => {
     const byKind = new Map<string, GridEntry[]>()
     for (const e of entries) byKind.set(e.kind, [...(byKind.get(e.kind) ?? []), e])
     const tokHtml = (e: GridEntry) => {
@@ -530,16 +531,16 @@ export function agents(
       cells.push(html`<div class="kcell${span ? ' span' : ''}"><span class="lk">${lk}</span><span>${val}</span></div>`)
     }
     if (!cells.length) return ''
-    return html`<div class="af"><div class="afr">${ask ? html`<span class="plus">+</span>` : ''}<div class="av"><div class="kgrid">${cells}</div></div></div></div>`
+    return html`<div class="af"><div class="afr"><div class="av"><div class="kgrid">${cells}</div></div></div></div>`
   }
 
   const cardHtml = (r: Card) => {
     const host = r.type === 'host'
     const a = byId.get(r.subject)
     const heldGrants = host ? [] : grants.filter((g) => g.subject === r.subject)
-    const reqPrivate = !host && r.items.some((i) => isPrivate(i.kind, i.grant.resource))
+    const reqPrivate = !host && r.items.some((i) => isPrivate(i.grant.resource))
     const reqWeb = !host && r.items.some((i) => isWeb(i.kind))
-    const heldPrivate = heldGrants.some((g) => isPrivate(g.kind, g.grant.resource))
+    const heldPrivate = heldGrants.some((g) => isPrivate(g.grant.resource))
     const heldWeb = heldGrants.some((g) => isWeb(g.kind, g.detail.reach))
     const combo =
       reqPrivate && reqWeb
@@ -549,23 +550,23 @@ export function agents(
           : reqWeb && heldPrivate
             ? 'Agent already holds private access.'
             : ''
-    const asked = r.want
-      .filter((w) => w.startsWith('group:') && Object.hasOwn(groups, w.slice(6)))
-      .map((w) => ({ name: w.slice(6), ...groups[w.slice(6)] }))
-      .map((g) => ({
-        ...g,
-        members: r.items.filter((i) =>
-          g.items.some((x) =>
-            typeof x === 'string' ? x === i.key : x.resource === i.grant.resource && x.action === i.grant.action,
-          ),
+    const loose = new Set(r.items)
+    const groupsOnCard = r.want.flatMap((want) => {
+      if (!want.startsWith('group:') || !Object.hasOwn(groups, want.slice(6))) return []
+      const name = want.slice(6)
+      const group = groups[name]
+      const members = [...loose].filter((i) =>
+        group.items.some((x) =>
+          typeof x === 'string' ? x === i.key : x.resource === i.grant.resource && x.action === i.grant.action,
         ),
-      }))
-      .filter((g) => g.members.length)
-    const loose = r.items.filter((i) => !asked.some((g) => g.members.includes(i)))
-    const sets = html`${asked.map(
+      )
+      for (const i of members) loose.delete(i)
+      return members.length ? [{ name, description: group.description, members }] : []
+    })
+    const sets = html`${groupsOnCard.map(
       (g) =>
-        html`<fieldset><legend><label><input type="checkbox" data-all checked><strong>${g.name}</strong> <small>${g.description ? `${g.description} · ` : ''}${plural(g.members.length, 'item', 'items')}</small></label></legend>${g.members.map(pick)}</fieldset>`,
-    )}${loose.length ? html`<fieldset>${asked.length ? html`<legend>Not in a group</legend>` : ''}${loose.map(pick)}</fieldset>` : ''}`
+        html`<fieldset><legend><label><input type="checkbox" data-all ${raw(g.members.every((i) => !i.wider) ? 'checked' : '')}><strong>${g.name}</strong> <small>${g.description ?? ''}</small></label></legend>${g.members.map(pick)}</fieldset>`,
+    )}${[...loose].map(pick)}`
     const duration =
       r.durations.length > 1
         ? select('duration', 'Allow access for', r.durations, r.duration)
@@ -573,27 +574,27 @@ export function agents(
     const risky =
       !host &&
       (['1d', '30d', 'permanent'].includes(r.duration) || r.items.some((i) => i.tier === 'sensitive' && !i.wider))
-    const noted = r.items.filter((i) => i.warning || i.tier === 'sensitive' || i.escalates)
-    const openDetails = r.items.some(
-      (i) => i.wider || i.escalates || (i.params.length > 0 && !['site', 'ext', 'mcp', 'host'].includes(i.kind)),
-    )
     const tpl = r.template ?? a?.template
-    const grid = kindGrid(
-      r.items.map((i) => ({
-        label: chipLabel(i.grant),
-        kind: i.kind,
-        readOnly: i.readOnly,
-        scopeLabel: i.scopeLabel,
-        title: [i.item, i.summary, i.warning].filter(Boolean).join(' · '),
-      })),
-      true,
-    )
-    return html`<article id="request-${r.id}" data-kind="${[...new Set(r.items.map((i) => i.kind))].join(' ')}"><header><div class="card-head"><span><strong>${a ? a.label : r.who.label}</strong>${tpl ? html` <span class="tbadge" title="Template ${tpl}">${tpl}</span>` : ''} <small title="Chosen by the agent; speaker has not verified it">self-reported</small>${a ? title(a) : ''}${r.as ? html` <small>as <code>${r.as}</code></small>` : ''}</span><small class="dim">${host ? 'wants to register' : html`${a?.sandboxHost ? `${a.sandboxHost} · ` : ''}${local(r.createdAt, 'Requested ')}`}</small></div>${meta(r)}</header>${grid}${noted.map(
-      (i) => {
-        const [icon, label] = itemIcon(i.kind, i.grant.action)
-        return html`<p class="alert">${mark(icon, i.tier ?? 'sensitive', label)}<span><code>${i.item}</code>${i.warning ? html` <mark title="${i.hint ?? ''}">${i.warning}</mark>` : ''}</span></p>`
-      },
-    )}${combo ? html`<p class="context-note">${glyph('info')}<span>${combo}</span></p>` : ''}${host ? '' : html`<p class="reason">${r.reason ? html`<q>${r.reason}</q>` : html`<small>No reason given</small>`}</p>`}<form method="post" action="/admin/requests/${r.id}/approve">${r.items.map((i) => hidden('shown', i.key))}<details class="sub-details" ${raw(openDetails ? 'open' : '')}><summary>Pick items (${r.items.length})</summary>${sets}</details><div class="stub">${duration}<div class="actions"><button class="approve${risky ? ' secondary' : ''}" ${raw(host ? '' : 'data-sync')}>${host ? 'Approve host' : `Approve ${r.duration === 'permanent' ? 'until revoked' : `for ${r.duration}`}`}</button><button class="deny" formaction="/admin/requests/${r.id}/deny">${host ? 'Deny host' : 'Deny'}</button></div></div></form>${r.trigger ? html`<footer><small>Triggered by <code>${r.trigger}</code></small></footer>` : ''}</article>`
+    return html`<article id="request-${r.id}" data-card-version="${JSON.stringify([r.reason, r.duration, r.items])}" data-kind="${[...new Set(r.items.map((i) => i.kind))].join(' ')}">
+      <header>
+        <div class="card-head"><span><strong>${a ? a.label : r.who.label}</strong>${tpl ? html` <span class="tbadge" title="Template ${tpl}">${tpl}</span>` : ''} <small title="Chosen by the agent; speaker has not verified it">self-reported</small>${a ? title(a) : ''}${r.as ? html` <small>as <code>${r.as}</code></small>` : ''}</span><small class="dim">${host ? 'wants to register' : html`${a?.sandboxHost ? `${a.sandboxHost} · ` : ''}${local(r.createdAt, 'Requested ')}`}</small></div>
+        ${meta(r)}
+      </header>
+      ${host ? '' : html`<p class="reason">${r.reason ? html`<q>${r.reason}</q>` : html`<small>No reason given</small>`}</p>`}
+      ${combo ? html`<p class="context-note">${glyph('info')}<span>${combo}</span></p>` : ''}
+      <form method="post" action="/admin/requests/${r.id}/approve">
+        ${r.items.map((i) => hidden('shown', i.key))}
+        ${sets}
+        <div class="stub">${duration}
+          <p class="warn" role="alert" data-decision-error hidden></p>
+          <div class="actions">
+            <button class="approve${risky ? ' secondary' : ''}" ${raw(host ? '' : 'data-sync')} ${raw(r.items.every((i) => i.wider) ? 'disabled' : '')}>${host ? 'Approve host' : `Approve ${r.duration === 'permanent' ? 'until revoked' : `for ${r.duration}`}`}</button>
+            <button class="deny" formaction="/admin/requests/${r.id}/deny">${host ? 'Deny host' : 'Deny'}</button>
+          </div>
+        </div>
+      </form>
+      ${r.trigger ? html`<footer><small>Triggered by <code>${r.trigger}</code></small></footer>` : ''}
+    </article>`
   }
 
   const end = (g: { expiresAt: string | null }) => (g.expiresAt ? Date.parse(g.expiresAt) : Number.POSITIVE_INFINITY)
@@ -617,7 +618,7 @@ export function agents(
       ...mine.map((g) => ({
         label: chipLabel(g.grant),
         kind: g.kind,
-        readOnly: (g.kind === 'http' || g.kind === 'folder') && g.grant.action === 'read',
+        readOnly: Boolean(g.detail.readOnly),
         scopeLabel: formatScopeLabel(g.grant),
         id: `grant-${g.id}`,
         title: [g.item, detailOf(g), g.detail.warning].filter(Boolean).join(' · '),
@@ -679,7 +680,7 @@ export function agents(
         }</div>${filterEmpty}`
       : ''
   return String(
-    html`<section id="agents" hx-get="/admin/panel/agents" hx-trigger="sse:change, every 30s" hx-target="#agents" hx-swap="morph:outerHTML" hx-sync="body:queue all" data-pending="${cards.length}">${filter}${cards.length ? html`<section id="needs" class="panel region"><h2>Needs attention <small class="count">${cards.length}</small></h2><div class="cards">${cards.map(cardHtml)}</div></section>` : ''}<section id="current" class="panel"><h2>Current agents ${current.length ? html`<small class="count">${current.length}</small>` : ''}</h2>${current.length ? html`<div class="list">${current.map(agentBlock)}</div>` : empty('No agent has current access.')}<p><small>Expiry and revocation block new calls; a response already streaming may finish.</small></p></section>${rest.length ? html`<details id="idle" class="panel"><summary>No current access (${rest.length})</summary><div class="list">${rest.map(agentBlock)}</div></details>` : ''}${
+    html`<section id="agents" hx-get="/admin/panel/agents" hx-trigger="sse:change" hx-target="#agents" hx-swap="morph:outerHTML" hx-sync="body:queue all" data-pending="${cards.length}">${filter}${cards.length ? html`<section id="needs" class="panel region"><h2>Needs attention <small class="count">${cards.length}</small></h2><div class="cards">${cards.map(cardHtml)}</div></section>` : ''}<section id="current" class="panel"><h2>Current agents ${current.length ? html`<small class="count">${current.length}</small>` : ''}</h2>${current.length ? html`<div class="list">${current.map(agentBlock)}</div>` : empty('No agent has current access.')}<p><small>Expiry and revocation block new calls; a response already streaming may finish.</small></p></section>${rest.length ? html`<details id="idle" class="panel"><summary>No current access (${rest.length})</summary><div class="list">${rest.map(agentBlock)}</div></details>` : ''}${
       approved.length
         ? html`<details id="hosts" class="panel"><summary>Hosts (${approved.length})${down ? html`<span class="warn">&nbsp;· ${down} not connected</span>` : ''}</summary><div>${approved.map(
             (h) => {
@@ -752,10 +753,16 @@ export function setup({
       ? button(a.href, '', a.label)
       : html`<a class="action-btn" href="${a.href}" hx-boost="false">${a.label}</a>`
 
-  const rule = (letter: string, value: unknown) =>
-    !value || value === 'ask'
-      ? ''
-      : html`<span class="lv ${value === 'open' ? 'w' : ''}">${letter} ${String(value)}</span>`
+  const keyLine = (line: string) =>
+    html`<div class="keyline"><input readonly value="${line}" aria-label="Line for authorized_keys" spellcheck="false" data-1p-ignore><button type="button" class="secondary" data-copy="${line}">Copy</button><button type="button" class="secondary" data-copy="echo '${line}' >> ~/.ssh/authorized_keys">Copy as command</button></div>`
+  const browserActions = (id: string, until: number | undefined) => {
+    const path = `/admin/browser/${encodeURIComponent(id)}`
+    if (until) {
+      return html`<a class="action-btn" href="${path}" hx-boost="false">View</a>${button(`${path}/close`, '', `Close ${id}`, `Close ${id}? Its login ends.`)}`
+    }
+    if (!brokerReady) return html`<small class="warn">${brokerMissing}.</small>`
+    return html`<form method="post" action="${path}/open" hx-boost="false" class="actions"><select name="life" aria-label="Lifetime for ${id}">${Object.keys(lifetimes).map((life) => html`<option>${life}</option>`)}</select><button class="secondary">Open</button></form>`
+  }
 
   const resourceRow = ([id, raw]: [string, Record<string, unknown>]) => {
     const kind = String(raw.kind ?? '')
@@ -763,14 +770,22 @@ export function setup({
     const comp = compiled[id]
     const credId = typeof raw.credential === 'string' ? raw.credential : id
     const sec = secretsOf(credId)
-    const http = kind === 'http' ? (raw as unknown as HttpConfig) : undefined
-    const driver = http ? driverOf(http.auth) : undefined
-    const secretsSchema = http ? driver?.secretsSchema : kindObj?.secretsSchema
+    const secretsSchema = kindObj?.secretsSchemaFor?.(raw) ?? kindObj?.secretsSchema
     const secretKeys = secretsSchema ? Object.keys(secretsSchema.shape) : []
-    const keyed = http ? (driver ? driver.ready(http.auth, sec) : true) : secretKeys.every((k) => Boolean(sec[k]))
+    const keyed = kindObj?.ready ? kindObj.ready(raw, sec) : secretKeys.every((k) => Boolean(sec[k]))
+    const badges = kindObj?.setupBadges?.(raw) ?? []
     const actions: SetupAction[] = kindObj?.setupActions?.(id, raw, sec) ?? []
     const q = encodeURIComponent(id)
-    const delConfirm = `Delete resource ${id}? Its stored credential (if unused elsewhere), grants, and pending requests are removed.`
+    const target = kind === 'ssh' && ssh.targets[id]
+    const until = kind === 'browser' ? live[id] : undefined
+    const operations = html`${actions.map(actionEl)}${kind === 'browser' ? browserActions(id, until) : ''}${target ? button('/admin/ssh/targets/check', hidden('alias', id), 'Re-check') : ''}`
+    const delConfirm = target
+      ? `Delete SSH target ${id}? Its shares, sessions, and grants are removed.`
+      : `Delete resource ${id}? Its stored credential (if unused elsewhere), grants, and pending requests are removed.`
+    const deleteButton = (icon?: 'del') =>
+      target
+        ? button('/admin/ssh/targets/delete', hidden('alias', id), `Delete ${id}`, delConfirm, icon)
+        : button('/admin/resources/delete', hidden('id', id), `Delete ${id}`, delConfirm, icon)
     const summaryText =
       typeof raw.baseUrl === 'string'
         ? addr(raw.baseUrl)
@@ -789,9 +804,9 @@ export function setup({
       kind,
       html`<strong title="${titleLabel || id}">${id}</strong><span class="badge">${kind}</span>${raw.mcp ? html`<span class="badge">MCP</span>` : ''}`,
       html`${titleLabel ? html`${titleLabel} ` : ''}${summaryText ? html`<code>${summaryText}</code>` : ''}`,
-      html`${http ? html`${rule('R', http.readPolicy)}${rule('W', http.writePolicy)}` : ''}${secretKeys.length && !keyed ? html`<mark>no key</mark>` : ''}`,
-      html`${actions.map(actionEl)}${linkBtn(`/admin/log?resource=${q}`, 'log', `Activity of ${id}`)}${button('/admin/resources/delete', hidden('id', id), `Delete ${id}`, delConfirm, 'del')}`,
-      html`${form}<div class="actions">${actions.map(actionEl)}<a class="action-btn" href="/admin/log?resource=${q}">Activity</a>${button('/admin/resources/delete', hidden('id', id), 'Delete resource', delConfirm)}</div>`,
+      html`${badges.map((b) => html`<span class="lv ${b.warn ? 'w' : ''}">${b.letter} ${b.value}</span>`)}${secretKeys.length && !keyed ? html`<mark>no key</mark>` : ''}${until ? html`<small class="ok">Open · ${local(until, 'Closes ')}</small>` : ''}`,
+      html`${linkBtn(`/admin/log?resource=${q}`, 'log', `Activity of ${id}`)}${deleteButton('del')}`,
+      html`${target ? html`${keyLine(target.line)}<p><small>Host key <code>${target.fingerprint}</code></small></p>` : ''}<div class="actions">${operations}</div>${form}`,
       false,
       titleLabel || summaryText,
     )
@@ -800,7 +815,22 @@ export function setup({
     .sort(([a], [b]) => a.localeCompare(b))
     .map(resourceRow)
 
-  const addResourceForm = html`<form method="post" action="/admin/resources/save" data-add-resource><label>Preset or template<select data-preset-picker><option value="">Choose a preset or blank kind…</option><optgroup label="Presets">${Object.entries(
+  const secretRules = Object.fromEntries(
+    Object.entries(kindMap).flatMap(([k, kind]) =>
+      kind.secretFieldRules
+        ? [[k, kind.secretFieldRules]]
+        : kind.secretsSchema
+          ? [[k, { '*': Object.keys(kind.secretsSchema.shape) }]]
+          : [],
+    ),
+  )
+  const allSecretFields = [
+    ...new Set([
+      ...commonSecretFields,
+      ...Object.values(secretRules).flatMap((byType) => Object.values(byType).flat()),
+    ]),
+  ]
+  const addResourceForm = html`<form method="post" action="/admin/resources/save" data-add-resource data-secret-rules="${JSON.stringify(secretRules)}"><label>Preset or template<select data-preset-picker><option value="">Choose a preset or blank kind…</option><optgroup label="Presets">${Object.entries(
     presets,
   ).map(
     ([pid, pcfg]) =>
@@ -808,63 +838,9 @@ export function setup({
   )}</optgroup><optgroup label="Blank templates">${Object.entries(blankTemplates).map(
     ([k, tcfg]) =>
       html`<option value="" data-config="${JSON.stringify(tcfg, null, 2)}">Blank ${k} (${kindMap[k]?.title ?? k})</option>`,
-  )}</optgroup></select></label>${input('id', 'Resource id')}<label>JSON config<textarea name="config" rows="8" class="json-cfg">${JSON.stringify(blankTemplates.http, null, 2)}</textarea></label>${commonSecretFields.map((f) => secretField(f, '(blank skips / keeps current)', true))}${consequence('Saving validates the config and updates available resources immediately.')}<button>Save resource</button></form>`
+  )}</optgroup></select></label>${input('id', 'Resource id')}<label>JSON config<textarea name="config" rows="8" class="json-cfg">${JSON.stringify(blankTemplates.http, null, 2)}</textarea></label>${allSecretFields.map((f) => secretField(f, '(blank skips / keeps current)', true))}${consequence('Saving validates the config and updates available resources immediately.')}<button>Save resource</button></form>`
 
-  const targets = Object.entries(ssh.targets)
-  const shares = Object.entries(ssh.shares)
-  const shareForm = (target?: string) =>
-    html`<form method="post" action="/admin/ssh/shares/save">${input('name', 'Name (agents ask for folder:NAME)')}${select(
-      'target',
-      'Target',
-      targets.map(([alias]) => alias),
-      target,
-    )}${input('path', 'Absolute path on the target')}<button>Save share</button></form>`
-  const shareRow = ([name, share]: [string, SshSetup['shares'][string]]) => {
-    const home = ssh.targets[share.target]?.home === share.path
-    const q = encodeURIComponent(name)
-    const delConfirm = `Delete share ${name}? Open sessions and grants for it end.`
-    return row(
-      'folder',
-      html`<strong title="${name}">${ssh.targets[share.target] ? html`<span class="dim">:</span>${name}` : name}</strong>`,
-      html`<code>${share.path}</code>`,
-      ssh.targets[share.target]
-        ? home
-          ? html`<mark>home directory</mark>`
-          : ''
-        : html`<mark>unknown target ${share.target}</mark>`,
-      html`${linkBtn(`/admin/log?share=${q}`, 'log', `Activity of ${name}`)}${button('/admin/ssh/shares/delete', hidden('name', name), `Delete ${name}`, delConfirm, 'del')}`,
-      html`<p><code>${share.path}</code> on <code>${share.target}</code></p><div class="actions"><a class="action-btn" href="/admin/log?share=${q}">Activity</a>${button('/admin/ssh/shares/delete', hidden('name', name), 'Delete share', delConfirm)}</div>`,
-      Boolean(ssh.targets[share.target]),
-      share.path,
-    )
-  }
-  const keyLine = (line: string) =>
-    html`<div class="keyline"><input readonly value="${line}" aria-label="Line for authorized_keys" spellcheck="false" data-1p-ignore><button type="button" class="secondary" data-copy="${line}">Copy</button><button type="button" class="secondary" data-copy="echo '${line}' >> ~/.ssh/authorized_keys">Copy as command</button></div>`
-  const targetRow = ([alias, t]: (typeof targets)[number]) => {
-    const q = encodeURIComponent(alias)
-    const mates = shares.filter(([, share]) => share.target === alias).map(([name]) => name)
-    const delConfirm = `Delete target ${alias}?${mates.length ? ` Its shares (${mates.join(', ')}) go too, and open` : ' Open'} sessions and grants for it end.`
-    return row(
-      'ssh',
-      html`<strong title="${alias}">${alias}</strong>`,
-      html`<code>${t.account}@${t.host}:${t.port}</code>`,
-      html`${t.account === 'root' ? html`<mark title="root has no limits">root</mark>` : ''}${t.sudo ? html`<mark title="passwordless sudo works">sudo</mark>` : ''}${t.sftp ? '' : html`<mark title="no sftp-server found: no file delivery">no sftp</mark>`}`,
-      html`${button('/admin/ssh/targets/check', hidden('alias', alias), `Re-check ${alias}`, '', 'check')}${linkBtn(`/admin/log?target=${q}`, 'log', `Activity of ${alias}`)}${button('/admin/ssh/targets/delete', hidden('alias', alias), `Delete ${alias}`, delConfirm, 'del')}`,
-      html`${keyLine(t.line)}<p><small>Host key <code>${t.fingerprint}</code>${t.sftp ? html` · sftp-server <code>${t.sftp}</code>` : ''}</small></p><form method="post" action="/admin/ssh/targets/from" class="actions">${hidden('alias', alias)}${input('from', 'Addresses speaker connects from (comma-separated)', 'text', t.from)}<button class="secondary">Save addresses</button></form><details class="sub-details"><summary>Add a share to ${alias}</summary>${shareForm(alias)}</details><div class="actions">${button('/admin/ssh/targets/check', hidden('alias', alias), 'Re-check')}<a class="action-btn" href="/admin/log?target=${q}">Activity</a>${button('/admin/ssh/targets/delete', hidden('alias', alias), 'Delete target', delConfirm)}</div>`,
-      false,
-      `host key ${t.fingerprint}`,
-    )
-  }
-  const sshRows = [
-    ...targets.flatMap((target) => [
-      targetRow(target),
-      ...shares.filter(([, share]) => share.target === target[0]).map(shareRow),
-    ]),
-    ...shares.filter(([, share]) => !ssh.targets[share.target]).map(shareRow),
-  ]
-  const targetForm = html`<form method="post" action="/admin/ssh/targets/add">${input('alias', 'Name (agents ask for <name>.run)')}${input('host', 'Host name or address')}${input('account', 'Account (a limited login, not root)')}<label data-root hidden><input type="checkbox" name="confirmRoot"> I understand: root has no limits</label><details class="sub-details"><summary>Advanced</summary>${input('port', 'SSH port', 'number', '22')}${input('from', 'Addresses speaker connects from (blank: detected)')}${input('sftp', 'sftp-server path (blank: probed)')}</details><button>Add target and pin its host key</button></form>`
-  const sshPanel = html`${ssh.note ? html`<p role="status"><mark>${ssh.note}</mark></p>` : ''}${ssh.publicKey ? keyLine(`from="${targets[0]?.[1].from ?? "<speaker's address>"}",restrict ${ssh.publicKey}`) : ''}${sshRows.length ? html`<div>${sshRows}</div>` : ''}<details><summary>Add a target</summary>${targetForm}</details>${targets.length ? html`<details><summary>Add a share</summary>${shareForm()}</details>` : ''}`
-
+  const targetForm = html`<form method="post" action="/admin/ssh/targets/add">${input('alias', 'Name (agents ask for <name>.run)')}${input('host', 'Host name or address')}${input('account', 'Account (a limited login, not root)')}<label data-root hidden><input type="checkbox" name="confirmRoot"> I understand: root has no limits</label><details class="sub-details"><summary>Advanced</summary>${input('port', 'SSH port', 'number', '22')}${input('from', 'Addresses speaker connects from (blank: detected)')}</details><button>Add target and pin its host key</button></form>`
   const fmtGroupItem = (item: Group['items'][number]) => (typeof item === 'string' ? item : JSON.stringify(item))
   const groupForm = (id: string, group: Group) =>
     html`<form method="post" action="/admin/groups/save">${input('id', 'Group id', 'text', id)}${input('description', 'Description (one line, optional)', 'text', group.description)}${area('items', 'Items, one per line (shorthand or JSON)', group.items.map(fmtGroupItem).join('\n'), 5)}<button>Save group</button></form>`
@@ -880,28 +856,8 @@ export function setup({
     )
   })
 
-  const browserEntries = Object.entries(resources).filter(([, r]) => r.kind === 'browser')
-  const browserRows = browserEntries.map(([name, raw]) => {
-    const q = encodeURIComponent(name)
-    const until = live[name]
-    const domains = Array.isArray(raw.domains) ? raw.domains.map(String) : []
-    const openForm = html`<form method="post" action="/admin/browser/${q}/open" hx-boost="false" class="actions"><select name="life" aria-label="Lifetime">${Object.keys(lifetimes).map((life) => html`<option>${life}</option>`)}</select><button class="secondary">Open</button></form>`
-    const stateActs = until
-      ? html`<a class="action-btn" href="/admin/browser/${q}" hx-boost="false">View</a>${button(`/admin/browser/${q}/close`, '', `Close ${name}`, `Close ${name}? Its login ends.`)}`
-      : openForm
-    return row(
-      'browser',
-      html`<strong>${name}</strong>`,
-      html`<code>${String(raw.startUrl ?? '')}</code> · ${domains.join(', ')}`,
-      html`<span class="${until ? 'ok' : 'dim'}">${until ? html`open, closes ${local(until, 'Closes ')}` : 'closed'}</span>`,
-      stateActs,
-      html`<div class="actions">${stateActs}</div><p><small>Edit this site's URL or domains under <a href="#setup-resources">Resources</a>.</small></p>`,
-    )
-  })
-  const browserPanel = html`${brokerReady ? '' : html`<p class="warn" role="note">${brokerMissing}.</p>`}${browserRows.length ? html`<div>${browserRows}</div>` : empty('No browser sites configured. Add a browser resource above to open a live Chromium session.')}`
-
-  const jumpNav = html`<nav class="jump-links" aria-label="Setup sections"><a href="#setup-resources">Resources</a><a href="#groups">Groups</a><a href="#setup-ssh">SSH</a><a href="#setup-browsers">Browsers</a><a href="/admin#hosts" hx-boost="false">Hosts</a><a href="#setup-password">Owner security</a></nav>`
-  return html`${jumpNav}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<section class="panel" id="setup-resources"><h2>Resources <small>${plural(resourceRows.length, 'configured', 'configured')}</small></h2>${resourceRows.length ? html`<div>${resourceRows}</div>` : empty('No resources configured. Add one from a preset or JSON template below.')}<details><summary>Add resource</summary>${addResourceForm}</details></section><section class="panel" id="groups"><h2 title="A group is what an agent may ask for; a bottle template names the group to request at launch. Changes apply to new requests; requests already pending keep their items.">Groups</h2>${groupRows.length ? html`<div>${groupRows}</div>` : empty('No groups. A group collects items so an agent can request them with one approval.')}<details><summary>Add group</summary>${groupForm('', { items: [] })}</details><p><small>Deleting a group does not end existing grants.</small></p></section><section class="panel" id="setup-ssh"><h2>SSH targets and shares</h2>${sshPanel}</section><section class="panel" id="setup-browsers"><h2 title="A browser site is a headless Chromium session opened and signed in to by hand; agents with a grant drive it with commands and never see its cookies.">Browser sites</h2>${browserPanel}</section><section class="panel" id="setup-password"><h2>Owner security</h2><p class="actions"><button type="button" class="secondary" data-push-toggle>Enable push on this device</button><button type="button" class="secondary" data-push-test hidden>Send test push</button><small id="push-status"></small></p><details><summary>Change owner password</summary><form method="post" action="/admin/password">${password('current', 'Current password', 'current-password')}${password('password', 'New password', 'new-password')}${password('confirm', 'Repeat the new password', 'new-password')}<button>Change password</button></form></details></section>`
+  const jumpNav = html`<nav class="jump-links" aria-label="Setup sections"><a href="#setup-resources">Resources</a><a href="#groups">Groups</a><a href="/admin#hosts" hx-boost="false">Hosts</a><a href="#setup-password">Owner security</a></nav>`
+  return html`${jumpNav}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<section class="panel" id="setup-resources"><h2>Resources <small>${plural(resourceRows.length, 'configured', 'configured')}</small></h2>${resourceRows.length ? html`<div>${resourceRows}</div>` : empty('No resources configured. Add one from a preset or JSON template below.')}<details><summary>Add resource</summary>${addResourceForm}</details>${ssh.note ? html`<p role="status"><mark>${ssh.note}</mark></p>` : ''}<details><summary>Add SSH target with host key probe</summary>${ssh.publicKey ? keyLine(`from="<speaker's address>",restrict ${ssh.publicKey}`) : ''}${targetForm}</details></section><section class="panel" id="groups"><h2 title="A group is what an agent may ask for; a bottle template names the group to request at launch. Changes apply to new requests; requests already pending keep their items.">Groups</h2>${groupRows.length ? html`<div>${groupRows}</div>` : empty('No groups. A group collects items so an agent can request them with one approval.')}<details><summary>Add group</summary>${groupForm('', { items: [] })}</details><p><small>Deleting a group does not end existing grants.</small></p></section><section class="panel" id="setup-password"><h2>Owner security</h2><p class="actions"><button type="button" class="secondary" data-push-toggle>Enable push on this device</button><button type="button" class="secondary" data-push-test hidden>Send test push</button><small id="push-status"></small></p><details><summary>Change owner password</summary><form method="post" action="/admin/password">${password('current', 'Current password', 'current-password')}${password('password', 'New password', 'new-password')}${password('confirm', 'Repeat the new password', 'new-password')}<button>Change password</button></form></details></section>`
 }
 
 const s = (value: unknown) => String(value ?? '')
@@ -1007,4 +963,4 @@ canvas.onkeydown = (e) => {
 // A pasted password (from a password manager) is typed in, one character at a time.
 document.onpaste = (e) => { for (const c of e.clipboardData.getData('text')) char(c) }`
 export const browserPage = (nonce: string | undefined, site: string, until: number) =>
-  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${site} · Speaker for the creds</title><link rel="stylesheet" href="/admin/assets/pico.css"><style>${raw(css)}canvas{display:block;width:100%;aspect-ratio:16/9;border:1px solid var(--line);border-radius:.45rem;background:var(--surface-2)}</style></head><body><main><h2>${site} <small id="status">Connecting</small></h2><p>Click into the page and sign in; paste works for passwords. Agents holding <code>browser:${site}</code> use this session until it closes ${local(until, 'Closes ')}. <a href="/admin?section=services#setup-browsers">Back to Setup</a></p><canvas width="1280" height="720" tabindex="0" aria-label="Live view of ${site}"></canvas><script nonce="${nonce ?? ''}">${raw(viewScript)}</script></main></body></html>`
+  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${site} · Speaker for the creds</title><link rel="stylesheet" href="/admin/assets/pico.css"><style>${raw(css)}canvas{display:block;width:100%;aspect-ratio:16/9;border:1px solid var(--line);border-radius:.45rem;background:var(--surface-2)}</style></head><body><main><h2>${site} <small id="status">Connecting</small></h2><p>Click into the page and sign in; paste works for passwords. Agents holding <code>${site}.use</code> use this session until it closes ${local(until, 'Closes ')}. <a href="/admin/setup#setup-resources">Back to Setup</a></p><canvas width="1280" height="720" tabindex="0" aria-label="Live view of ${site}"></canvas><script nonce="${nonce ?? ''}">${raw(viewScript)}</script></main></body></html>`

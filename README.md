@@ -68,9 +68,9 @@ _AI-drafted_
 
 | Outcome | State | Notes |
 | --- | --- | --- |
-| Approve, deny, extend, or revoke access in real time | Done | `/admin` (live updates, WYSIWYS parameter cards with inline narrowing and escalation diffs), plus the Herdr mod. |
+| Approve, deny, extend, or revoke access in real time | Done | `/admin` shows the access requested, its scope, and duration. The owner can approve selected items. |
 | Approve from a phone | Done | `/admin` installs as an iOS Home Screen PWA with Web Push alerts. |
-| Approve from the terminal | Done | The Herdr mod (`herdr/mods/speaker`): sidebar, inbox window, agent list, launch. |
+| See requests in Herdr | Done | The Herdr mod shows requests and access counts, opens the matching web card, and launches or attaches to agents. |
 | Start a sandboxed agent from a template | Done | `sealed`, `builder`, `trusted`, `cron`; one card. |
 | Use an API or MCP server without seeing its key | Done | `<resource>.read` and `<resource>.write` (or scoped JSON grants with `max` call budgets); supports static keys, `oauth2` (discovery + BYO), and `github_app`. |
 | Use a CLI token (such as GitHub or GitLab) without seeing it | Done | `http` resources with `hosts` + `env` swap a per-grant placeholder for the real token through speaker's proxy (`with-proxy` directly, or `bottle` `proxyHosts`), only for allowed hosts and routes. |

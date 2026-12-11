@@ -139,7 +139,7 @@ The owner has not opened {{ site }}
 {% when "browser_closed_next" -%}
 Wait, or tell the owner
 {% when "browser_closed_tell" -%}
-Open {{ site }} first at {{ base }}/admin?section=services#setup-browsers
+Open {{ site }} first at {{ base }}/admin/setup#setup-resources
 {% when "browser_failed_next" -%}
 Take a new snapshot and retry
 {% when "browser_ok" -%}
@@ -157,7 +157,7 @@ Send a smaller MCP request
 {% when "no_key" -%}
 {{ serviceId }} has no key configured yet
 {% when "no_key_tell" -%}
-Add a key for {{ serviceId }} at {{ base }}/admin?section=services
+Add a key for {{ serviceId }} at {{ base }}/admin/setup
 {% when "encoded_body" -%}
 the body has a Content-Encoding
 {% when "encoded_body_next" -%}
@@ -222,12 +222,8 @@ speaker: proxy credentials needed. Use http://agent:<your speaker token>@<speake
 speaker: no grant covers {{ host }}. Ask for <resource>.read/.write or site:{{ host }} via POST /_speaker/requests (see GET /_speaker/catalog).
 {% when "proxy_failed" -%}
 speaker: proxy failed: {{ why }}
-{% when "sftp_closed" -%}
-The target sftp-server closed unexpectedly
 {% when "unknown_name" -%}
 There is no {% if kind == "ssh" %}SSH target{% else %}folder{% endif %} named {{ name }} that you can use.
-{% when "share_no_sftp" -%}
-the target of {{ name }} has no sftp-server
 {% when "ssh_refusal" -%}
 speaker: {{ message }}. Check GET /_speaker/catalog
 {% when "ssh_usage" -%}
@@ -252,8 +248,8 @@ speaker: the session ended: {{ why }}. Check GET /_speaker/catalog
 speaker: {{ why }}
 {% when "sftp_no_grant" -%}
 You have no grant for "{{ name }}"
-{% when "no_sftp" -%}
-{{ alias }} has no sftp-server
+{% when "sftp_subsystem_failed" -%}
+Could not open the SFTP subsystem on {{ alias }}: {{ why }}
 {% when "sftp_ended" -%}
 The session ended
 {% when "sftp_name_share" -%}

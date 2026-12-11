@@ -1,23 +1,15 @@
+import { registerHttpHelpRoutes } from './http-help.ts'
 import { z } from 'zod'
 import { covers, envNameSchema, hostPatternSchema, idSchema, mcpReadMethods, urlSchema } from '../grants.ts'
 import { authDrivers, driverOf, httpAuthSchema } from './http-auth/index.ts'
-import {
-  registerHttpResource,
-  type Approval,
-  type CompiledResource,
-  type GrantSpec,
-  type ParamSpec,
-  type ResourceKind,
-} from './types.ts'
+import { type Approval, type GrantSpec, type KindEnv, type ParamSpec, type ResourceKind } from './types.ts'
 
 const scopeDefSchema = z.object({
   type: z.enum(['atom', 'slug', 'set']).default('atom'),
   minSegments: z.number().int().min(1).optional(),
   example: z.union([z.string(), z.array(z.string())]).optional(),
-  resolve: z.record(idSchema, z.object({ get: z.string().min(1), pick: z.string().min(1) })).optional(),
   allow: z.array(z.string().min(1)).min(1),
   hints: z.record(z.string(), z.string()).optional(),
-  doors: z.array(z.string()).optional(),
 })
 
 export const httpConfigSchema = z
@@ -34,9 +26,9 @@ export const httpConfigSchema = z
     read: z.array(z.string()).optional(),
     ambientRead: z.array(z.string()).optional(),
     policy: z.array(z.string()).optional(),
-    targets: z.array(z.array(z.string().regex(/^(body|query|arg)\./)).min(2)).optional(),
+    // Fail closed for old policies until the owner replaces them with explicit absence rules.
+    targets: z.never({ error: 'Replace targets with explicit field=! rules before loading this policy' }).optional(),
     scopes: z.record(idSchema, scopeDefSchema).default({}),
-    unscopedDoors: z.array(z.string()).optional(),
     notes: z.string().max(20_000).optional(),
   })
   .refine((c) => Boolean(c.baseUrl || c.hosts?.length), 'Set baseUrl, hosts, or both')
@@ -250,7 +242,6 @@ function checkRuleSet(
   host: string,
   segs: string[],
   bindings: Bindings,
-  targets: string[][] | undefined,
   allowGitWrite: boolean,
   allowCatchAllEncodedSlash = false,
 ): boolean {
@@ -261,20 +252,7 @@ function checkRuleSet(
       set.gits.some((g) => matchGit(g, req.method, host, segs, query, bindings, allowGitWrite))
     if (!hit) return false
   }
-  const fields = [...set.fields]
-  for (const group of targets ?? []) {
-    if (!fields.some((f) => group.includes(`${f.src}.${f.path}`))) continue
-    for (const member of group) {
-      if (fields.some((f) => `${f.src}.${f.path}` === member)) continue
-      const dot = member.indexOf('.')
-      fields.push({
-        src: member.slice(0, dot) as FieldRule['src'],
-        path: member.slice(dot + 1),
-        op: 'absent',
-        values: [],
-      })
-    }
-  }
+  const fields = set.fields
   if (!fields.filter((r) => r.src === 'query').every((f) => fieldOk(f, query, bindings))) return false
   const bodyFields = fields.filter((r) => r.src === 'body')
   if (
@@ -297,102 +275,142 @@ function checkRuleSet(
   return true
 }
 
-function classifyAction(cfg: HttpConfig, req: HttpCall, host: string, segs: string[]): 'read' | 'write' {
-  if (cfg.mcp && req.method === 'DELETE') return 'read'
-  if (cfg.mcp && req.method === 'POST') {
-    if (req.body?.json === undefined) return 'write'
-    const msgs = Array.isArray(req.body.json) ? req.body.json : [req.body.json]
-    const allRead = (msgs as { method?: unknown; params?: { name?: unknown } }[]).every((m) => {
-      if (typeof m?.method !== 'string') return false
-      if (m.method.startsWith('notifications/') || mcpReadMethods.has(m.method)) return true
-      return (
-        m.method === 'tools/call' &&
-        typeof m.params?.name === 'string' &&
-        Boolean(req.mcpReadOnlyTools?.has(m.params.name))
-      )
-    })
-    return allRead ? 'read' : 'write'
+function compilePolicy(cfg: HttpConfig) {
+  const mcp = Boolean(cfg.mcp)
+  const defaultHost = cfg.baseUrl ? new URL(cfg.baseUrl).hostname : ''
+  const read = parseRules(cfg.read ?? defaultRead)
+  const ambient = cfg.ambientRead?.length ? parseRules(cfg.ambientRead) : undefined
+  const policy = cfg.policy?.length ? parseRules(cfg.policy) : undefined
+  const scopes = Object.entries(cfg.scopes).map(([key, def]) => ({
+    key,
+    allow: parseRules(def.allow),
+    hints: Object.entries(def.hints ?? {}).map(([rule, hint]) => [parseRules([rule]), hint] as const),
+  }))
+  const gits = scopes.flatMap(({ allow }) => allow.gits)
+
+  function classifyAction(req: HttpCall, host: string, segs: string[]): 'read' | 'write' {
+    if (mcp && req.method === 'DELETE') return 'read'
+    if (mcp && req.method === 'POST') {
+      if (req.body?.json === undefined) return 'write'
+      const msgs = Array.isArray(req.body.json) ? req.body.json : [req.body.json]
+      const allRead = (msgs as { method?: unknown; params?: { name?: unknown } }[]).every((m) => {
+        if (typeof m?.method !== 'string') return false
+        if (m.method.startsWith('notifications/') || mcpReadMethods.has(m.method)) return true
+        return (
+          m.method === 'tools/call' &&
+          typeof m.params?.name === 'string' &&
+          Boolean(req.mcpReadOnlyTools?.has(m.params.name))
+        )
+      })
+      return allRead ? 'read' : 'write'
+    }
+    if (gits.some((g) => matchGit(g, req.method, host, segs, req.query ?? {}, undefined, true)))
+      return gits.some((g) => matchGit(g, req.method, host, segs, req.query ?? {}, undefined, false)) ? 'read' : 'write'
+    if (checkRuleSet(read, req, host, segs, {}, false, true)) return 'read'
+    if (ambient && checkRuleSet(ambient, req, host, segs, {}, false)) return 'read'
+    return 'write'
   }
-  const gits = Object.values(cfg.scopes).flatMap((s) => parseRules(s.allow).gits)
-  if (gits.some((g) => matchGit(g, req.method, host, segs, req.query ?? {}, undefined, true)))
-    return gits.some((g) => matchGit(g, req.method, host, segs, req.query ?? {}, undefined, false)) ? 'read' : 'write'
-  if (checkRuleSet(parseRules(cfg.read ?? defaultRead), req, host, segs, {}, undefined, false, true)) return 'read'
-  if (cfg.ambientRead?.length && checkRuleSet(parseRules(cfg.ambientRead), req, host, segs, {}, undefined, false))
-    return 'read'
-  return 'write'
-}
 
-export function httpNeedsBody(cfg: HttpConfig, grant?: Approval | GrantSpec): boolean {
-  if (cfg.mcp) return true
-  const hasBody = (patterns?: string[]) =>
-    Boolean(patterns && parseRules(patterns).fields.some((f) => f.src === 'body' || f.src === 'arg'))
-  if (hasBody(cfg.policy)) return true
-  const spec = grant && 'grant' in grant ? grant.grant : grant
-  return Object.entries(cfg.scopes).some(([k, s]) => (!spec || spec.params[k] !== undefined) && hasBody(s.allow))
-}
-
-export function matchHttpCall(
-  cfg: HttpConfig,
-  grant: Approval | GrantSpec | undefined,
-  req: HttpCall,
-  opts: { nativelyScoped?: string[] } = {},
-): MatchResult {
-  if (!hygieneOk(req.path)) return { ok: false, reason: 'path_hygiene', action: 'write', failed: req.path }
-  const host = (req.host ?? (cfg.baseUrl ? new URL(cfg.baseUrl).hostname : '')).toLowerCase()
-  const segs = splitPath(req.path)
-  const action = classifyAction(cfg, req, host, segs)
-  const failed = `${req.method} ${host ? `${host}${req.path}` : req.path}`
-  if (cfg.policy?.length && !checkRuleSet(parseRules(cfg.policy), req, host, segs, {}, cfg.targets, true))
-    return { ok: false, reason: 'policy', action, failed }
-  if (!grant) return { ok: false, reason: 'no_grant', action, failed }
-  if (cfg.ambientRead?.length && checkRuleSet(parseRules(cfg.ambientRead), req, host, segs, {}, undefined, false))
-    return { ok: true, action: 'read', ambient: true }
-  const spec = 'grant' in grant ? grant.grant : grant
-  const resolved = 'grant' in grant ? grant.resolved : undefined
-  const remaining = 'grant' in grant ? grant.remaining : undefined
-  if (action === 'write' && spec.action !== 'write')
-    return { ok: false, reason: 'action', action, failed, need: `${spec.resource}.write` }
-  if (remaining !== undefined && remaining <= 0) return { ok: false, reason: 'budget', action, failed }
-  for (const [scopeKey, scopeDef] of Object.entries(cfg.scopes)) {
-    const val = spec.params[scopeKey]
-    if (val === undefined || opts.nativelyScoped?.includes(scopeKey)) continue
-    const bindings: Bindings = { ...resolved, [scopeKey]: val }
-    if (!checkRuleSet(parseRules(scopeDef.allow), req, host, segs, bindings, cfg.targets, spec.action === 'write')) {
-      const hint = Object.entries(scopeDef.hints ?? {}).find(([pat]) =>
-        checkRuleSet(parseRules([pat]), req, host, segs, bindings, undefined, false),
+  const hasBody = (rules?: RuleSet) =>
+    rules && (rules.tools.length > 0 || rules.fields.some((field) => field.src !== 'query'))
+  function needsBody(grants: readonly Approval[]) {
+    return (
+      mcp ||
+      Boolean(
+        hasBody(read) ||
+        hasBody(ambient) ||
+        hasBody(policy) ||
+        scopes.some(({ key, allow }) => hasBody(allow) && grants.some(({ grant }) => grant.params[key] !== undefined)),
       )
-      return {
-        ok: false,
-        reason: 'scope',
-        action,
-        failed,
-        need: `${spec.resource}.${spec.action}`,
-        ...(hint ? { hint: substitute(hint[1], bindings) } : {}),
+    )
+  }
+
+  function match(grant: Approval | GrantSpec | undefined, req: HttpCall, nativelyScoped?: string[]): MatchResult {
+    if (!hygieneOk(req.path)) return { ok: false, reason: 'path_hygiene', action: 'write', failed: req.path }
+    const host = (req.host ?? defaultHost).toLowerCase()
+    const segs = splitPath(req.path)
+    const action = classifyAction(req, host, segs)
+    const failed = `${req.method} ${host ? `${host}${req.path}` : req.path}`
+    if (policy && !checkRuleSet(policy, req, host, segs, {}, true))
+      return { ok: false, reason: 'policy', action, failed }
+    if (!grant) return { ok: false, reason: 'no_grant', action, failed }
+    if (ambient && checkRuleSet(ambient, req, host, segs, {}, false)) return { ok: true, action: 'read', ambient: true }
+    const spec = 'grant' in grant ? grant.grant : grant
+    const remaining = 'grant' in grant ? grant.remaining : undefined
+    if (action === 'write' && spec.action !== 'write')
+      return { ok: false, reason: 'action', action, failed, need: `${spec.resource}.write` }
+    if (remaining !== undefined && remaining <= 0) return { ok: false, reason: 'budget', action, failed }
+    for (const { key: scopeKey, allow, hints } of scopes) {
+      const val = spec.params[scopeKey]
+      if (val === undefined || nativelyScoped?.includes(scopeKey)) continue
+      const bindings: Bindings = { [scopeKey]: val }
+      if (!checkRuleSet(allow, req, host, segs, bindings, spec.action === 'write')) {
+        const hint = hints.find(([rules]) => checkRuleSet(rules, req, host, segs, bindings, false))
+        return {
+          ok: false,
+          reason: 'scope',
+          action,
+          failed,
+          need: `${spec.resource}.${spec.action}`,
+          ...(hint ? { hint: substitute(hint[1], bindings) } : {}),
+        }
       }
     }
+    return { ok: true, action }
   }
-  return { ok: true, action }
+  return { match, needsBody }
 }
+
+export function matchHttpCall(cfg: HttpConfig, grant: Approval | GrantSpec | undefined, req: HttpCall) {
+  return compilePolicy(cfg).match(grant, req)
+}
+
+function httpResource(id: string, cfg: HttpConfig) {
+  const policy = compilePolicy(cfg)
+  const credId = cfg.credential ?? id
+  const driver = authDrivers[cfg.auth.type]
+  const ready = (env: KindEnv) => driver.ready(cfg.auth, env.secretsOf(credId))
+  const resolveAuth = (env: KindEnv, grant?: Approval) => {
+    if (!ready(env)) throw new Error(`${id} has no credentials configured`)
+    return driver.resolve({
+      id,
+      cfg: cfg.auth,
+      secrets: env.secretsOf(credId),
+      saveSecrets: (next) => env.saveSecrets(credId, next),
+      grant,
+      baseUrl: cfg.baseUrl,
+      credId,
+    })
+  }
+  return {
+    config: cfg,
+    ...policy,
+    ready,
+    resolveAuth,
+    async authorize(env: KindEnv, grant: Approval, call: HttpCall) {
+      const auth = await resolveAuth(env, grant)
+      return { auth, result: policy.match(grant, call, auth.nativelyScoped) }
+    },
+    end: (approval: Approval, env: KindEnv) =>
+      driver.onEnded?.({ id, cfg: cfg.auth, secrets: env.secretsOf(credId), grant: approval }),
+  }
+}
+
+export type HttpResource = ReturnType<typeof httpResource>
 
 export const httpKind: ResourceKind<HttpConfig> = {
   kind: 'http',
   title: 'HTTP / MCP service',
   where: 'both',
+  agentRoutes: registerHttpHelpRoutes,
   configSchema: httpConfigSchema,
   compile(id, cfg) {
-    parseRules(cfg.read ?? [])
-    parseRules(cfg.ambientRead ?? [])
-    parseRules(cfg.policy ?? [])
     const params: Record<string, ParamSpec> = {}
     for (const [key, def] of Object.entries(cfg.scopes)) {
-      const valid = new Set([key, ...Object.keys(def.resolve ?? {})])
+      const valid = new Set([key])
       for (const rule of def.allow) checkSlots(rule, valid, `${id}.scopes.${key}.allow`)
-      parseRules(def.allow)
-      for (const [rk, rv] of Object.entries(def.resolve ?? {}))
-        checkSlots(rv.get, valid, `${id}.scopes.${key}.resolve.${rk}`)
       for (const [hk, hm] of Object.entries(def.hints ?? {})) {
         checkSlots(hk, valid, `${id}.scopes.${key}.hints`)
-        parseRules([hk])
         checkSlots(hm, valid, `${id}.scopes.${key}.hints`)
       }
       params[key] =
@@ -406,85 +424,75 @@ export const httpKind: ResourceKind<HttpConfig> = {
               }
             : { type: 'atom', ...(typeof def.example === 'string' ? { example: def.example } : {}) }
     }
-    const credId = cfg.credential ?? id
-    const driver = driverOf(cfg.auth)
-    const compiled: CompiledResource = {
+    const http = httpResource(id, cfg)
+    return {
+      http,
       id,
       kind: 'http',
       title: cfg.title ?? id,
       listed: true,
       where: 'both',
+      isPrivate: cfg.auth.type !== 'none',
       actions: cfg.writePolicy === 'never' ? ['read'] : ['read', 'write'],
       params,
       admission(action, env) {
         const policy = action === 'write' ? cfg.writePolicy : cfg.readPolicy
         if (policy === 'never') return { to: 'never' }
-        if (!driver || !driver.ready(cfg.auth, env.secretsOf(credId)))
-          return { to: 'unavailable', why: `${id} has no credentials configured` }
+        if (!cfg.baseUrl && (!env.cliProxy || !cfg.env))
+          return { to: 'unavailable', why: `${id} needs the credential proxy and an env name` }
+        if (!http.ready(env)) return { to: 'unavailable', why: `${id} has no credentials configured` }
         return { to: policy }
       },
-      describe(grant) {
-        const active = Object.keys(grant.params).filter((k) => Object.hasOwn(cfg.scopes, k))
-        const doors = active.length ? active.flatMap((k) => cfg.scopes[k].doors ?? []) : (cfg.unscopedDoors ?? [])
+      describe(grant, env) {
+        const hosts = env.cliProxy && cfg.env ? (cfg.hosts ?? []) : []
         return {
-          summary: cfg.baseUrl ?? cfg.hosts?.join(', ') ?? id,
-          reach: [...(cfg.baseUrl ? [cfg.baseUrl] : []), ...(cfg.hosts ?? [])],
-          doors: [...new Set(doors)],
+          summary: cfg.baseUrl ?? (hosts.length ? hosts.join(', ') : id),
+          reach: [...(cfg.baseUrl ? [cfg.baseUrl] : []), ...hosts],
           risk: grant.action === 'write' ? 'read/write' : undefined,
+          readOnly: grant.action === 'read',
+          tier: grant.action === 'write' ? 'notable' : 'routine',
         }
       },
-      async onGranted(approval, env) {
-        if (!driver) return
-        const auth = await driver.resolve({
-          id,
-          cfg: cfg.auth,
-          secrets: env.secretsOf(credId),
-          saveSecrets: (next) => env.saveSecrets(credId, next),
-          grant: approval,
-          baseUrl: cfg.baseUrl,
-          credId,
-        })
-        if (auth.nativelyScoped?.length && approval.doors?.length) {
-          const rest = Object.keys(approval.grant.params).filter((k) => !auth.nativelyScoped?.includes(k))
-          approval.doors = rest.flatMap((k) => cfg.scopes[k]?.doors ?? [])
+      catalogUsage(agent, heldGrants, base) {
+        const firstPlaceholder = heldGrants.find((g) => g.proxyPlaceholder)?.proxyPlaceholder
+        const proxyGrants = cfg.env
+          ? heldGrants
+              .filter((g) => g.proxyPlaceholder)
+              .map((g) => ({ key: g.key, env: { [cfg.env!]: g.proxyPlaceholder! } }))
+          : []
+        return {
+          ...(cfg.baseUrl ? { url: `${base}/${id}`, help: `${base}/_speaker/help/${id}` } : {}),
+          ...(cfg.env && firstPlaceholder
+            ? {
+                env: { [cfg.env]: firstPlaceholder },
+                ...(agent.host
+                  ? {}
+                  : {
+                      command: `\${XDG_STATE_HOME:-$HOME/.local/state}/speaker/with-proxy ${cfg.env}=${firstPlaceholder} <command>`,
+                    }),
+              }
+            : {}),
+          ...(proxyGrants.length > 1 ? { grants: proxyGrants } : {}),
         }
-        const resolved: Record<string, string> = {}
-        for (const [scopeKey, val] of Object.entries(approval.grant.params)) {
-          const def = cfg.scopes[scopeKey]
-          if (!def?.resolve) continue
-          const bindings: Bindings = { ...resolved, [scopeKey]: val }
-          for (const [resKey, resDef] of Object.entries(def.resolve)) {
-            const url = new URL(substitute(resDef.get, bindings))
-            const headers = new Headers()
-            auth.apply(headers, url)
-            try {
-              const res = await fetch(url, { headers, signal: AbortSignal.timeout(5000), redirect: 'manual' })
-              const [found, picked] = res.ok ? walkPath(await res.json(), resDef.pick.split('.')) : [false, undefined]
-              if (found && picked !== undefined && picked !== null) {
-                resolved[resKey] = String(picked)
-                bindings[resKey] = resolved[resKey]
-              } else
-                env.audit('grant_resolve_failed', { grant: approval.id, resource: id, key: resKey, status: res.status })
-            } catch (error) {
-              env.audit('grant_resolve_failed', {
-                grant: approval.id,
-                resource: id,
-                key: resKey,
-                why: (error as Error).message,
-              })
-            }
-          }
-        }
-        if (Object.keys(resolved).length) approval.resolved = resolved
       },
-      async onEnded(approval, env) {
-        await driver?.onEnded?.({ id, cfg: cfg.auth, secrets: env.secretsOf(credId), grant: approval })
+      async prepareGrant(approval, env) {
+        await http.resolveAuth(env, approval)
       },
-      hostSnapshot: () => (cfg.hosts?.length ? { proxyHosts: cfg.hosts } : {}),
+      onEnded: http.end,
+      hostSnapshot: (approval) => (approval.proxyPlaceholder && cfg.hosts?.length ? { proxyHosts: cfg.hosts } : {}),
     }
-    registerHttpResource(compiled, cfg)
-    return compiled
   },
+  secretsSchemaFor: (cfg) => driverOf(cfg.auth)?.secretsSchema,
+  ready: (cfg, secrets) => driverOf(cfg.auth)?.ready(cfg.auth, secrets) ?? true,
+  setupBadges: (cfg) => [
+    ...(cfg.readPolicy && cfg.readPolicy !== 'ask'
+      ? [{ letter: 'R', value: cfg.readPolicy, warn: cfg.readPolicy === 'open' }]
+      : []),
+    ...(cfg.writePolicy && cfg.writePolicy !== 'ask' ? [{ letter: 'W', value: cfg.writePolicy }] : []),
+  ],
+  secretFieldRules: Object.fromEntries(
+    Object.entries(authDrivers).map(([k, d]) => [k, d.secretsSchema ? Object.keys(d.secretsSchema.shape) : []]),
+  ),
   setupActions: (id, cfg, secrets) => driverOf(cfg.auth)?.setupActions?.(id, cfg.auth, secrets) ?? [],
   adminRoutes(admin, env) {
     for (const d of Object.values(authDrivers)) d.adminRoutes?.(admin, env)

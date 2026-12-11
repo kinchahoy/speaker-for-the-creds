@@ -29,9 +29,9 @@ const ConfigFile = z
     guestPort: port,
     maxAgents: z.number().int().min(1).max(3),
     guestImage: z.string().min(1),
-    // proxyPort is speaker's PROXY_PORT: where requests to a granted secret's hosts go so speaker can insert the secret.
+    // proxyPort, when advertised by Speaker, enables CLI credential substitution.
     // sshPort is speaker's SSH_PORT: where the guest reaches the jump server for `folder:` grants.
-    speaker: z.object({ url: z.url(), proxyPort: port, sshPort: port }),
+    speaker: z.object({ url: z.url(), proxyPort: port.optional(), sshPort: port }),
     stateRoot: z.string(),
     // The Pi tree (`bottle build pi` writes it; a container deployment mounts the Pi image there): mounted read-only at /opt/pi.
     piRoot: z.string(),

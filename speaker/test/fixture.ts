@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { createServer as createSocket } from 'node:net'
 import type { AddressInfo } from 'node:net'
@@ -59,12 +59,12 @@ export type ActiveGrant = {
 
 // Speaker in-process on a temp data folder (pass `dir` to restart on an existing one), a fake upstream that records
 // what reaches it, and the owner and agent roles speaking HTTP the way the pages and agents do.
-export async function start(t: TestContext, { dir, env = {} }: { dir?: string; env?: Record<string, string> } = {}) {
+export async function start(
+  t: TestContext,
+  { dir, env = {} }: { dir?: string; env?: Record<string, string | undefined> } = {},
+) {
   const restarted = dir !== undefined
   const dataDir = dir ?? (await mkdtemp(join(tmpdir(), 'speaker-test-')))
-  if (!restarted) {
-    await copyFile(new URL('../config.example.json', import.meta.url), join(dataDir, 'config.json'))
-  }
   const seen: { url?: string; headers: Record<string, unknown> }[] = []
   const upstream = createServer((req, res) => {
     seen.push({ url: req.url, headers: req.headers })
@@ -74,10 +74,12 @@ export async function start(t: TestContext, { dir, env = {} }: { dir?: string; e
   await once(upstream, 'listening')
   const upstreamUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`
   const proxyPort = await freePort()
+  const port = await freePort()
   const app = await createApp(
     readConfig({
       DATA_DIR: dataDir,
       PUBLIC_URL: 'http://localhost',
+      PORT: String(port),
       PROXY_PORT: String(proxyPort),
       SSH_PORT: String(await freePort()),
       ...env,
@@ -85,7 +87,7 @@ export async function start(t: TestContext, { dir, env = {} }: { dir?: string; e
   )
   const server = serve({
     fetch: app.fetch,
-    port: 0,
+    port,
     hostname: '127.0.0.1',
     websocket: { server: new WebSocketServer({ noServer: true }) },
   }) as Server
@@ -93,7 +95,7 @@ export async function start(t: TestContext, { dir, env = {} }: { dir?: string; e
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   t.after(async () => {
     await app.stop()
-    for (const s of [app.proxy, server, upstream]) {
+    for (const s of [server, upstream]) {
       s.closeAllConnections()
       s.close()
     }
@@ -133,7 +135,7 @@ export async function start(t: TestContext, { dir, env = {} }: { dir?: string; e
   }
   const cards = async () => ((await api('/pending')) as { pending: Card[] }).pending
   const grants = async () => ((await api('/active')) as { grants: ActiveGrant[] }).grants
-  // Taps Approve (all items the card shows, or only `only`, with optional inline narrowing) or Deny on a card.
+  // Taps Approve for the chosen items, or Deny for the whole card.
   const decide = async (
     id: string,
     decision: 'approve' | 'deny',
@@ -181,7 +183,7 @@ export async function start(t: TestContext, { dir, env = {} }: { dir?: string; e
 
   // A direct agent: enrols with its token's hash, asks, and calls through the proxy.
   const enrol = async (name = 'agent', headers: Record<string, string> = {}, extra: object = {}) => {
-    const secret = `${name}-${randomUUID()}`
+    const secret = randomUUID()
     const bearer = { authorization: `Bearer ${secret}`, 'content-type': 'application/json' }
     const enrolled = await call(
       '/_speaker/agents',

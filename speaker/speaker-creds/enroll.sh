@@ -21,16 +21,17 @@ fi
 printf %s "$t" > "$d/token"
 printf 'Authorization: Bearer %s\n' "$t" > "$d/header"
 chmod 600 "$d/token" "$d/header"
-curl -fsSL -o "$d/ca.pem" "$SPEAKER_URL/_speaker/proxy/ca.pem"
-{
-  for ca in /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem; do
-    [ -r "$ca" ] && { cat "$ca"; break; }
-  done
-  cat "$d/ca.pem"
-} > "$d/ca-bundle.pem"
-chmod 600 "$d/ca.pem" "$d/ca-bundle.pem"
 proxy_default='$SPEAKER_PROXY_DEFAULT'
-cat > "$d/with-proxy" <<EOF
+if [ -n "$proxy_default" ]; then
+  curl -fsSL -o "$d/ca.pem" "$SPEAKER_URL/_speaker/proxy/ca.pem"
+  {
+    for ca in /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem; do
+      [ -r "$ca" ] && { cat "$ca"; break; }
+    done
+    cat "$d/ca.pem"
+  } > "$d/ca-bundle.pem"
+  chmod 600 "$d/ca.pem" "$d/ca-bundle.pem"
+  cat > "$d/with-proxy" <<EOF
 #!/bin/sh
 # Usage: ~/.local/state/speaker/with-proxy ENV=<placeholder> <command> ...
 d="\${XDG_STATE_HOME:-\$HOME/.local/state}/speaker"
@@ -38,7 +39,11 @@ export HTTPS_PROXY="http://agent:\$(cat "\$d/token")@\${SPEAKER_PROXY_HOST:-$pro
 export SSL_CERT_FILE="\$d/ca-bundle.pem" GIT_SSL_CAINFO="\$d/ca-bundle.pem" NODE_EXTRA_CA_CERTS="\$d/ca.pem"
 exec env "\$@"
 EOF
-chmod 700 "$d/with-proxy"
+  chmod 700 "$d/with-proxy"
+else
+  rm -f "$d/with-proxy" "$d/ca.pem" "$d/ca-bundle.pem"
+fi
 cat "$resp"
-echo; echo "Header file: $d/header (call with curl -H @$d/header); proxy wrapper: $d/with-proxy"
+echo; echo "Header file: $d/header (call with curl -H @$d/header)"
+if [ -n "$proxy_default" ]; then echo "Proxy wrapper: $d/with-proxy"; fi
 echo; curl -sS -H @"$d/header" "$SPEAKER_URL/_speaker/catalog?format=text"

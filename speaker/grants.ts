@@ -93,61 +93,39 @@ export const grantInputSchema: z.ZodType<GrantInput> = z.union([
     .catchall(z.unknown()),
 ])
 
-const isAtom = (value: string) => atomRe.test(value) && value !== '.' && value !== '..'
+const atom = z.string().refine((value) => atomRe.test(value) && value !== '.' && value !== '..', 'Invalid atom')
+const list = (item: z.ZodType<string>) => z.array(item).min(1).max(32)
+const includeItem = z
+  .string()
+  .regex(setItemRe)
+  .refine((value) => !value.startsWith('/') && value !== '.' && !value.split('/').includes('..'), 'Invalid set entry')
+const argv = list(
+  z
+    .string()
+    .max(256)
+    .refine((value) => !value.includes('\0'), 'Argument contains NUL'),
+).refine((values) => values[0] !== '', 'The first argument cannot be empty')
 
-export function validateParam(spec: ParamSpec, value: unknown): string | string[] {
+function paramSchema(spec: ParamSpec): z.ZodType<string | string[]> {
   switch (spec.type) {
-    case 'atom': {
-      if (typeof value !== 'string' || !isAtom(value))
-        throw new Error('Expected a non-empty atom without /, *, or spaces')
-      return value
-    }
-    case 'slug': {
-      if (typeof value !== 'string') throw new Error('Expected a slash-separated slug')
-      const norm = value.replace(/^\/+|\/+$/g, '')
-      if (!norm || norm.length > 512) throw new Error('Expected a non-empty slug')
-      const segs = norm.split('/')
-      if (!segs.every(isAtom)) throw new Error('Slug contains an invalid segment')
-      if (spec.minSegments !== undefined && segs.length < spec.minSegments)
-        throw new Error(`Slug must have at least ${spec.minSegments} segments`)
-      return norm
-    }
-    case 'host': {
-      if (typeof value !== 'string') throw new Error('Expected a hostname or *.domain.tld pattern')
-      const norm = value.trim().toLowerCase()
-      const parsed = hostPatternSchema.safeParse(norm)
-      if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? 'Invalid host pattern')
-      return norm
-    }
-    case 'set': {
-      if (!Array.isArray(value) || value.length === 0 || value.length > 32)
-        throw new Error('Expected a non-empty list of up to 32 entries')
-      for (const entry of value) {
-        if (typeof entry !== 'string') throw new Error('Set entries must be strings')
-        if (spec.mode === 'exclude') {
-          const parsed = globSchema.safeParse(entry)
-          if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? 'Invalid exclude glob')
-        } else if (
-          !setItemRe.test(entry) ||
-          entry.startsWith('/') ||
-          entry === '.' ||
-          entry.split('/').includes('..')
-        ) {
-          throw new Error(`Invalid set entry "${entry}"`)
-        }
-      }
-      return [...new Set(value as string[])]
-    }
-    case 'argv': {
-      if (!Array.isArray(value) || value.length === 0 || value.length > 32)
-        throw new Error('Expected a non-empty argv array of up to 32 arguments')
-      for (let i = 0; i < value.length; i++) {
-        const arg = value[i]
-        if (typeof arg !== 'string' || (i === 0 && arg.length === 0) || arg.length > 256 || arg.includes('\0'))
-          throw new Error('Each argv element must be a string up to 256 characters without NUL')
-      }
-      return [...(value as string[])]
-    }
+    case 'atom':
+      return atom
+    case 'slug':
+      return z
+        .string()
+        .transform((value) => value.replace(/^\/+|\/+$/g, ''))
+        .pipe(z.string().min(1).max(512))
+        .refine(
+          (value) => value.split('/').every((part) => atom.safeParse(part).success),
+          'Slug contains an invalid segment',
+        )
+        .refine((value) => value.split('/').length >= (spec.minSegments ?? 1), 'Slug has too few segments')
+    case 'host':
+      return z.string().trim().toLowerCase().pipe(hostPatternSchema)
+    case 'set':
+      return list(spec.mode === 'exclude' ? globSchema : includeItem).transform((values) => [...new Set(values)])
+    case 'argv':
+      return argv
   }
 }
 
@@ -189,25 +167,26 @@ function buildGrant(
   rawParams: Record<string, unknown>,
   max?: number,
 ): GrantSpec {
-  const compiled = compiledMap[resource]
+  const compiled = Object.hasOwn(compiledMap, resource) ? compiledMap[resource] : undefined
   if (!compiled) throw new Error(`Unknown resource "${resource}"`)
   if (!compiled.actions.includes(action))
     throw new Error(`Unknown action "${action}" for "${resource}" (valid: ${compiled.actions.join(', ')})`)
   if (max !== undefined && (!Number.isInteger(max) || max <= 0)) throw new Error('max must be a positive integer')
-  const validKeys = Object.keys(compiled.params)
-  const params: Record<string, string | string[]> = {}
-  for (const [key, raw] of Object.entries(rawParams)) {
-    if (raw === undefined) continue
-    if (!Object.hasOwn(compiled.params, key))
-      throw new Error(
-        `Unknown parameter "${key}" for "${resource}"${validKeys.length ? ` (valid: ${validKeys.join(', ')})` : ' (takes no parameters)'}`,
-      )
-    params[key] = validateParam(compiled.params[key], raw)
+  const shape = Object.fromEntries(
+    Object.entries(compiled.params).map(([name, spec]) => {
+      const schema = paramSchema(spec)
+      return [name, spec.required ? schema : schema.optional()]
+    }),
+  )
+  const parsed = z.strictObject(shape).safeParse(rawParams)
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]
+    const field = issue.path.join('.')
+    throw new Error(`Invalid parameters for "${resource}.${action}"${field ? ` (${field})` : ''}: ${issue.message}`)
   }
-  for (const [name, spec] of Object.entries(compiled.params)) {
-    if (spec.required && params[name] === undefined)
-      throw new Error(`Missing required parameter "${name}" for "${resource}.${action}"`)
-  }
+  const params = Object.fromEntries(
+    Object.entries(parsed.data).filter((entry): entry is [string, string | string[]] => entry[1] !== undefined),
+  )
   return { resource, action, params, ...(max !== undefined ? { max } : {}) }
 }
 

@@ -189,7 +189,7 @@ export function createBrowser(env: Env) {
   }
 
   function routes(admin: Hono, fields: (c: Context) => Promise<Record<string, unknown>>) {
-    const back = '/admin?section=services#setup-browsers'
+    const back = '/admin/setup#setup-resources'
     admin.post('/browser/:site/open', async (c) => {
       const { life } = z.object({ life: z.enum(['1h', '8h', '1d']) }).parse(await fields(c))
       await open(c.req.param('site'), lifetimes[life])

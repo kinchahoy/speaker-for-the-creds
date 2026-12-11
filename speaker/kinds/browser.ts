@@ -1,5 +1,12 @@
+import type { Hono } from 'hono'
+import { agentError, invalid } from '../core.ts'
+import type { Env } from '../core.ts'
+import { browserCommandSchema, browserUsage } from '../browser.ts'
+import type { GrantSpec } from './types.ts'
+import type { AgentRouteContext } from './agent-routes.ts'
 import { z } from 'zod'
 import { coversAny, hostPatternSchema, urlSchema } from '../grants.ts'
+import { say } from '../messages.ts'
 import type { ResourceKind } from './types.ts'
 
 export const browserConfigSchema = z
@@ -19,6 +26,7 @@ export const browserKind: ResourceKind<BrowserConfig> = {
   kind: 'browser',
   title: 'Logged-in browser',
   where: 'speaker',
+  agentRoutes: registerBrowserRoutes,
   configSchema: browserConfigSchema,
   compile(id, cfg) {
     return {
@@ -27,15 +35,67 @@ export const browserKind: ResourceKind<BrowserConfig> = {
       title: cfg.title ?? id,
       listed: true,
       where: 'speaker',
+      isPrivate: true,
       actions: ['use'],
       params: {},
       admission: () => ({ to: 'ask' }),
       describe: () => ({
         summary: `${cfg.startUrl} (${cfg.domains.join(', ')})`,
         reach: cfg.domains,
-        doors: ['live-browser-session'],
         risk: 'browser',
+        tier: 'notable',
+      }),
+      catalogUsage: (_agent, _grants, base) => ({
+        url: `${base}/_speaker/browser/${id}`,
+        use: say('browser_use', { base, site: id }),
       }),
     }
   },
+}
+
+function registerBrowserRoutes(app: Hono<Env>, { core, agentCaller, selfName, requestInline }: AgentRouteContext) {
+  app.post('/_speaker/browser/:id', async (c) => {
+    const agent = agentCaller(c)
+    const id = c.req.param('id')
+    const compiled = core.compiled.get(id)
+    if (compiled?.kind !== 'browser')
+      return agentError(c, 404, 'not_found', say('no_browser_site', { site: id }), { next: say('catalog_hint') })
+    const { args } = browserCommandSchema.parse(await c.req.json())
+    const wrong = core.browser.check(id, args)
+    if (wrong)
+      throw invalid(
+        wrong,
+        browserUsage,
+        400,
+        ['click', 'fill', 'type'].includes(args[0]) ? say('browser_refs_next') : undefined,
+      )
+    const spec: GrantSpec = { resource: id, action: 'use', params: {} }
+    const held = core.engine.coveringGrant(agent.id, spec)
+    const gated = held
+      ? { grant: held }
+      : await requestInline(c, agent, spec, compiled, `browser ${id}`, `browser ${id} ${args[0]}`)
+    if (gated instanceof Response) return gated
+    if (gated.grant.remaining !== undefined && gated.grant.remaining <= 0)
+      return agentError(c, 403, 'denied', say('scope_max', { max: gated.grant.grant.max ?? 0 }))
+    if (!core.browser.ready)
+      return agentError(c, 503, 'upstream_unavailable', say('browser_not_set_up'), {
+        tell_user: say('browser_not_set_up_tell'),
+      })
+    if (!core.browser.live(id))
+      return agentError(c, 409, 'conflict', say('browser_closed', { site: id }), {
+        next: say('browser_closed_next'),
+        tell_user: say('browser_closed_tell', { site: id, base: core.baseOf(c) }),
+      })
+    const result = await core.browser.run(['--session', id, ...args], args[0] === 'screenshot')
+    core.browser.touch(id)
+    if (gated.grant.remaining !== undefined) gated.grant.remaining--
+    core.useOf(gated.grant)
+    core.useOf(agent)
+    core.audit('browser_command', { agent: agent.id, as: selfName(c), site: id, command: args[0], ok: result.ok })
+    if (!result.ok) return agentError(c, 422, 'invalid', String(result.error), { next: say('browser_failed_next') })
+    if (result.png) return c.body(Buffer.from(result.png, 'base64'), 200, { 'content-type': 'image/png' })
+    const data = result.data ?? {}
+    const text = [data.snapshot, data.text, data.url, data.title].find((value) => typeof value === 'string')
+    return c.text(text ?? say('browser_ok', { command: args[0] }))
+  })
 }

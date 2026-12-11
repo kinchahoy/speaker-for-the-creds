@@ -116,4 +116,8 @@ export const hostKind = singleton({
   actions: ['approve'],
   params: { id: { type: 'atom', required: true } },
   paramKey: 'id',
+  describe: (grant) => {
+    const label = `host:${String(grant.params.id ?? '')}`
+    return { summary: label, reach: [label], tier: 'sensitive' }
+  },
 })

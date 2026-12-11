@@ -46,7 +46,6 @@ export type ModelSwitchState = {
   inferencing?: boolean;
   busy?: boolean;
   busyReason?: string;
-  idleMs?: number;
   models: LocalModelStatus[];
 };
 

@@ -17,51 +17,18 @@ import {
   newPasswordSchema,
   type View,
 } from './core.ts'
-import type { CardItem } from './engine.ts'
-import { formatScopeLabel, validateParam } from './grants.ts'
-import type { GrantInput, GrantSpec, ParamSpec } from './kinds/types.ts'
+import { formatScopeLabel } from './grants.ts'
+import { mountOAuthCallback } from './kinds/http-auth/oauth2.ts'
+import type { GrantInput } from './kinds/types.ts'
 import { pushSubscriptionSchema } from './push.ts'
 import { WrongPassword } from './store.ts'
-import { agents, browserPage, icons, layout, log, setPasswordPage, setup, signInPage } from './ui.ts'
+import { agents, browserPage, chipLabel, icons, layout, log, setPasswordPage, setup, signInPage } from './ui.ts'
 
 const textLines = (text = '') =>
   text
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
-
-const chipLabel = (grant: GrantSpec) =>
-  grant.resource === 'site' && typeof grant.params.host === 'string'
-    ? grant.params.host.replace(/^\*\./, '')
-    : ['ext', 'mcp', 'host'].includes(grant.resource) && typeof grant.params.id === 'string'
-      ? grant.params.id
-      : grant.resource
-
-const fmtVal = (v: string | string[] | undefined) => (v === undefined ? 'ANY' : Array.isArray(v) ? v.join(', ') : v)
-
-const cardDiff = (item: CardItem) => {
-  const parts = [
-    ...(item.escalates ? [`action: ${item.escalates.fromAction} -> ${item.escalates.toAction}`] : []),
-    ...item.params.filter((p) => p.was !== undefined).map((p) => `${p.name}: ${fmtVal(p.was)} -> ${fmtVal(p.value)}`),
-  ]
-  return parts.length ? parts.join('; ') : undefined
-}
-
-const parseNarrowValue = (type: ParamSpec['type'], raw: string): string | string[] => {
-  if (type === 'set') return raw.split(/[\s,]+/).filter(Boolean)
-  if (type === 'argv') {
-    if (raw.startsWith('[') && raw.endsWith(']')) {
-      try {
-        const parsed = JSON.parse(raw) as unknown
-        if (Array.isArray(parsed)) return parsed.map(String)
-      } catch {
-        // Fall through to whitespace splitting.
-      }
-    }
-    return raw.split(/\s+/).filter(Boolean)
-  }
-  return raw
-}
 
 const parseGroupLine = (line: string): GrantInput => {
   if (!line.startsWith('{')) return line
@@ -209,6 +176,11 @@ self.addEventListener('notificationclick', (e) => {
     core.audit('owner_signed_in')
     return true
   }
+  const requestedCard = (c: Context) =>
+    z
+      .string()
+      .regex(/^[0-9a-f]{32}$/)
+      .safeParse(c.req.query('request')).data
   const authPage = (c: Context, error?: string, status: 200 | 400 | 401 = 200) => {
     // Plain HTTP from another machine sends the password in clear. A page opened at localhost stays on this machine
     // even when speaker's container sees Docker's gateway as the source (a warning only; nothing is enforced here).
@@ -217,10 +189,9 @@ self.addEventListener('notificationclick', (e) => {
       !/^(127\.|::1$)/.test(core.sourceOf(c)) &&
       !/^(localhost|127\.[\d.]+|\[::1\])$/.test(new URL(core.baseOf(c)).hostname)
     const moved = core.baseOf(c) === publicOrigin ? undefined : core.config.PUBLIC_URL
-    return c.html(
-      core.vault.state !== 'unset' ? signInPage(exposed, moved, error) : setPasswordPage(exposed, moved, error),
-      status,
-    )
+    const request = requestedCard(c)
+    const page = core.vault.state === 'unset' ? setPasswordPage : signInPage
+    return c.html(page(exposed, moved, error, request), status)
   }
   const startSession = (c: Context) => {
     setCookie(c, sessionCookie, newSession(), {
@@ -230,7 +201,8 @@ self.addEventListener('notificationclick', (e) => {
       path: '/admin',
       maxAge: sessionLife / 1000,
     })
-    return c.redirect('/admin', 303)
+    const request = requestedCard(c)
+    return c.redirect(request ? `/admin#request-${request}` : '/admin', 303)
   }
   admin.post('/setup', signInLimit, async (c) => {
     const input = newPasswordSchema.safeParse(await c.req.parseBody())
@@ -278,24 +250,7 @@ self.addEventListener('notificationclick', (e) => {
     c.json({
       pending: core.engine.cards().map((card) => ({
         ...card,
-        items: card.items.map((item) => {
-          const diff = cardDiff(item)
-          return {
-            ...item,
-            label: chipLabel(item.grant),
-            ...(diff
-              ? {
-                  diff,
-                  warning:
-                    item.warning === 'wider than held'
-                      ? `wider than held (${diff})`
-                      : item.warning
-                        ? `${item.warning} (${diff})`
-                        : diff,
-                }
-              : {}),
-          }
-        }),
+        items: card.items.map((item) => ({ ...item, label: chipLabel(item.grant) })),
       })),
     }),
   )
@@ -311,10 +266,9 @@ self.addEventListener('notificationclick', (e) => {
           kind: g.kind,
           subject: g.subject,
           who: core.engine.whoOf(g),
-          item: g.item,
+          item: g.key,
           grant: g.grant,
           label: chipLabel(g.grant),
-          readOnly: (g.kind === 'http' || g.kind === 'folder') && g.grant.action === 'read',
           ...(scopeLabel ? { scopeLabel } : {}),
           params: res
             ? Object.entries(res.params).map(([name, spec]) => ({
@@ -341,8 +295,7 @@ self.addEventListener('notificationclick', (e) => {
     items: string[],
     shown: string[],
     duration: z.infer<typeof decisionSchema.shape.duration> = '2h',
-    overrides?: Map<string, GrantSpec>,
-  ) => core.engine.decide(id, items, shown, duration, overrides)
+  ) => core.engine.decide(id, items, shown, duration)
   admin.post('/api/requests/:id/approve', async (c) => {
     const { duration } = decisionSchema.pick({ duration: true }).parse(await c.req.json())
     const items = pendingOf(c.req.param('id'))
@@ -371,6 +324,7 @@ self.addEventListener('notificationclick', (e) => {
     })
   }
   admin.all('/api/*', (c) => apiError(c, 404, 'No such owner API route'))
+  mountOAuthCallback(admin, core.kindEnv, (session) => current(session) && !apiTokens.has(session))
   admin.use('*', async (c, next) => {
     if (signedIn(c)) return await next()
     if (c.req.method !== 'GET') return c.text('Sign in at /admin', 401)
@@ -412,35 +366,33 @@ self.addEventListener('notificationclick', (e) => {
       ),
     )
   })
-  const panel = (view: View) => agents(view, core.groups, new Set(core.connections.keys()), core.resources())
+  const panel = (view: View) => agents(view, core.groups, core.hostLink.online(), core.compiledResources())
   admin.get('/', (c) => {
-    const section = c.req.query('section') ?? 'agents'
-    const nonce = c.get('secureHeadersNonce')
-    if (section === 'services' || section === 'groups' || section === 'resources' || section === 'setup') {
-      const resources = core.resources()
-      const data = {
-        resources,
-        compiled: core.compiledResources(),
-        kinds: core.kinds,
-        presets: core.presets,
-        secretsOf: core.secretsOf,
-        groups: core.groups,
-        ssh: core.jump.setup(c.req.query('sshNote')),
-        live: Object.fromEntries(
-          Object.entries(resources)
-            .filter(([, r]) => r.kind === 'browser')
-            .flatMap(([site]) => {
-              const until = core.browser.until(site)
-              return until ? [[site, until]] : []
-            }),
-        ),
-        brokerReady: core.browser.ready,
-        error: c.req.query('error'),
-      }
-      return c.html(layout(nonce, 'services', setup(data), core.engine.cards().length))
-    }
     const view = core.view()
-    return c.html(layout(nonce, 'agents', panel(view), view.cards.length))
+    return c.html(layout(c.get('secureHeadersNonce'), 'agents', panel(view), view.cards.length))
+  })
+  admin.get('/setup', (c) => {
+    const resources = core.resources()
+    const data = {
+      resources,
+      compiled: core.compiledResources(),
+      kinds: core.kinds,
+      presets: core.presets,
+      secretsOf: core.secretsOf,
+      groups: core.groups,
+      ssh: core.jump.setup(c.req.query('sshNote')),
+      live: Object.fromEntries(
+        Object.entries(resources)
+          .filter(([, r]) => r.kind === 'browser')
+          .flatMap(([site]) => {
+            const until = core.browser.until(site)
+            return until ? [[site, until]] : []
+          }),
+      ),
+      brokerReady: core.browser.ready,
+      error: c.req.query('error'),
+    }
+    return c.html(layout(c.get('secureHeadersNonce'), 'setup', setup(data), core.engine.cards().length))
   })
   admin.get('/events', events)
   admin.get('/push/key', async (c) =>
@@ -464,9 +416,8 @@ self.addEventListener('notificationclick', (e) => {
   })
   admin.get('/panel/agents', (c) => c.html(panel(core.view())))
   const save = (back: string, fn: (c: Context) => Promise<Response | void>) => async (c: Context) => {
-    const [section, hash] = back.split('#')
     try {
-      return (await fn(c)) ?? c.redirect(`/admin?section=${section}${hash ? `#${hash}` : ''}`, 303)
+      return (await fn(c)) ?? c.redirect(`/admin/setup#${back}`, 303)
     } catch (err) {
       const msg =
         err instanceof z.ZodError
@@ -475,7 +426,7 @@ self.addEventListener('notificationclick', (e) => {
             ? err.message
             : undefined
       if (!msg) throw err
-      return c.redirect(`/admin?section=${section}&error=${encodeURIComponent(msg)}${hash ? `#${hash}` : ''}`, 303)
+      return c.redirect(`/admin/setup?error=${encodeURIComponent(msg)}#${back}`, 303)
     }
   }
   const asBadRequest = async <T>(fn: () => Promise<T> | T): Promise<T> => {
@@ -488,7 +439,7 @@ self.addEventListener('notificationclick', (e) => {
   }
   admin.post(
     '/resources/save',
-    save('services#setup-resources', async (c) => {
+    save('setup-resources', async (c) => {
       const form = await fields(c)
       const id = idSchema.parse(form.id)
       let parsed: unknown
@@ -513,7 +464,7 @@ self.addEventListener('notificationclick', (e) => {
   )
   admin.post(
     '/resources/delete',
-    save('services#setup-resources', async (c) => {
+    save('setup-resources', async (c) => {
       const id = idSchema.parse((await fields(c)).id)
       await asBadRequest(() => core.deleteResource(id))
     }),
@@ -521,12 +472,12 @@ self.addEventListener('notificationclick', (e) => {
   admin.get('/browser/:site', (c) => {
     const site = c.req.param('site'),
       until = core.browser.until(site)
-    if (!until) return c.redirect('/admin?section=services#setup-browsers', 303)
+    if (!until) return c.redirect('/admin/setup#setup-resources', 303)
     return c.html(browserPage(c.get('secureHeadersNonce'), site, until))
   })
   admin.post(
     '/password',
-    save('services#setup-password', async (c) => {
+    save('setup-password', async (c) => {
       const { current, ...next } = z
         .object({ current: z.string() })
         .and(newPasswordSchema)
@@ -547,7 +498,7 @@ self.addEventListener('notificationclick', (e) => {
   )
   admin.post(
     '/groups/save',
-    save('groups#groups', async (c) => {
+    save('groups', async (c) => {
       const form = await fields(c)
       const id = idSchema.parse(form.id)
       const description = groupDescriptionSchema.parse(form.description ?? '')
@@ -568,7 +519,7 @@ self.addEventListener('notificationclick', (e) => {
     delete core.groups[id]
     await core.saveConfig()
     core.audit('group_deleted', { group: id })
-    return c.redirect('/admin?section=groups#groups', 303)
+    return c.redirect('/admin/setup#groups', 303)
   })
   const hostById = (id: string) => {
     const host = core.hosts.get(id)
@@ -593,53 +544,15 @@ self.addEventListener('notificationclick', (e) => {
     core.endAgent(c.req.param('id'))
     return redirect(c)
   })
-  const parseNarrowOverrides = (form: Record<string, unknown>, reqId: string, approved: string[]) => {
-    const req = core.engine.requests.get(reqId)
-    if (!req) return undefined
-    const compiled = core.compiledResources()
-    const byKey = new Map<string, GrantSpec>()
-    for (const aid of req.approvals) {
-      const a = core.engine.approvals.get(aid)
-      if (a && a.state === 'pending' && approved.includes(a.key)) byKey.set(a.key, a.grant)
-    }
-    const perKey = new Map<string, Record<string, string>>()
-    for (const [field, val] of Object.entries(form)) {
-      if (!field.startsWith('narrow.')) continue
-      const rest = field.slice('narrow.'.length)
-      const dot = rest.lastIndexOf('.')
-      if (dot <= 0) continue
-      const [key, param] = [rest.slice(0, dot), rest.slice(dot + 1)]
-      const raw = Array.isArray(val) ? val[0] : val
-      if (typeof raw !== 'string' || !raw.trim()) continue
-      const entries = perKey.get(key) ?? {}
-      entries[param] = raw.trim()
-      perKey.set(key, entries)
-    }
-    if (!perKey.size) return undefined
-    const overrides = new Map<string, GrantSpec>()
-    for (const [key, fieldsMap] of perKey) {
-      const baseGrant = byKey.get(key)
-      if (!baseGrant) continue
-      const res = compiled[baseGrant.resource]
-      const nextParams = { ...baseGrant.params }
-      for (const [param, raw] of Object.entries(fieldsMap)) {
-        const spec = res?.params[param]
-        if (!spec) throw new HTTPException(400, { message: `Unknown parameter "${param}" for "${baseGrant.resource}"` })
-        try {
-          nextParams[param] = validateParam(spec, parseNarrowValue(spec.type, raw))
-        } catch (err) {
-          throw new HTTPException(400, { message: (err as Error).message })
-        }
-      }
-      overrides.set(key, { ...baseGrant, params: nextParams })
-    }
-    return overrides.size ? overrides : undefined
-  }
   admin.post('/requests/:id/approve', async (c) => {
     const form = await fields(c)
     const { duration, items, shown } = decisionSchema.parse(form)
-    const overrides = parseNarrowOverrides(form, c.req.param('id'), items)
-    await decide(c.req.param('id'), items, shown, duration, overrides)
+    try {
+      await decide(c.req.param('id'), items, shown, duration)
+    } catch (error) {
+      if (error instanceof HTTPException && error.status === 502) return c.text(error.message, 502)
+      throw error
+    }
     return redirect(c)
   })
   admin.post('/requests/:id/deny', async (c) => {

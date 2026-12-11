@@ -1,3 +1,8 @@
+import type { Hono } from 'hono'
+import { agentError } from '../core.ts'
+import type { Env } from '../core.ts'
+import { say } from '../messages.ts'
+import type { AgentRouteContext } from './agent-routes.ts'
 import { z } from 'zod'
 import type { ResourceKind } from './types.ts'
 
@@ -12,6 +17,7 @@ export const secretKind: ResourceKind<SecretConfig> = {
   kind: 'secret',
   title: 'Released secret',
   where: 'speaker',
+  agentRoutes: registerSecretRoutes,
   configSchema: secretConfigSchema,
   secretsSchema: z.object({
     value: z
@@ -19,6 +25,7 @@ export const secretKind: ResourceKind<SecretConfig> = {
       .min(1)
       .regex(/^[^\r\n]+$/, 'A secret value must be a single line'),
   }),
+  secretFieldRules: { '*': ['value'] },
   compile(id, cfg) {
     return {
       id,
@@ -26,6 +33,7 @@ export const secretKind: ResourceKind<SecretConfig> = {
       title: cfg.title ?? id,
       listed: true,
       where: 'speaker',
+      isPrivate: true,
       actions: ['read'],
       params: {},
       admission: (_action, env) =>
@@ -33,9 +41,31 @@ export const secretKind: ResourceKind<SecretConfig> = {
       describe: () => ({
         summary: `GET /_speaker/secrets/${id}`,
         reach: ['released'],
-        doors: ['raw-secret-released'],
         risk: 'secret',
+        tier: 'sensitive',
       }),
+      catalogUsage: (_agent, _grants, base) => ({ url: `${base}/_speaker/secrets/${id}` }),
     }
   },
+}
+
+function registerSecretRoutes(app: Hono<Env>, { core, agentCaller, selfName }: AgentRouteContext) {
+  app.get('/_speaker/secrets/:id', (c) => {
+    const agent = agentCaller(c)
+    const id = c.req.param('id')
+    const compiled = core.compiled.get(id)
+    const value = core.secretsOf(id).value
+    if (compiled?.kind !== 'secret' || !value)
+      return agentError(c, 404, 'not_found', say('unknown_route'), { next: say('secrets_next') })
+    const grant = core.engine.coveringGrant(agent.id, { resource: id, action: 'read', params: {} })
+    if (!grant)
+      return agentError(c, 403, 'denied', say('secret_not_granted', { name: id }), { next: say('catalog_hint') })
+    if (grant.remaining !== undefined && grant.remaining <= 0)
+      return agentError(c, 403, 'denied', say('scope_max', { max: grant.grant.max ?? 0 }))
+    if (grant.remaining !== undefined) grant.remaining--
+    core.useOf(grant)
+    core.useOf(agent)
+    core.audit('secret_released', { agent: agent.id, as: selfName(c), secret: id })
+    return c.text(value, 200, { 'cache-control': 'no-store' })
+  })
 }
