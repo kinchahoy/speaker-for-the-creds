@@ -123,6 +123,8 @@ _AI-drafted_
   - Chromium runs as its own OS user behind `browser-broker.ts` on `127.0.0.1` (`BROWSER_BROKER_URL` and `BROWSER_BROKER_TOKEN` >= 32 chars). Docker starts it automatically; outside Docker, run `sudo -u <browser user> env BROWSER_BROKER_PORT=3100 BROWSER_BROKER_TOKEN=<token> AGENT_BROWSER_EXECUTABLE_PATH=<chromium> node browser-broker.ts` (note that any local process can reach Chromium's debug/stream ports without container isolation).
 - **Released secrets (`kind: "secret"`):** For plain single-line values that cannot be proxied (such as a guest Wi-Fi password). Action: `read`. After approval, the agent reads the value with `GET /_speaker/secrets/<id>` (audit event `secret_released`). That cannot be taken back once read. (CLI tokens with `hosts` + `env` are `http` resources, not `secret` resources.)
 
+The [browser-login design](browser-login-design.md) proposes a private sign-in step and an explicit handoff to the agent.
+
 ## Groups and tiers
 
 _AI-drafted_
