@@ -30,11 +30,9 @@ What this project hasn't solved yet:
 
 _AI-drafted (based on my evolving guidence)_
 
-Agents get real work done in proportion to what they can reach, and the same reach is what they can leak or misuse when a prompt goes sideways. **speaker** holds every real API key, token, SSH login and browser session in a vault unlocked only in memory; agents ask for access, the owner approves a card for a set time, and speaker inserts the real credential on the way out. **bottle** runs agents in throwaway micro-VMs with no network card, so speaker's grants are their only doors. Both enforce OS and network boundaries rather than prompt rules, which fail whenever an agent reads untrusted input. Agents need nothing installed: standard `curl`, `git`, `ssh`, `scp`, `sftp` and MCP clients work.
+**speaker** holds every real API key, token, SSH login and browser session in a vault unlocked only in memory; agents ask for access, the owner approves a card for a set time, and speaker inserts the real credential on the way out. **bottle** runs agents in throwaway micro-VMs with no network card, so speaker's grants are their only doors. Both enforce OS and network boundaries rather than prompt rules, which fail whenever an agent reads untrusted input. Agents need nothing installed: standard `curl`, `git`, `ssh`, `scp`, `sftp` and MCP clients work.
 
-The parts: [speaker](speaker/README.md) (keys, `/admin`, the proxies, grants, and its [security model](speaker/README.md#security-model-and-design)); [bottle](bottle/README.md) (the Pi coding agent in [microsandbox](https://github.com/superradcompany/microsandbox) micro-VMs); and an optional Herdr mod (`herdr/mods/speaker`) with the live inbox in the owner's terminal.
-
-Names follow where they appear: discovery surfaces (such as the `speaker-creds` skill) include `-creds` so harnesses do not mistake speaker for audio tools, while wire paths, headers and the in-VM `speaker` command stay short. Host docs say **bottle**, guest prompts say **disposable Linux VM** so the model knows its runtime, and the VM's grant tool is `request_capability` so smaller models do not confuse capability grants with HTTP requests.
+The parts: [speaker](speaker/README.md) (keys, `/admin`, the proxies, grants, and its [security model](speaker/README.md#security-model-and-design)); [bottle](bottle/README.md) (the Pi coding agent in [microsandbox](https://github.com/superradcompany/microsandbox) micro-VMs); and an optional Herdr mod (`herdr/mods/speaker`) with the live inbox in the owner's terminal. Unbuilt ideas are in [IDEAS.md](IDEAS.md).
 
 Known limit: speaker bounds *when* and *where* an agent may act, not *what* it does inside an active grant. Mixing untrusted web input with private reads or write access still leaves prompt injection and data exfiltration open; keep sensitive grants narrow, short and away from public web egress.
 
@@ -60,27 +58,13 @@ curl -s -H "$H" $SPEAKER_URL/demo/check            # open read: "credential":"ac
 curl -s -H "$H" -H 'Speaker-Reason: try a demo write' -H 'Speaker-Wait: 60' --max-time 70 -d '{}' $SPEAKER_URL/demo/note
 ```
 
-The write pauses and a card appears in `/admin`. Approve it and the call finishes; revoke the grant and the next write fails again. Any agent with `curl` does the same after reading `$SPEAKER_URL/`. Direct agents use standard HTTP with client-hashed `tokenHash` (or `enroll.sh`) rather than a custom CLI, so any POSIX shell, WASM, Python, JS, or PowerShell agent can call `$SPEAKER_URL/` directly with no setup.
+The write pauses and a card appears in `/admin`. Approve it and the call finishes; revoke the grant and the next write fails again. Any agent with `curl` does the same after reading `$SPEAKER_URL/`.
 
-## What works today
+## Status
 
 _AI-drafted_
 
-| Outcome | State | Notes |
-| --- | --- | --- |
-| Approve, deny, extend, or revoke access in real time | Done | `/admin` shows the access requested, its scope, and duration. The owner can approve selected items. |
-| Approve from a phone | Done | `/admin` installs as an iOS Home Screen PWA with Web Push alerts. |
-| See requests in Herdr | Done | The Herdr mod shows requests and access counts, opens the matching web card, and launches or attaches to agents. |
-| Start a sandboxed agent from a template | Done | `sealed`, `builder`, `trusted`, `cron`; one card. |
-| Use an API or MCP server without seeing its key | Done | `<resource>.read` and `<resource>.write` (or scoped JSON grants with `max` call budgets); supports static keys, `oauth2` (discovery + BYO), and `github_app`. |
-| Use a CLI token (such as GitHub or GitLab) without seeing it | Done | `http` resources with `hosts` + `env` swap a per-grant placeholder for the real token through speaker's proxy (`with-proxy` directly, or `bottle` `proxyHosts`), only for allowed hosts and routes. |
-| Run SSH commands or mount a folder, scoped and revocable | Done | Through speaker's SSH/SFTP jump server: `ssh` `argv` allowlists and `folder` `subpath` + `exclude` globs. |
-| Use a website the owner logged in to by hand | Done | Headless Chromium as a separate OS user, allowlisted commands. |
-| Ask for more access mid-task | Done | `POST /_speaker/requests` or inline HTTP calls with `Speaker-Reason` + `Speaker-Wait`. |
-| Cap what an agent can spend | Partial | Model-request (`maxModelRequests`), model-token (`maxModelTokens`), runtime limits, and per-grant `max` call budgets; no dollar budget yet. |
-| Review what an agent did | Partial | Activity log and per-agent counts; no export yet. |
-
-Ready for supervised use on a private network, not yet for long unattended runs. Check real upstream URLs, TLS, private routing and the approval flow before relying on it.
+Ready for supervised use on a private network, not yet for long unattended runs. Check real upstream URLs, TLS, private routing and the approval flow before relying on it. Spending is capped by model requests, model tokens, run time and per-grant call budgets, not dollars; the activity log has no export.
 
 ## Getting started
 
@@ -168,13 +152,3 @@ _AI-drafted_
 | `mise run speaker` / `speaker:up` | Run speaker locally / in its hardened container |
 | `mise run bottle <command>` | `run`, `ls`, `attach`, `stop`, `templates`, `model`, `serve`, `down`, `register`, `build`; see [bottle's README](bottle/README.md#build-and-run) |
 | `mise run bottle:logs` | Follow bottle's log |
-
-## Future work
-
-_AI-drafted_
-
-- **Standing profiles and remembered hosts.** Keep `store.json` locked on reboot until the owner signs in once, then restore approved hosts and narrow recurring profiles from the decrypted vault.
-- **Token usage telemetry and dollar caps.** OpenTelemetry (`gen_ai.*`) reporting from bottle's model door (Langfuse, Phoenix, Grafana), complementing the existing `maxModelRequests` and `maxModelTokens` caps.
-- **Agent questions on the approval surface.** Mid-run questions from unattended agents (`ask_user_question` or checkpoints) through the same `/admin` inbox and Web Push as permission cards.
-- **Local shares without `sshd`.** A "local" SSH target where speaker serves a share on its own machine by running `sftp-server` itself behind the same per-operation filter, so a share on the speaker machine needs no `sshd`, key or target account. The target list would show each target's reach (its account, or "local: speaker's own access" and its mounts).
-- **Single-call approvals for high-risk writes.** Approving one concrete write or diff on the owner's card (rather than a time window) remains future work.

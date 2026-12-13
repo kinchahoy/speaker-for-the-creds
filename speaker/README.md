@@ -132,8 +132,6 @@ _AI-drafted_
   - Chromium runs as its own OS user behind `browser-broker.ts` on `127.0.0.1` (`BROWSER_BROKER_URL` and `BROWSER_BROKER_TOKEN` >= 32 chars). Docker starts it automatically; outside Docker, run `sudo -u <browser user> env BROWSER_BROKER_PORT=3100 BROWSER_BROKER_TOKEN=<token> AGENT_BROWSER_EXECUTABLE_PATH=<chromium> node browser-broker.ts` (note that any local process can reach Chromium's debug/stream ports without container isolation).
 - **Released secrets (`kind: "secret"`):** For plain single-line values that cannot be proxied (such as a guest Wi-Fi password). Action: `read`. After approval, the agent reads the value with `GET /_speaker/secrets/<id>` (audit event `secret_released`). That cannot be taken back once read. (CLI tokens with `hosts` + `env` are `http` resources, not `secret` resources.)
 
-The [browser-login design](browser-login-design.md) proposes a private sign-in step and an explicit handoff to the agent.
-
 ## Groups and tiers
 
 _AI-drafted_
@@ -147,7 +145,7 @@ _AI-drafted_
 
 Agents start at `$SPEAKER_URL/` (or `/_speaker/help`), served without a token as `speaker-creds/SKILL.md`. To install it as a skill in a harness (Claude Code shown), download the served copy with this speaker's address filled in: `mkdir -p ~/.claude/skills/speaker-creds && curl -s $SPEAKER_URL/_speaker/help > ~/.claude/skills/speaker-creds/SKILL.md`.
 
-Direct agents use standard HTTP/`curl` and client-hashed `tokenHash` rather than a custom CLI or server-minted bearer tokens, so any agent with a POSIX shell (`enroll.sh`) or SHA-256 in WASM, Python, JS, or PowerShell can enrol from `$SPEAKER_URL/` with zero install while keeping bearer tokens out of model transcripts.
+Direct agents use plain HTTP with a client-hashed `tokenHash` (`enroll.sh`, or SHA-256 in any language), not a custom CLI or server-minted tokens, which keeps bearer tokens out of model transcripts.
 
 ### Grant wire format
 
@@ -230,8 +228,3 @@ _AI-drafted_
 **Proxy boundary.** Speaker keeps each reverse-proxied request on the resource's origin and under its base path. Before adding the credential it strips caller credentials, cookies, proxy identity, hop-by-hop headers, and method-override headers. It streams replies, returns upstream redirects without following them, and redacts a `path` credential from replies and logs. It checks read/write, `policy`, `ambientRead`, and scope parameters on every call. Response bodies stream through without filtering.
 
 **Limits.** Speaker cannot stop an agent misusing access it was granted, and revocation cannot undo completed operations or reliably cancel a request already forwarded. Under `http` body/query conditions, speaker checks its own JSON/query parse and forwards the original bytes, so an upstream that interprets duplicate JSON keys, key case, or repeated query keys differently can see something else. On `folder` shares, a change by another process between SFTP check and operation could escape the share. An agent with its own upstream credentials or a local vault mount bypasses speaker; remove those routes if speaker must control all access. Hence short grants, least-privilege upstream tokens, limited target accounts, everything logged and one-click revoke.
-
-## Future work
-
-- **Standing template approvals:** letting the owner approve the next N identical launches of a bottle template on one card is deferred.
-- **Delegated subagent tokens:** `POST /_speaker/delegate` and `DELETE /_speaker/agents/self` for subagent token attenuation and linear call-budget refunding are parked until wired to `bottle`'s `pi-subagents` caller.

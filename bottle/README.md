@@ -160,16 +160,6 @@ The `pi` target is only the Pi tree: Pi and its extensions in one pnpm project (
 
 **In a container.** If you run bottle in a container of your own (none ships here), it needs no Docker: build the `pi` target as an image (`docker build --target pi -t bottle-pi guest`) and mount it into the bottle service with a compose `type: image` volume (`source: bottle-pi`, `target: /srv/bottle/pi`, read-only), then set `piRoot` to that target. The root-owned, world-readable tree is enough, since bottle only reads it. A Pi update is then a new `bottle-pi` image and a container restart; the system image is loaded into microsandbox only when it changes.
 
-## Future options
-
-_AI-drafted_
-
-**Standing launch approvals.** Approve the next N identical launches of a template (same host, items, and duration) from one card so repeated runs of a trusted template skip redundant cards, with remaining count and revocation under Hosts.
-
-**Full split of the guest.** Move uv and Python (1.1 GB), Chromium (0.7 GB), the mise tools (0.6 GB) and Pi into separate read-only mounts, leaving a base of about 1.3 GB, for much faster updates. Cost: agents could no longer `uv pip install` into the default venv, `mise use -g` or `npm -g` without a writable overlay.
-
-**A low-security bottle.** Agents in containers (Docker or Podman, optionally gVisor; or LXC/Incus) instead of micro-VMs: ordinary images and lighter agents, but bottle needs the Docker socket or a privileged helper (host-root-equivalent), agents share the host kernel, and the no-NIC egress design needs `--network none` with bind-mounted sockets. Not planned now.
-
 ## Models
 
 _AI-drafted_
