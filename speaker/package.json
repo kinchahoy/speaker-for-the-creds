@@ -11,6 +11,7 @@
     "agent-browser": "latest",
     "hono": "catalog:",
     "hono-rate-limiter": "latest",
+    "hookable": "^6.1.2",
     "htmx-ext-sse": "latest",
     "htmx.org": "latest",
     "idiomorph": "latest",

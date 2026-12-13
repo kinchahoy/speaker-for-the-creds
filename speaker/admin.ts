@@ -20,7 +20,6 @@ import {
 import { formatScopeLabel } from './grants.ts'
 import { mountOAuthCallback } from './kinds/http-auth/oauth2.ts'
 import type { GrantInput } from './kinds/types.ts'
-import { pushSubscriptionSchema } from './push.ts'
 import { WrongPassword } from './store.ts'
 import { agents, browserPage, chipLabel, icons, layout, log, setPasswordPage, setup, signInPage } from './ui.ts'
 
@@ -390,30 +389,12 @@ self.addEventListener('notificationclick', (e) => {
           }),
       ),
       brokerReady: core.browser.ready,
+      push: core.ownerConfig.features.push,
       error: c.req.query('error'),
     }
     return c.html(layout(c.get('secureHeadersNonce'), 'setup', setup(data), core.engine.cards().length))
   })
   admin.get('/events', events)
-  admin.get('/push/key', async (c) =>
-    c.json({ publicKey: await core.vapidPublicKey(), count: core.pushSubscriptionCount() }),
-  )
-  admin.post('/push/subscribe', async (c) => {
-    await core.addPushSubscription(pushSubscriptionSchema.parse(await c.req.json()))
-    core.audit('push_subscribed')
-    return c.body(null, 204)
-  })
-  admin.post('/push/unsubscribe', async (c) => {
-    const { endpoint } = z.object({ endpoint: z.url() }).parse(await c.req.json())
-    await core.removePushSubscription(endpoint)
-    core.audit('push_unsubscribed')
-    return c.body(null, 204)
-  })
-  admin.post('/push/test', async (c) => {
-    await core.sendTestPush()
-    core.audit('push_tested')
-    return c.body(null, 204)
-  })
   admin.get('/panel/agents', (c) => c.html(panel(core.view())))
   const save = (back: string, fn: (c: Context) => Promise<Response | void>) => async (c: Context) => {
     try {
@@ -560,8 +541,7 @@ self.addEventListener('notificationclick', (e) => {
     await decide(c.req.param('id'), [], shown)
     return redirect(c)
   })
-  core.jump.routes(admin, fields, core.engine.reconcile)
-  core.browser.routes(admin, fields)
+  for (const feature of core.features) feature.adminRoutes?.(admin, fields)
   for (const kind of Object.values(core.kinds)) kind.adminRoutes?.(admin, core.kindEnv)
   admin.all('*', (c) => c.json({ error: 'admin_route_not_found' }, 404))
   return admin

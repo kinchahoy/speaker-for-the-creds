@@ -33,6 +33,7 @@ const sshTarget = (target: SshConfig) => `${target.account}@${target.host}:${tar
 export const sshKind: ResourceKind<SshConfig> = {
   kind: 'ssh',
   title: 'SSH target',
+  blank: { kind: 'ssh', title: '', host: '', port: 22, account: '', hostKey: '', from: '' },
   where: 'speaker',
   configSchema: sshConfigSchema,
   compile(id, cfg) {
@@ -58,6 +59,7 @@ export const sshKind: ResourceKind<SshConfig> = {
 export const folderKind: ResourceKind<FolderConfig> = {
   kind: 'folder',
   title: 'Shared folder',
+  blank: { kind: 'folder', title: '', target: '', path: '/srv/data' },
   where: 'both',
   configSchema: folderConfigSchema,
   compile(id, cfg, allResources) {

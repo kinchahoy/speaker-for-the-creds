@@ -153,6 +153,8 @@ export type ResourceKind<Cfg = unknown> = {
   where: 'speaker' | 'host' | 'both'
   // Singleton kinds (`site`, `ext`, `mcp`, `host`) exist implicitly with id === kind and take no config.json entry.
   singleton?: boolean
+  // The starting JSON Setup offers for a new resource of this kind.
+  blank?: Record<string, unknown>
   configSchema: z.ZodType<Cfg>
   secretsSchema?: z.ZodObject<Record<string, z.ZodType<string>>>
   secretsSchemaFor?(cfg: Cfg): z.ZodObject<Record<string, z.ZodType<string | undefined>>> | undefined

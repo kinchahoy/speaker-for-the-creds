@@ -9,10 +9,10 @@ const erase = <Cfg>(kind: ResourceKind<Cfg>): ResourceKind => kind as unknown as
 
 export const builtinKinds: Record<string, ResourceKind> = {
   http: erase(httpKind),
-  ssh: erase(sshKind),
-  folder: erase(folderKind),
-  browser: erase(browserKind),
   secret: erase(secretKind),
+  browser: erase(browserKind),
+  folder: erase(folderKind),
+  ssh: erase(sshKind),
   site: erase(siteKind),
   ext: erase(extKind),
   mcp: erase(mcpKind),

@@ -401,6 +401,14 @@ export type HttpResource = ReturnType<typeof httpResource>
 export const httpKind: ResourceKind<HttpConfig> = {
   kind: 'http',
   title: 'HTTP / MCP service',
+  blank: {
+    kind: 'http',
+    title: '',
+    baseUrl: 'https://api.example.com',
+    auth: { type: 'bearer' },
+    readPolicy: 'ask',
+    writePolicy: 'ask',
+  },
   where: 'both',
   agentRoutes: registerHttpHelpRoutes,
   configSchema: httpConfigSchema,

@@ -25,6 +25,7 @@ export type BrowserConfig = z.infer<typeof browserConfigSchema>
 export const browserKind: ResourceKind<BrowserConfig> = {
   kind: 'browser',
   title: 'Logged-in browser',
+  blank: { kind: 'browser', title: '', startUrl: 'https://example.com', domains: ['example.com'] },
   where: 'speaker',
   agentRoutes: registerBrowserRoutes,
   configSchema: browserConfigSchema,

@@ -4,7 +4,7 @@
 import { html, raw } from 'hono/html'
 import { marked } from 'marked'
 import { type Group, identityFields, type LogEntry, plural, type View } from './core.ts'
-import { formatScopeLabel } from './grants.ts'
+import { formatScopeLabel, singletonParam } from './grants.ts'
 import type { CompiledResource, GrantSpec, ResourceKind, SetupAction } from './kinds/types.ts'
 import { brokerMissing, lifetimes } from './browser.ts'
 import type { SshSetup } from './jump.ts'
@@ -20,6 +20,7 @@ export type Setup = {
   ssh: SshSetup
   live: Record<string, number>
   brokerReady: boolean
+  push: boolean
   error?: string
 }
 const css = `
@@ -439,12 +440,11 @@ const span = (ms: number) =>
       : `${Math.round(ms / 60_000)}m`
 const addr = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 const fmtVal = (v: string | string[]) => (Array.isArray(v) ? v.join(', ') : v)
-export const chipLabel = (grant: GrantSpec) =>
-  grant.resource === 'site' && typeof grant.params.host === 'string'
-    ? grant.params.host.replace(/^\*\./, '')
-    : ['ext', 'mcp', 'host'].includes(grant.resource) && typeof grant.params.id === 'string'
-      ? grant.params.id
-      : grant.resource
+export const chipLabel = (grant: GrantSpec) => {
+  const target = grant.params[singletonParam[grant.resource]]
+  if (typeof target !== 'string') return grant.resource
+  return grant.resource === 'site' ? target.replace(/^\*\./, '') : target
+}
 
 // The Agents panel: what needs a decision, then each agent with its access beneath it, then the quiet rest. The morph
 // skips request cards, so unticked items, a chosen duration and an open Review stay.
@@ -700,24 +700,11 @@ export function agents(
 }
 
 const consequence = (text: string) => html`<p><small>${text}</small></p>`
-const blankTemplates: Record<string, Record<string, unknown>> = {
-  http: {
-    kind: 'http',
-    title: '',
-    baseUrl: 'https://api.example.com',
-    auth: { type: 'bearer' },
-    readPolicy: 'ask',
-    writePolicy: 'ask',
-  },
-  secret: { kind: 'secret', title: '' },
-  browser: { kind: 'browser', title: '', startUrl: 'https://example.com', domains: ['example.com'] },
-  folder: { kind: 'folder', title: '', target: '', path: '/srv/data' },
-  ssh: { kind: 'ssh', title: '', host: '', port: 22, account: '', hostKey: '', from: '' },
-}
 const commonSecretFields = ['token', 'value', 'password', 'segment', 'clientSecret', 'privateKeyPem'] as const
 
 export function setup({
   resources,
+  push,
   compiled,
   kinds: kindMap,
   presets,
@@ -830,15 +817,16 @@ export function setup({
       ...Object.values(secretRules).flatMap((byType) => Object.values(byType).flat()),
     ]),
   ]
+  const blanks = Object.entries(kindMap).flatMap(([k, kind]) => (kind.blank ? [[k, kind.blank] as const] : []))
   const addResourceForm = html`<form method="post" action="/admin/resources/save" data-add-resource data-secret-rules="${JSON.stringify(secretRules)}"><label>Preset or template<select data-preset-picker><option value="">Choose a preset or blank kind…</option><optgroup label="Presets">${Object.entries(
     presets,
   ).map(
     ([pid, pcfg]) =>
       html`<option value="${pid}" data-config="${JSON.stringify(pcfg, null, 2)}">${pid} — ${String(pcfg.title ?? pcfg.kind ?? '')}</option>`,
-  )}</optgroup><optgroup label="Blank templates">${Object.entries(blankTemplates).map(
+  )}</optgroup><optgroup label="Blank templates">${blanks.map(
     ([k, tcfg]) =>
       html`<option value="" data-config="${JSON.stringify(tcfg, null, 2)}">Blank ${k} (${kindMap[k]?.title ?? k})</option>`,
-  )}</optgroup></select></label>${input('id', 'Resource id')}<label>JSON config<textarea name="config" rows="8" class="json-cfg">${JSON.stringify(blankTemplates.http, null, 2)}</textarea></label>${allSecretFields.map((f) => secretField(f, '(blank skips / keeps current)', true))}${consequence('Saving validates the config and updates available resources immediately.')}<button>Save resource</button></form>`
+  )}</optgroup></select></label>${input('id', 'Resource id')}<label>JSON config<textarea name="config" rows="8" class="json-cfg">${JSON.stringify(kindMap.http?.blank, null, 2)}</textarea></label>${allSecretFields.map((f) => secretField(f, '(blank skips / keeps current)', true))}${consequence('Saving validates the config and updates available resources immediately.')}<button>Save resource</button></form>`
 
   const targetForm = html`<form method="post" action="/admin/ssh/targets/add">${input('alias', 'Name (agents ask for <name>.run)')}${input('host', 'Host name or address')}${input('account', 'Account (a limited login, not root)')}<label data-root hidden><input type="checkbox" name="confirmRoot"> I understand: root has no limits</label><details class="sub-details"><summary>Advanced</summary>${input('port', 'SSH port', 'number', '22')}${input('from', 'Addresses speaker connects from (blank: detected)')}</details><button>Add target and pin its host key</button></form>`
   const fmtGroupItem = (item: Group['items'][number]) => (typeof item === 'string' ? item : JSON.stringify(item))
@@ -857,7 +845,7 @@ export function setup({
   })
 
   const jumpNav = html`<nav class="jump-links" aria-label="Setup sections"><a href="#setup-resources">Resources</a><a href="#groups">Groups</a><a href="/admin#hosts" hx-boost="false">Hosts</a><a href="#setup-password">Owner security</a></nav>`
-  return html`${jumpNav}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<section class="panel" id="setup-resources"><h2>Resources <small>${plural(resourceRows.length, 'configured', 'configured')}</small></h2>${resourceRows.length ? html`<div>${resourceRows}</div>` : empty('No resources configured. Add one from a preset or JSON template below.')}<details><summary>Add resource</summary>${addResourceForm}</details>${ssh.note ? html`<p role="status"><mark>${ssh.note}</mark></p>` : ''}<details><summary>Add SSH target with host key probe</summary>${ssh.publicKey ? keyLine(`from="<speaker's address>",restrict ${ssh.publicKey}`) : ''}${targetForm}</details></section><section class="panel" id="groups"><h2 title="A group is what an agent may ask for; a bottle template names the group to request at launch. Changes apply to new requests; requests already pending keep their items.">Groups</h2>${groupRows.length ? html`<div>${groupRows}</div>` : empty('No groups. A group collects items so an agent can request them with one approval.')}<details><summary>Add group</summary>${groupForm('', { items: [] })}</details><p><small>Deleting a group does not end existing grants.</small></p></section><section class="panel" id="setup-password"><h2>Owner security</h2><p class="actions"><button type="button" class="secondary" data-push-toggle>Enable push on this device</button><button type="button" class="secondary" data-push-test hidden>Send test push</button><small id="push-status"></small></p><details><summary>Change owner password</summary><form method="post" action="/admin/password">${password('current', 'Current password', 'current-password')}${password('password', 'New password', 'new-password')}${password('confirm', 'Repeat the new password', 'new-password')}<button>Change password</button></form></details></section>`
+  return html`${jumpNav}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<section class="panel" id="setup-resources"><h2>Resources <small>${plural(resourceRows.length, 'configured', 'configured')}</small></h2>${resourceRows.length ? html`<div>${resourceRows}</div>` : empty('No resources configured. Add one from a preset or JSON template below.')}<details><summary>Add resource</summary>${addResourceForm}</details>${ssh.note ? html`<p role="status"><mark>${ssh.note}</mark></p>` : ''}<details><summary>Add SSH target with host key probe</summary>${ssh.publicKey ? keyLine(`from="<speaker's address>",restrict ${ssh.publicKey}`) : ''}${targetForm}</details></section><section class="panel" id="groups"><h2 title="A group is what an agent may ask for; a bottle template names the group to request at launch. Changes apply to new requests; requests already pending keep their items.">Groups</h2>${groupRows.length ? html`<div>${groupRows}</div>` : empty('No groups. A group collects items so an agent can request them with one approval.')}<details><summary>Add group</summary>${groupForm('', { items: [] })}</details><p><small>Deleting a group does not end existing grants.</small></p></section><section class="panel" id="setup-password"><h2>Owner security</h2>${push ? html`<p class="actions"><button type="button" class="secondary" data-push-toggle>Enable push on this device</button><button type="button" class="secondary" data-push-test hidden>Send test push</button><small id="push-status"></small></p>` : ''}<details><summary>Change owner password</summary><form method="post" action="/admin/password">${password('current', 'Current password', 'current-password')}${password('password', 'New password', 'new-password')}${password('confirm', 'Repeat the new password', 'new-password')}<button>Change password</button></form></details></section>`
 }
 
 const s = (value: unknown) => String(value ?? '')

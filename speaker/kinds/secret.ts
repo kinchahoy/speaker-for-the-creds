@@ -16,6 +16,7 @@ export type SecretConfig = z.infer<typeof secretConfigSchema>
 export const secretKind: ResourceKind<SecretConfig> = {
   kind: 'secret',
   title: 'Released secret',
+  blank: { kind: 'secret', title: '' },
   where: 'speaker',
   agentRoutes: registerSecretRoutes,
   configSchema: secretConfigSchema,

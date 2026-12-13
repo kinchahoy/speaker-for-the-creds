@@ -23,14 +23,15 @@ import {
   parseGrantInput,
   urlSchema,
 } from './grants.ts'
+import { createEmitter, type Feature } from './features.ts'
 import { createHostLink } from './host-link.ts'
 import { createJump } from './jump.ts'
 import { builtinKinds } from './kinds/index.ts'
 import type { CompiledResource, GrantInput, GrantSpec, HostCatalog, KindEnv } from './kinds/types.ts'
 import { say } from './messages.ts'
-import { addSubscription, removeSubscription, requestAlert, sendPush, vapidKeys } from './push.ts'
+import { createPush } from './push.ts'
 import { newSshKey } from './sshkey.ts'
-import { createStore, openStore, type PushSubscriptionRecord, type Store, type Vault } from './store.ts'
+import { createStore, openStore, type Store, type Vault } from './store.ts'
 
 export { idSchema }
 
@@ -139,6 +140,8 @@ export const configSchema = z.object({
   resources: z.record(idSchema, z.object({ kind: z.string() }).catchall(z.unknown())).default({}),
   groups: groupsSchema.default({}),
   tiers: z.record(z.string().min(1), z.enum(tierNames)).default({}),
+  // Optional parts the owner can turn off.
+  features: z.object({ push: z.boolean().default(true) }).prefault({}),
 })
 export const decisionSchema = z.object({
   duration: adminDurationSchema,
@@ -301,9 +304,6 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
 
   const hostsFile = file('hosts.json')
   const storedHosts = z.array(hostSchema).parse(JSON.parse((await optionalFile(hostsFile)) ?? '[]'))
-  const hosts = new Map<string, Host>(storedHosts.map((host) => [host.id, host]))
-  const saveHosts = () => writeFile.sync(hostsFile, JSON.stringify([...hosts.values()], null, 2), { mode: 0o600 })
-
   const storeFile = file('store.json')
   let vault: VaultState = { state: (await optionalFile(storeFile)) === undefined ? 'unset' : 'locked' }
   const unlocked = () => {
@@ -322,8 +322,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   }
   const unlock = async (opened: Store) => {
     vault = { state: 'unlocked', store: opened }
-    await jump.start(opened.vault.ssh)
-    for (const card of engine.cards()) notifyRequest(card.id)
+    await Promise.all(emit('unlocked', opened.vault))
   }
   const lockNotice = (base = config.PUBLIC_URL.replace(/\/$/, '')) =>
     vault.state === 'unlocked'
@@ -366,7 +365,9 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   const hostLink = createHostLink({
     agentById,
     agents: enrolled,
-    approved: (id) => Boolean(hostGrant(id)),
+    endAgent: (id) => endAgent(id),
+    stored: storedHosts,
+    file: hostsFile,
     engine: () => engine,
     kindEnv: () => kindEnv,
     resourceOf: (id) => compiled.get(id),
@@ -374,6 +375,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     audit: (event, fields) => audit(event, fields),
     ownerChanged,
   })
+  const { hosts } = hostLink
   const rid = () => randomBytes(16).toString('hex')
   const tally = (agent: Agent, field: 'refused' | 'blocked', message: string) => {
     agent.counts[field]++
@@ -486,10 +488,12 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   }
 
   const hostOf = (agent: { host?: string }) => (agent.host ? hosts.get(agent.host) : undefined)
-  const hostGrantSpec = (id: string): GrantSpec => ({ resource: 'host', action: 'approve', params: { id } })
-  const hostGrant = (id: string) => engine.coveringGrant(id, hostGrantSpec(id))
+  // Singletons are enforced by a sandbox host, so an agent has them only if its host says so.
   const allowedKinds = (agent: Agent): string[] => [
-    ...new Set(['http', 'ssh', 'folder', 'browser', 'secret', ...(hostOf(agent)?.kinds ?? [])]),
+    ...new Set([
+      ...Object.values(builtinKinds).flatMap((kind) => (kind.singleton ? [] : [kind.kind])),
+      ...(hostOf(agent)?.kinds ?? []),
+    ]),
   ]
   const parseWants = (wants: GrantInput[]): GrantSpec[] =>
     wants.flatMap((want) => parseGrantInput(want, resourcesMap(), ownerConfig.groups))
@@ -505,7 +509,6 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     audit,
     expire: () => sweep(),
   })
-  const syncJump = () => void jump.sync().catch(() => undefined)
   const browser = createBrowser({
     broker: config.BROWSER_BROKER_URL
       ? { url: config.BROWSER_BROKER_URL, token: config.BROWSER_BROKER_TOKEN ?? '' }
@@ -538,55 +541,15 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     kindEnv,
     resourceOf: (id) => compiled.get(id),
     tiers: () => ownerConfig.tiers,
-    prepareGrant(approval) {
-      credentialProxy?.prepareGrant(approval)
-      if (approval.kind === 'ssh' || approval.kind === 'folder') return jump.prepare()
+    prepareGrant: async (approval) => {
+      await Promise.all(emit('grant:prepare', approval))
     },
-    cardExtra(approval) {
-      if (approval.kind !== 'host') return undefined
-      const host = hosts.get(approval.subject)
-      if (!host) return undefined
-      const replaces = [...hosts.values()].filter(
-        (o) => o.id !== host.id && o.name === host.name && o.source === host.source,
-      )
-      return replaces.length
-        ? {
-            warning: replaces
-              .map(
-                (o) =>
-                  `Approving replaces the ${hostGrant(o.id) ? 'approved' : 'pending'} host ${o.name} registered ${new Date(o.registeredAt).toISOString()}: it and its agents are removed.`,
-              )
-              .join(' '),
-          }
-        : undefined
-    },
-    onGranted(approval) {
-      if (approval.kind === 'host') {
-        const host = hosts.get(approval.subject) as Host
-        audit('host_approved', { host: host.id })
-        for (const old of [...hosts.values()])
-          if (old.id !== host.id && old.name === host.name && old.source === host.source) {
-            engine.endSubject(old.id)
-            audit('host_replaced', { host: old.id, by: host.id, name: old.name })
-          }
-        saveHosts()
-      }
-    },
-    onEnded(approval) {
-      if (approval.kind !== 'host') return
-      const host = hosts.get(approval.subject)
-      if (!host) return
-      hosts.delete(host.id)
-      for (const agent of enrolled()) if (agent.host === host.id) endAgent(agent.id)
-      hostLink.remove(host.id)
-      saveHosts()
-      audit('host_removed', { host: host.id })
-    },
+    cardExtra: hostLink.cardExtra,
+    onGranted: (approval) => void emit('grant:granted', approval),
+    onEnded: (approval) => void emit('grant:ended', approval),
     audit,
-    grantChanged(approval) {
-      if (approval.kind === 'ssh' || approval.kind === 'folder') syncJump()
-    },
-    requestCreated: notifyRequest,
+    grantChanged: (approval) => void emit('grant:changed', approval),
+    requestCreated: (id) => void emit('request:created', id),
     changed() {
       hostLink.publish()
       ownerChanged()
@@ -611,16 +574,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
             : { label: 'Unknown agent', source: '' }
         },
       },
-      host: {
-        durations: ['permanent'],
-        wait: Number.POSITIVE_INFINITY,
-        field: 'host',
-        exists: (id) => hosts.has(id),
-        who(id) {
-          const host = hosts.get(id)
-          return { label: `Sandbox host ${host?.name ?? id}`, source: host?.source ?? '', at: host?.registeredAt }
-        },
-      },
+      host: hostLink.subject,
     },
   })
 
@@ -680,48 +634,6 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       if (now - agent.lastSeen > agentIdleLimit && !engine.grants(agent.id).length) agents.delete(agent.id)
   }
 
-  const askHost = (id: string) => engine.request('host', id, [hostGrantSpec(id)], { reason: '', duration: 'permanent' })
-  const registerHost = (host: Host) => {
-    hosts.set(host.id, host)
-    askHost(host.id)
-    saveHosts()
-  }
-
-  function notifyRequest(id: string) {
-    if (vault.state !== 'unlocked' || !vault.store.vault.pushSubscriptions?.length) return
-    const card = engine.cards().find((item) => item.id === id)
-    if (card)
-      void sendPush(vault.store, config.PUBLIC_URL, requestAlert(card), (endpoint, error) =>
-        audit('push_failed', { endpoint, error }),
-      )
-  }
-  for (const id of hosts.keys()) askHost(id)
-
-  const vapidPublicKey = async () => (await vapidKeys(unlocked())).publicKey
-  const addPushSubscription = (sub: PushSubscriptionRecord) => addSubscription(unlocked(), sub)
-  const removePushSubscription = (endpoint: string) => removeSubscription(unlocked(), endpoint)
-  const pushSubscriptionCount = () =>
-    vault.state === 'unlocked' ? (vault.store.vault.pushSubscriptions?.length ?? 0) : 0
-  const sendTestPush = async () => {
-    const opened = unlocked()
-    if (!opened.vault.pushSubscriptions?.length) throw new HTTPException(409, { message: 'No push devices enabled' })
-    const errors: string[] = []
-    await sendPush(
-      opened,
-      config.PUBLIC_URL,
-      {
-        title: 'Speaker test notification',
-        body: 'Push notifications are working on this device.',
-        url: '/admin',
-        tag: 'speaker-test',
-      },
-      (endpoint, error) => {
-        errors.push(error)
-        audit('push_failed', { endpoint, error })
-      },
-    )
-    if (errors.length) throw new HTTPException(502, { message: `Push failed: ${errors[0]}` })
-  }
   // Refresh usage and session displays even when no approval changed.
   const ownerTimer = setInterval(() => {
     sweep()
@@ -733,7 +645,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     target.lastUsedAt = Date.now()
   }
   const view = (): View => ({
-    hosts: [...hosts.values()].map((host) => ({ ...host, grant: hostGrant(host.id)?.id })),
+    hosts: [...hosts.values()].map((host) => ({ ...host, grant: hostLink.grant(host.id)?.id })),
     agents: enrolled().map((agent) => {
       const outcomes = [...engine.requests.values()].filter((r) => r.subject === agent.id).map(engine.outcomeOf)
       const items = (field: 'granted' | 'denied') => outcomes.flatMap((o) => o[field]).length
@@ -789,6 +701,26 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
           },
         })
 
+  // List order is hook order. Delegation would join here, on 'grant:ended'.
+  const features: Feature[] = [
+    ...(credentialProxy
+      ? [{ hooks: { 'grant:prepare': credentialProxy.prepareGrant, stop: credentialProxy.stop } }]
+      : []),
+    { hooks: jump.hooks, adminRoutes: (admin, fields) => jump.routes(admin, fields, engine.reconcile) },
+    { hooks: { stop: browser.stop }, adminRoutes: browser.routes },
+    createPush({
+      enabled: () => ownerConfig.features.push,
+      publicUrl: config.PUBLIC_URL,
+      unlocked,
+      store: () => (vault.state === 'unlocked' ? vault.store : undefined),
+      cards: () => engine.cards(),
+      audit,
+    }),
+    { hooks: hostLink.hooks },
+  ]
+  const emit = createEmitter(features)
+  hostLink.askAll()
+
   const createOwnerStore = (password: string) =>
     engine.serial(async () => {
       if (vault.state !== 'unset') throw new HTTPException(409, { message: 'The owner password is already set' })
@@ -806,9 +738,10 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       const next = configSchema.parse(await json(configFile))
       const resources = compileResources(next.resources)
       if (isDeepStrictEqual({ ...next, resources: resources.resources }, ownerConfig)) return
-      for (const key of ['groups', 'tiers'] as const) {
-        for (const name of Object.keys(ownerConfig[key])) delete ownerConfig[key][name]
-        Object.assign(ownerConfig[key], next[key])
+      for (const key of ['groups', 'tiers', 'features'] as const) {
+        const target = ownerConfig[key] as Record<string, unknown>
+        for (const name of Object.keys(target)) delete target[name]
+        Object.assign(target, next[key])
       }
       installResources(resources)
       mcpTools.clear()
@@ -835,6 +768,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     kinds: builtinKinds,
     kindEnv,
     hosts,
+    features,
     agents,
     agentById,
     agentByToken,
@@ -864,18 +798,13 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     rid,
     sweep,
     onChange,
-    vapidPublicKey,
-    addPushSubscription,
-    removePushSubscription,
-    pushSubscriptionCount,
-    sendTestPush,
-    syncJump,
+    syncJump: jump.sync,
     allowedKinds,
     parseWants,
     useOf,
     tally,
-    hostGrant,
-    registerHost,
+    hostGrant: hostLink.grant,
+    registerHost: hostLink.register,
     sourceOf,
     baseOf,
     enforcementOf: hostLink.enforcement,
@@ -885,8 +814,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       clearInterval(ownerTimer)
       if (proxyTimer) clearInterval(proxyTimer)
       unwatchFile(configFile, reload)
-      hostLink.stop()
-      await Promise.all([credentialProxy?.stop(), jump.stop(), browser.stop()])
+      await Promise.all(emit('stop'))
     },
   }
 }

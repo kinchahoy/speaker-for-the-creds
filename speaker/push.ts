@@ -1,18 +1,20 @@
 // Web Push notifications for the /admin PWA (iOS 16.4+ Home Screen and desktop browsers). VAPID keys and device
 // subscriptions live inside the encrypted vault in store.json, so endpoint credentials never sit in plain config.
+import { HTTPException } from 'hono/http-exception'
 import { generateVAPIDKeys, sendNotification } from 'web-push'
 import { z } from 'zod'
 import type { Engine } from './engine.ts'
+import type { Feature } from './features.ts'
 import type { PushSubscriptionRecord, Store } from './store.ts'
 
-export const pushSubscriptionSchema = z.object({
+const pushSubscriptionSchema = z.object({
   endpoint: z.url(),
   keys: z.object({ p256dh: z.string().min(1), auth: z.string().min(1) }),
 })
 
-export type PushPayload = { title: string; body: string; url: string; tag: string }
+type PushPayload = { title: string; body: string; url: string; tag: string }
 
-export function requestAlert(card: ReturnType<Engine['cards']>[number]): PushPayload {
+function requestAlert(card: ReturnType<Engine['cards']>[number]): PushPayload {
   const items = card.items.map((item) => item.item).join(', ')
   return {
     title: `${card.who.label} asks for access`,
@@ -25,7 +27,7 @@ export function requestAlert(card: ReturnType<Engine['cards']>[number]): PushPay
 const vapidSubject = (publicUrl: string) =>
   publicUrl.startsWith('https://') ? publicUrl : 'mailto:owner@speaker.local'
 
-export async function vapidKeys(store: Store) {
+async function vapidKeys(store: Store) {
   if (!store.vault.vapid) {
     store.vault.vapid = generateVAPIDKeys()
     await store.save()
@@ -33,7 +35,7 @@ export async function vapidKeys(store: Store) {
   return store.vault.vapid
 }
 
-export async function addSubscription(store: Store, sub: PushSubscriptionRecord) {
+async function addSubscription(store: Store, sub: PushSubscriptionRecord) {
   const list = store.vault.pushSubscriptions ?? []
   const next = list.filter((s) => s.endpoint !== sub.endpoint)
   next.push(sub)
@@ -41,7 +43,7 @@ export async function addSubscription(store: Store, sub: PushSubscriptionRecord)
   await store.save()
 }
 
-export async function removeSubscription(store: Store, endpoint: string) {
+async function removeSubscription(store: Store, endpoint: string) {
   const list = store.vault.pushSubscriptions
   if (!list?.length) return
   const next = list.filter((s) => s.endpoint !== endpoint)
@@ -50,7 +52,7 @@ export async function removeSubscription(store: Store, endpoint: string) {
   await store.save()
 }
 
-export async function sendPush(
+async function sendPush(
   store: Store,
   publicUrl: string,
   payload: PushPayload,
@@ -80,5 +82,66 @@ export async function sendPush(
   if (expired.size) {
     store.vault.pushSubscriptions = (store.vault.pushSubscriptions ?? []).filter((s) => !expired.has(s.endpoint))
     await store.save()
+  }
+}
+
+export function createPush(env: {
+  enabled(): boolean
+  publicUrl: string
+  unlocked(): Store
+  store(): Store | undefined
+  cards(): ReturnType<Engine['cards']>
+  audit(event: string, fields?: Record<string, unknown>): void
+}): Feature {
+  const failed = (endpoint: string, error: string) => env.audit('push_failed', { endpoint, error })
+  const notify = (id: string) => {
+    const store = env.store()
+    if (!env.enabled() || !store?.vault.pushSubscriptions?.length) return
+    const card = env.cards().find((item) => item.id === id)
+    if (card) void sendPush(store, env.publicUrl, requestAlert(card), failed)
+  }
+  return {
+    hooks: {
+      'request:created': notify,
+      unlocked: () => {
+        for (const card of env.cards()) notify(card.id)
+      },
+    },
+    adminRoutes(admin) {
+      admin.use('/push/*', (c, next) => (env.enabled() ? next() : Promise.resolve(c.notFound())))
+      admin.get('/push/key', async (c) => {
+        const { publicKey } = await vapidKeys(env.unlocked())
+        return c.json({ publicKey, count: env.store()?.vault.pushSubscriptions?.length ?? 0 })
+      })
+      admin.post('/push/subscribe', async (c) => {
+        await addSubscription(env.unlocked(), pushSubscriptionSchema.parse(await c.req.json()))
+        env.audit('push_subscribed')
+        return c.body(null, 204)
+      })
+      admin.post('/push/unsubscribe', async (c) => {
+        const { endpoint } = z.object({ endpoint: z.url() }).parse(await c.req.json())
+        await removeSubscription(env.unlocked(), endpoint)
+        env.audit('push_unsubscribed')
+        return c.body(null, 204)
+      })
+      admin.post('/push/test', async (c) => {
+        const store = env.unlocked()
+        if (!store.vault.pushSubscriptions?.length) throw new HTTPException(409, { message: 'No push devices enabled' })
+        const errors: string[] = []
+        const payload = {
+          title: 'Speaker test notification',
+          body: 'Push notifications are working on this device.',
+          url: '/admin',
+          tag: 'speaker-test',
+        }
+        await sendPush(store, env.publicUrl, payload, (endpoint, error) => {
+          errors.push(error)
+          failed(endpoint, error)
+        })
+        if (errors.length) throw new HTTPException(502, { message: `Push failed: ${errors[0]}` })
+        env.audit('push_tested')
+        return c.body(null, 204)
+      })
+    },
   }
 }

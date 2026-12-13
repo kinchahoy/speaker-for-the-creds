@@ -157,7 +157,9 @@ export function paramCovers(spec: ParamSpec, parentVal: string | string[], child
   }
 }
 
-const singletonPrefix = /^(site|ext|mcp|host):(.+)$/
+/** The singleton kinds and the one parameter each is named by: `site:<host>`, `ext:<id>`. */
+export const singletonParam: Record<string, string> = { site: 'host', ext: 'id', mcp: 'id', host: 'id' }
+const singletonPrefix = new RegExp(`^(${Object.keys(singletonParam).join('|')}):(.+)$`)
 const actionShorthand = /^([a-zA-Z0-9_-]+)\.([a-zA-Z0-9_-]+)$/
 
 function buildGrant(
@@ -208,9 +210,7 @@ export function parseGrantInput(
     const singleton = singletonPrefix.exec(s)
     if (singleton) {
       const [, kind, target] = singleton
-      if (kind === 'site') return [buildGrant(compiledMap, 'site', 'connect', { host: target })]
-      const action = kind === 'host' ? (compiledMap.host?.actions[0] ?? 'use') : 'use'
-      return [buildGrant(compiledMap, kind, action, { id: target })]
+      return [buildGrant(compiledMap, kind, compiledMap[kind]?.actions[0] ?? 'use', { [singletonParam[kind]]: target })]
     }
     const dot = actionShorthand.exec(s)
     if (dot) return [buildGrant(compiledMap, dot[1], dot[2], {})]
@@ -226,15 +226,10 @@ export function parseGrantInput(
 }
 
 const singletonKey = (grant: GrantSpec) => {
-  const keys = Object.keys(grant.params)
-  if (keys.length !== 1) return undefined
-  if (grant.resource === 'site' && typeof grant.params.host === 'string') return `site:${grant.params.host}`
-  if (
-    (grant.resource === 'ext' || grant.resource === 'mcp' || grant.resource === 'host') &&
-    typeof grant.params.id === 'string'
-  )
-    return `${grant.resource}:${grant.params.id}`
-  return undefined
+  const param = Object.hasOwn(singletonParam, grant.resource) ? singletonParam[grant.resource] : undefined
+  if (!param || Object.keys(grant.params).length !== 1) return undefined
+  const target = grant.params[param]
+  return typeof target === 'string' ? `${grant.resource}:${target}` : undefined
 }
 
 export function canonicalGrantKey(grant: GrantSpec, paramsSpec?: Record<string, ParamSpec>): string {

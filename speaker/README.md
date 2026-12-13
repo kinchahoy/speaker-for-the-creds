@@ -61,7 +61,7 @@ _AI-drafted_
 
 All configuration and encrypted credentials use one unified layout:
 
-- **`DATA_DIR/config.json`** (plain JSON, hot-reloaded): holds `resources`, `groups`, and `tiers`.
+- **`DATA_DIR/config.json`** (plain JSON, hot-reloaded): holds `resources`, `groups`, `tiers`, and `features` (optional parts; today only `{ "push": false }` to turn Web Push off).
 - **`DATA_DIR/store.json`** (encrypted): holds `credentials` (keyed by `resourceCfg.credential ?? resourceId` so multiple resources on one account can share a token or rotating OAuth refresh token), speaker's `ssh` key, the proxy `ca`, and Web Push keys/subscriptions.
 - **`speaker/presets.json`**: starter resource configs (`github`, `gitlab`, `slack`, `gcal`, `homeassistant-todo`, `obsidian`, `linear`, `anthropic`, `openai`, `openrouter`, `context7`).
 
@@ -78,6 +78,8 @@ Each entry in `resources` declares a `kind` implemented by a self-contained `Res
 | `ext`, `mcp` | Singleton | `use` | Pi extensions (`ext:<id>`) and stdio MCP servers (`mcp:<id>`) from `bottle/catalog.json`. |
 
 (`host` is an internal singleton kind for sandbox host registration.)
+
+A new kind is one file in `speaker/kinds/` plus its line in `kinds/index.ts`; its `blank` field is what Setup offers as a starting config. Parts that react to grants (the CLI proxy, the SSH jump server, the browser broker, Web Push, sandbox hosts) subscribe to the hooks in `speaker/features.ts` (`unlocked`, `request:created`, `grant:prepare`, `grant:granted`, `grant:changed`, `grant:ended`, `stop`) and add their own `/admin` routes; the list is in `core.ts`. An icon or a catalog section for a new kind still needs an edit in `ui.ts`, `catalog.ts` and `messages.md`.
 
 ## HTTP and MCP resources (`http`)
 

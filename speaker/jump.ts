@@ -13,6 +13,7 @@ import { z } from 'zod'
 import { idSchema } from './grants.ts'
 import { type FolderConfig, folderConfigSchema, type SshConfig, sshConfigSchema } from './kinds/jump.ts'
 import type { Approval } from './engine.ts'
+import type { Feature } from './features.ts'
 import { sessionTable, transition } from './lifecycle.ts'
 import { say } from './messages.ts'
 import { handleSftpRelay, type RelaySession, type SftpScope } from './sftp-relay.ts'
@@ -566,10 +567,26 @@ export function createJump(env: Env) {
       })
   }
 
+  const sync = () => void schedule(apply).catch(() => undefined)
+  const ours = (approval: Approval) => approval.kind === 'ssh' || approval.kind === 'folder'
+  async function stop() {
+    clearTimeout(timer)
+    for (const session of [...sessions.values()]) end(session, say('why_stopped'))
+    await stopJump()
+    speakerKey = undefined
+  }
+  const hooks: Feature['hooks'] = {
+    unlocked: (vault) => start(vault.ssh),
+    'grant:prepare': (approval) => (ours(approval) ? schedule(startJump) : undefined),
+    'grant:changed': (approval) => {
+      if (ours(approval)) sync()
+    },
+    stop,
+  }
+
   return {
-    start,
-    prepare: () => schedule(startJump),
-    sync: () => schedule(apply),
+    hooks,
+    sync,
     setup,
     commands,
     routes,
@@ -583,11 +600,6 @@ export function createJump(env: Env) {
       [...sessions.values()]
         .filter((session) => session.state === 'open')
         .map(({ id, agent, what, started }) => ({ id, agent, what, started })),
-    async stop() {
-      clearTimeout(timer)
-      for (const session of [...sessions.values()]) end(session, say('why_stopped'))
-      await stopJump()
-      speakerKey = undefined
-    },
+    stop,
   }
 }

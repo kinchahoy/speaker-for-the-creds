@@ -282,6 +282,9 @@ importers:
       hono-rate-limiter:
         specifier: latest
         version: 0.5.4(hono@5.0.1)
+      hookable:
+        specifier: ^6.1.2
+        version: 6.1.2
       htmx-ext-sse:
         specifier: latest
         version: 2.2.4
