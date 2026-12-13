@@ -27,7 +27,7 @@ This file is also the image's install list: `guest/Dockerfile` installs each `(<
 
 - `git` (apt git): version control
 - `git-lfs` (mise git-lfs): large files in git
-- `gh` (mise gh): GitHub from the command line (needs the GitHub secret from speaker)
+- `gh` (mise gh): GitHub from the command line (needs a GitHub grant from speaker)
 
 ## Build
 

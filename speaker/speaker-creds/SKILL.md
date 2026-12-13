@@ -40,7 +40,7 @@ curl -s -H @"$H" -H 'Speaker-Agent: <task-id>' "$SPEAKER_URL/<resource>/<path>"
 ```
 
 Each entry in `want` is either:
-- **Shorthand:** `"<resource>.<action>"` (e.g. `notes.read`, `notes.write`, `github.read`, `homelab.run`, `amazon.use`, `home_wifi.read`), `"site:<host>"`, `"ext:<id>"`, `"mcp:<id>"`, or `"group:<name>"`.
+- **Shorthand:** `"<resource>.<action>"` (e.g. `notes.read`, `notes.write`, `github.read`, `homelab.run`, `amazon.use`, `home_wifi.read`), or `"group:<name>"`.
 - **Structured JSON** (for scoped or call-capped grants): `{"resource":"gitlab","action":"write","project":"myorg/payments","max":40}` — check `GET /_speaker/catalog` for each resource's `actions` and `params`.
 
 Durations: `30m` | `1h` | `2h` | `1d` | `30d`. Posting the same items again joins an existing pending card.

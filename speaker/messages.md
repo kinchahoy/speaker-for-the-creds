@@ -162,20 +162,12 @@ Add a key for {{ serviceId }} at {{ base }}/admin/setup
 the body has a Content-Encoding
 {% when "encoded_body_next" -%}
 Send the body without a Content-Encoding header
-{% when "outside_scope" -%}
-outside {{ item }}: {{ why }}
-{% when "outside_scope_next" -%}
-Ask for a wider scope with POST /_speaker/requests
-{% when "bad_service_url" -%}
-Invalid service URL
 {% when "upstream_down" -%}
 {{ serviceId }} did not answer{% if failure %} ({{ failure }}){% endif %}
 {% when "upstream_down_next" -%}
 Try again shortly; if it keeps failing, tell the owner
 {% when "bad_ssh_key" -%}
 Send one ed25519 or ECDSA public key
-{% when "bad_item" -%}
-An item is one of: {{ forms | join: ", " }}
 {% when "bad_token_hash" -%}
 tokenHash must be 64 lowercase hex characters (SHA-256 of the token)
 {% when "empty_token_hash" -%}
@@ -194,16 +186,6 @@ Set an owner password at {{ base }}/admin
 Speaker is locked
 {% when "locked_tell" -%}
 Speaker restarted: sign in at {{ base }}/admin to unlock
-{% when "scope_refused" -%}
-{{ item }} is refused: {{ why }}
-{% when "scope_refused_next" -%}
-Read "3. Narrow scopes & errors" in the speaker skill, or GET /_speaker/help
-{% when "unknown_name_next" -%}
-Use the exact name your task or the owner gave you; read "2. Call or ask" in GET /_speaker/help
-{% when "there_is_no" -%}
-there is no {{ thing }} {{ name }}
-{% when "service_has_no_key" -%}
-{{ id }} has no key
 {% when "proxy_locked" -%}
 {{ message }}. {{ tell_user }}
 {% when "proxy_revoked" -%}
@@ -222,8 +204,6 @@ speaker: proxy credentials needed. Use http://agent:<your speaker token>@<speake
 speaker: no grant covers {{ host }}. Ask for <resource>.read/.write or site:{{ host }} via POST /_speaker/requests (see GET /_speaker/catalog).
 {% when "proxy_failed" -%}
 speaker: proxy failed: {{ why }}
-{% when "unknown_name" -%}
-There is no {% if kind == "ssh" %}SSH target{% else %}folder{% endif %} named {{ name }} that you can use.
 {% when "ssh_refusal" -%}
 speaker: {{ message }}. Check GET /_speaker/catalog
 {% when "ssh_usage" -%}
@@ -284,38 +264,10 @@ screenshot takes no arguments
 get takes url, title or text
 {% when "browser_open_args" -%}
 {{ command }} takes one http(s) URL on {{ domains | join: ", " }}
-{% when "scope_need_path" -%}
-{{ method }} must be followed by a path
-{% when "scope_unknown" -%}
-unknown condition {{ token }}
-{% when "scope_empty" -%}
-empty conditions
-{% when "condition" -%}
-{% if op == "=" %}one of {{ values | join: ", " }}{% elsif op == "absent" %}absent{% else %}anything or absent{% endif %}
 {% when "scope_encoded_path" -%}
 path has encoded / \ or .
-{% when "scope_path" -%}
-{{ method }} {{ path }} is not an allowed path
-{% when "scope_need_mcp" -%}
-tool= and arg. need an MCP call
-{% when "scope_field" -%}
-{{ src }}.{{ path }} must be {{ must }}
-{% when "scope_body_json" -%}
-body must be JSON
-{% when "scope_body_rpc" -%}
-body must be JSON-RPC
-{% when "scope_mcp_method" -%}
-MCP method {{ method }} is not allowed
-{% when "scope_tool" -%}
-tool must be one of {{ tools | join: ", " }}
 {% when "scope_max" -%}
 max={{ max }} calls reached
-{% when "git_hint" -%}
-Run `gh auth setup-git` once so git takes its credentials from gh.
-{% when "secret_read" -%}
-GET {{ base }}/_speaker/secrets/{{ name }}
-{% when "certificate" -%}
-Run once: curl -s {{ base }}/_speaker/proxy/ca.pem -o "{{ ca }}". SSL_CERT_FILE is for gh. For git, set GIT_SSL_CAINFO to the same file, or run git config --global http.sslCAInfo "{{ ca }}".
 {% when "also" -%}
 {% if ssh %}{{ ssh }} SSH target{% if ssh > 1 %}s{% endif %}{% if folders %}, {% endif %}{% endif %}{% if folders %}{{ folders }} folder{% if folders > 1 %}s{% endif %}{% endif %}
 {% when "browser_use" -%}

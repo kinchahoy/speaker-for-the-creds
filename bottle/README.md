@@ -39,6 +39,7 @@ Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME` (short: 
 | `modelHost` | The name the VM reaches every model at (`model.internal`); the model door behind it serves each model source. |
 | `modules` | The optional parts this bottle runs, one block each; a module is on when its block is there. See Modules. |
 | `templates` | Launch templates; see below. |
+| `idleStopMinutes` | Default 10. A service that `bottle run` started stops after this long with no open agents. |
 
 ### Modules
 
@@ -48,6 +49,7 @@ Each module is one file in `src/modules/`. It can add a model source (the models
 | --- | --- | --- |
 | `hosted-models` | `providers: [{ id, service, models, api, modelScoped }]` | Hosted models through speaker `http` resources; `api` is `openai-completions` (default) or `anthropic-messages`. `modelScoped: true` requests `{ resource, action: "write", model }` instead of `<service>.write`. An OpenRouter model may carry `openRouterRouting` (a preference Pi sends; not enforced). |
 | `local-model` | `upstream`, `models`, optional `wake` | A model server on the owner's machines. `upstream` is a literal loopback, RFC1918 or Tailscale IPv4 `host:port` (or `localhost`). Before a launch on it, no `/v1/models` answer in 2 seconds fails the launch. `wake: { command, waitSeconds: 180 }` runs the command once for a server that sleeps (for example a Home Assistant webhook) and waits; it also runs when a call cannot reach the server. Needs no grant. |
+| `local-llama` | as `local-model` | A llama.cpp router-mode server (`llama-server --models-preset`). Lists its presets and switches the loaded one with `bottle model [name]` (`--force` if busy, `--json`); the Herdr mod shows it under Local servers. Use it or `local-model`, not both. |
 | `transcript-export` | `{}` | Pi's HTML transcript in the archive's `_control`. |
 | `herdr` | `{}` | A detached agent opens as a tab in the Herdr app (see Build and run). Needs `hc` on `PATH`. |
 
@@ -156,7 +158,7 @@ The `pi` target is only the Pi tree: Pi and its extensions in one pnpm project (
 
 `bottle build` uses `docker buildx` for the host architecture (`PI_GUEST_PLATFORMS=linux/amd64,linux/arm64` for both system images), then loads the image into microsandbox; it needs internet and about 10 GiB, and the first build takes over 10 minutes. Any OCI image with Node, git, curl, `socat`, `sshfs`, `zmx`, `openssh-client` and `ca-certificates` works as `guestImage`: `docker save <image> | msb load --tag <guestImage>`. bottle never pulls.
 
-**In a container.** The hardened bottle container needs no Docker: build the `pi` target as an image (`docker build --target pi -t bottle-pi guest`) and mount it into the bottle service with a compose `type: image` volume (`source: bottle-pi`, `target: /srv/bottle/pi`, read-only), then set `piRoot` to that target. The root-owned, world-readable tree is enough, since bottle only reads it. A Pi update is then a new `bottle-pi` image and a container restart; the system image is loaded into microsandbox only when it changes.
+**In a container.** If you run bottle in a container of your own (none ships here), it needs no Docker: build the `pi` target as an image (`docker build --target pi -t bottle-pi guest`) and mount it into the bottle service with a compose `type: image` volume (`source: bottle-pi`, `target: /srv/bottle/pi`, read-only), then set `piRoot` to that target. The root-owned, world-readable tree is enough, since bottle only reads it. A Pi update is then a new `bottle-pi` image and a container restart; the system image is loaded into microsandbox only when it changes.
 
 ## Future options
 
@@ -216,4 +218,4 @@ _AI-drafted_
 | `speaker.token is missing` | Register the host first |
 | Guest request returns 403 | Not granted, expired or revoked; the agent asks for the capability |
 | Launch fails: "speaker's proxy certificate is unavailable" | Speaker is locked |
-| bottle stops after a speaker restart | Speaker asks the owner to approve every host again; approve within 5 minutes |
+| bottle shows speaker as not connected after a speaker restart | Speaker asks the owner to approve every host again; approve it at `/admin` |

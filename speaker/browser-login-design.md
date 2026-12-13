@@ -1,6 +1,6 @@
 # Share a signed-in browser
 
-<sub>AI-written design proposal</sub>
+<sub>AI-written design proposal. **Not built** as of 2026-12-13: the current live view has none of the private sign-in or sharing steps below.</sub>
 
 An account holder signs in to a fresh browser that Speaker controls. The owner then shares that browser with the requesting agent for a set time. The account holder keeps the password in their own password manager. Speaker keeps the temporary session, and the agent gets the same browser controls it gets today.
 

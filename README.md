@@ -78,7 +78,7 @@ _AI-drafted_
 | Use a website the owner logged in to by hand | Done | Headless Chromium as a separate OS user, allowlisted commands. |
 | Ask for more access mid-task | Done | `POST /_speaker/requests` or inline HTTP calls with `Speaker-Reason` + `Speaker-Wait`. |
 | Cap what an agent can spend | Partial | Model-request (`maxModelRequests`), model-token (`maxModelTokens`), runtime limits, and per-grant `max` call budgets; no dollar budget yet. |
-| Review what an agent did | Partial | Activity log (including `doors` audit tags) and per-agent counts; no export yet. |
+| Review what an agent did | Partial | Activity log and per-agent counts; no export yet. |
 
 Ready for supervised use on a private network, not yet for long unattended runs. Check real upstream URLs, TLS, private routing and the approval flow before relying on it.
 
@@ -103,7 +103,7 @@ cp speaker/.env.example speaker/.env
 mise run speaker:up            # builds the image the first time (a few minutes)
 ```
 
-Open http://localhost:3000/admin and choose the owner password. Speaker keeps every key encrypted and stays locked after each restart until the owner signs in here. Without Docker, `mise run init speaker` then `mise run speaker` runs it directly.
+Open http://localhost:3000/admin and choose the owner password. Speaker keeps every key encrypted and stays locked after each restart until the owner signs in here. To run it without Docker, skip the `cp` and `speaker:up` lines above: `mise run init speaker` then `mise run speaker`.
 
 **3. A model.** Any OpenAI-compatible server. With llama.cpp, a model that fits a 16 GB Mac beside the container and one VM:
 
@@ -129,7 +129,7 @@ mise run bottle run -t sealed "Write a haiku about bottles to /output/haiku.txt,
 
 Pi, the agent, opens in the terminal and works in a throwaway Linux VM with no network of its own. `Ctrl-\` detaches and leaves it running; `mise run bottle attach` comes back. The `sealed` template needs no approval. The default, `builder`, also asks for package registries, GitHub downloads, docs, and web search (`group:developer`, `group:research`): one card appears in `/admin`, and the agent waits until the owner approves it.
 
-**Where the work goes.** Each run gets a folder, `~/.bottle/output/<date>--<template>--<id>/`. Its `artifacts/` is the VM's `/output`, so the agent's files appear there as it writes them. A run started with a prompt ends when the agent writes `/output/DONE` (its "finished" signal); bottle then stops the VM and adds `_control/`: the transcript (`transcript.html`), every model call and every grant. A run without a prompt waits for the owner and is archived by `mise run bottle stop`. `mise run bottle ls` lists live and finished agents with their folders. Anything an agent should keep between runs goes in `/space/current`, which is `~/agent-space/<agent name>` on this machine.
+**Where the work goes.** Each run gets a folder, `~/.bottle/output/<date_time>--<name>--<id>/`. Its `artifacts/` is the VM's `/output`, so the agent's files appear there as it writes them. A run started with a prompt ends when the agent writes `/output/DONE` (its "finished" signal); bottle then stops the VM and adds `_control/`: the transcript (`transcript.html`), every model call and every grant. A run without a prompt waits for the owner and is archived by `mise run bottle stop`. `mise run bottle ls` lists live agents, and finished agents with their folders. Anything an agent should keep between runs goes in `/space/current`, which is `~/agent-space/<agent name>` on this machine.
 
 **Next.**
 
@@ -148,7 +148,7 @@ _AI-drafted_
 
 | What | Where | Holds |
 | --- | --- | --- |
-| How speaker runs | `speaker/.env` (from `speaker/.env.example`) | Ports, `PUBLIC_URL`, `DATA_DIR`, `TRUSTED_PROXY`, browser broker |
+| How speaker runs | `speaker/.env` (from `speaker/.env.example`) | Ports, `PUBLIC_URL`, `DATA_DIR`, `TRUSTED_PROXY` |
 | What speaker offers | `/admin` Setup (`speaker/presets.json` for starters) | Unified `resources` (`http`, `ssh`, `folder`, `browser`, `secret`), `groups`, and `tiers` (`DATA_DIR/store.json` encrypted `credentials`; `DATA_DIR/config.json` plain, hot-reloaded) |
 | bottle | `~/.bottle/config.json` (from `bottle/config.example.json`) | Host, ports, speaker's URL, `modules`, templates (`limits.maxModelTokens`, `want` with `<resource>.<action>` or JSON grants) |
 | bottle's runs | `~/.bottle/output/`, `~/agent-space/`, `~/.bottle/microsandbox/` | One folder per finished agent; agents' persistent folders; the VM image and disks |
@@ -166,7 +166,7 @@ _AI-drafted_
 | `mise run install` / `install:locked` / `lock` | Install newest releases / install lockfile / update lockfile |
 | `mise run check` / `test` / `format` | Typecheck, lint, format-check; run tests; format |
 | `mise run speaker` / `speaker:up` | Run speaker locally / in its hardened container |
-| `mise run bottle <command>` | `run`, `ls`, `attach`, `stop`, `templates`, `serve`, `down`, `register`, `build`; see [bottle's README](bottle/README.md#build-and-run) |
+| `mise run bottle <command>` | `run`, `ls`, `attach`, `stop`, `templates`, `model`, `serve`, `down`, `register`, `build`; see [bottle's README](bottle/README.md#build-and-run) |
 | `mise run bottle:logs` | Follow bottle's log |
 
 ## Future work
@@ -177,4 +177,4 @@ _AI-drafted_
 - **Token usage telemetry and dollar caps.** OpenTelemetry (`gen_ai.*`) reporting from bottle's model door (Langfuse, Phoenix, Grafana), complementing the existing `maxModelRequests` and `maxModelTokens` caps.
 - **Agent questions on the approval surface.** Mid-run questions from unattended agents (`ask_user_question` or checkpoints) through the same `/admin` inbox and Web Push as permission cards.
 - **Local shares without `sshd`.** A "local" SSH target where speaker serves a share on its own machine by running `sftp-server` itself behind the same per-operation filter, so a share on the speaker machine needs no `sshd`, key or target account. The target list would show each target's reach (its account, or "local: speaker's own access" and its mounts).
-- **Single-call approvals for high-risk writes.** While agents can already self-limit a single call with `Speaker-Grant`, approving one concrete write or diff on the owner's card (rather than a time window) remains future work.
+- **Single-call approvals for high-risk writes.** Approving one concrete write or diff on the owner's card (rather than a time window) remains future work.
