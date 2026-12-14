@@ -8,32 +8,6 @@
       "readPolicy": "open",
       "writePolicy": "ask"
     },
-    "homeassistant": {
-      "kind": "http",
-      "title": "Home Assistant",
-      "baseUrl": "https://homeassistant.example.com/api",
-      "auth": { "type": "bearer" },
-      "readPolicy": "ask",
-      "writePolicy": "ask"
-    },
-    "homeassistant-todo": {
-      "kind": "http",
-      "title": "Home Assistant To-Do Lists",
-      "credential": "homeassistant",
-      "baseUrl": "https://homeassistant.example.com/api/services/todo",
-      "notes": "Home Assistant to-do lists only: speaker refuses calls outside this path, so the token cannot reach other Home Assistant services. POST /get_items?return_response lists a list's items.",
-      "auth": { "type": "bearer" },
-      "readPolicy": "ask",
-      "writePolicy": "ask",
-      "read": ["POST /get_items"],
-      "scopes": {
-        "list": {
-          "type": "atom",
-          "example": "todo.shopping",
-          "allow": ["/**", "body.entity_id={list}", "body.area_id=!", "body.device_id=!", "body.label_id=!"]
-        }
-      }
-    },
     "openrouter": {
       "kind": "http",
       "title": "OpenRouter",

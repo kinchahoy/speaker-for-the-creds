@@ -84,6 +84,16 @@
       }
     }
   },
+  "homeassistant": {
+    "kind": "http",
+    "title": "Home Assistant",
+    "baseUrl": "https://homeassistant.example.com/api",
+    "auth": {
+      "type": "bearer"
+    },
+    "readPolicy": "ask",
+    "writePolicy": "ask"
+  },
   "homeassistant-todo": {
     "kind": "http",
     "title": "Home Assistant To-Do Lists",

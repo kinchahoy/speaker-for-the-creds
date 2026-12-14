@@ -8,7 +8,6 @@ None of this is built. The READMEs describe what runs today. Removed design docs
 
 - **Delegated subagent grants.** A parent agent mints a narrower child token with no new card (`POST /_speaker/delegate`): child grants are covered by the parent's, take from its call budget, refund on exit, and end with it (`grant:ended` is the cascade point). Finding: inside the parent's VM the child token is no boundary, since both share a guest, so a real one needs a VM per child. It also lets access start without a card, so it needs the owner's yes.
 - **Single-call approvals.** Approve one concrete write or diff on the card, not a time window, for high-risk actions.
-- **Standing launch approvals.** One card covers the next N identical launches of a template (same host, items, duration), with the remaining count and revocation under Hosts.
 - **Fewer re-approvals after restarts.** Keep approved hosts and narrow recurring profiles in the encrypted store, valid again only once the owner signs in.
 - **Stuck launch.** A request expires after 2 hours; an agent whose launch card expired should ask again or end, not wait in `awaiting-grant`.
 - **Agent questions on the approval surface.** Mid-run questions from unattended agents in the same `/admin` inbox and Web Push.

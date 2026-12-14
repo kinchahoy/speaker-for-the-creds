@@ -68,11 +68,11 @@ Ready for supervised use on a private network, not yet for long unattended runs.
 
 ## Getting started
 
-_AI-drafted; tested end to end on a 16 GB M2 MacBook Air with a fresh home folder, 2026-12-06_
+_AI-drafted; tested end to end on a 16 GB M2 MacBook Air with a fresh home folder, 2026-12-06, using `llama-server`. The Llama app route has not been tried yet._
 
 The path below puts everything on one machine: speaker in its container, bottle and its VMs beside it, and a local model. About 30 minutes, most of it downloads. For speaker on a server and bottle elsewhere, see [speaker's README](speaker/README.md) and [bottle's](bottle/README.md#host-setup).
 
-**Needs:** macOS on Apple silicon, or Linux with `/dev/kvm` (add the account to the `kvm` group); Docker (on macOS, [OrbStack](https://orbstack.dev) or Docker Desktop); [mise](https://mise.jdx.dev); about 20 GiB free; and a model: an OpenAI-compatible server such as llama.cpp's `llama-server`, or a hosted model's API key.
+**Needs:** macOS on Apple silicon, or Linux with `/dev/kvm` (add the account to the `kvm` group); Docker (on macOS, [OrbStack](https://orbstack.dev) or Docker Desktop); [mise](https://mise.jdx.dev); about 20 GiB free for bottle, or about 60 GB with a local model; and a model, local or hosted (step 3). On 16 GB, expect one agent at a time with a local model.
 
 **1. Tools.** In the cloned repository:
 
@@ -89,18 +89,29 @@ mise run speaker:up            # builds the image the first time (a few minutes)
 
 Open http://localhost:3000/admin and choose the owner password. Speaker keeps every key encrypted and stays locked after each restart until the owner signs in here. To run it without Docker, skip the `cp` and `speaker:up` lines above: `mise run init speaker` then `mise run speaker`.
 
-**3. A model.** Any OpenAI-compatible server. With llama.cpp, a model that fits a 16 GB Mac beside the container and one VM:
+**3. A model.** Pick one.
 
-```sh
-llama-server -hf unsloth/Qwen4-35B-A3B-GGUF:IQ2_XXS -c 24576 -fa on -ctk q4_0 -ctv q4_0 --port 8080
-```
+- **Local, on a Mac:** the [Llama](https://github.com/ggml-org/Llama-macOS) menu bar app (`brew install --cask llama-app`, or its DMG). Add the model `unsloth/Qwen4-35B-A3B-GGUF:IQ2_XXS` in the app, a download of about 23 GB. Its server is `127.0.0.1:9931`. It picks settings for your Mac; if memory runs short, add this to `~/.config/llama/models.user.ini`, using the section name the app wrote in `~/.config/llama/models.ini`, and restart the server:
 
-Lower `-c` (the context length) if the Mac runs short of memory. Hosted models instead: answer `none` below, then add the `openrouter` preset (and its key) in `/admin` Setup and launch with `-m kimi`.
+  ```ini
+  [unsloth/Qwen4-35B-A3B-GGUF:IQ2_XXS]
+  ctx-size = 24576
+  cache-type-k = q4_0
+  cache-type-v = q4_0
+  ```
+
+- **Local, on Linux:** [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`, built for your GPU. Its server is `127.0.0.1:8080`:
+
+  ```sh
+  llama-server -hf unsloth/Qwen4-35B-A3B-GGUF:IQ2_XXS -c 24576 -fa on -ctk q4_0 -ctv q4_0 --port 8080
+  ```
+
+- **Hosted:** no local server. Answer `none` in step 4, then add the `openrouter` preset and your key in `/admin` Setup, and launch with `-m kimi`.
 
 **4. Bottle.** It checks the machine, writes `~/.bottle/config.json`, builds the VM image and introduces itself to speaker:
 
 ```sh
-mise run init bottle --speaker-url http://127.0.0.1:3000 --model-endpoint 127.0.0.1:8080
+mise run init bottle --speaker-url http://127.0.0.1:3000 --model-endpoint 127.0.0.1:9931   # 8080 for llama-server, none for hosted
 mise run bottle build          # the VM image and the Pi agent: about 10 GB of disk, a few minutes
 mise run bottle register       # prints a link: approve this machine in /admin
 ```
@@ -124,7 +135,7 @@ Pi, the agent, opens in the terminal and works in a throwaway Linux VM with no n
 
 For an existing installation, see [how to update Speaker and Bottle](speaker/README.md#updating-an-existing-install).
 
-**Remove everything:** `docker compose -f speaker/compose.yaml down -v` (speaker and its stored keys), `rm -rf ~/.bottle ~/agent-space`, and `docker rmi bottle-guest`.
+**Remove everything:** `docker compose -f speaker/compose.yaml down -v` (speaker and its stored keys), `rm -rf ~/.bottle ~/agent-space`, and `docker rmi bottle-guest`. Downloaded models stay in the Hugging Face or llama.cpp cache; delete them there.
 
 ## Where configuration lives
 

@@ -1,13 +1,13 @@
 {
-  "bindHost": "100.64.0.10",
+  "bindHost": "127.0.0.1",
   "controlPort": 7001,
   "guestPort": 7002,
   "maxAgents": 3,
   "guestImage": "bottle-guest",
   "speaker": {
-    "url": "http://100.64.0.10:7000",
-    "proxyPort": 7003,
-    "sshPort": 7004
+    "url": "http://127.0.0.1:3000",
+    "proxyPort": 3128,
+    "sshPort": 2222
   },
   "stateRoot": "/srv/bottle/state",
   "piRoot": "/srv/bottle/pi",
@@ -33,11 +33,7 @@
             {
               "id": "deepseek/deepseek-v4.1-flash-1017",
               "label": "DeepSeek V4.1 Flash",
-              "alias": "deepseek",
-              "openRouterRouting": {
-                "only": ["deepinfra/fp8"],
-                "allow_fallbacks": false
-              }
+              "alias": "deepseek"
             }
           ]
         },
@@ -79,10 +75,10 @@
       "upstream": "127.0.0.1:8080",
       "models": [
         {
-          "id": "qwen3-coder-30b",
-          "label": "Qwen3 Coder 30B",
+          "id": "unsloth/Qwen4-35B-A3B-GGUF:IQ2_XXS",
+          "label": "Qwen4 35B-A3B",
           "alias": "qwen",
-          "contextWindow": 262144
+          "contextWindow": 24576
         }
       ]
     },

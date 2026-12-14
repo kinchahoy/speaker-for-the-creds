@@ -2,7 +2,7 @@
 // ~/.bottle/config.json and prints the next steps (build, register, approve). Every question has a flag (`--help`).
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, statfsSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, platform } from "node:os";
+import { homedir, platform, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import * as p from "@clack/prompts";
 import { z } from "zod";
@@ -57,6 +57,7 @@ const speakerUrlProblem = (value: string) => {
 };
 
 const Models = z.object({ data: z.array(z.object({ id: z.string() })) });
+const Props = z.object({ default_generation_settings: z.object({ n_ctx: z.number().int().positive() }) });
 
 async function askText(
   given: string | undefined,
@@ -103,6 +104,15 @@ async function pickModel(endpoint: string, wanted: string | undefined, yes: bool
     ),
   );
 }
+
+// llama.cpp reports the context it actually serves; other servers may not. Asking a router loads the model, which takes a while.
+const contextWindow = (endpoint: string, model: string, apiKey: string | undefined) =>
+  fetch(`http://${endpoint}/props?model=${encodeURIComponent(model)}`, {
+    headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
+    signal: AbortSignal.timeout(180_000),
+  })
+    .then(async (response) => Props.parse(await response.json()).default_generation_settings.n_ctx)
+    .catch(() => undefined);
 
 export async function initBottle(flags: BottleFlags) {
   const yes = flags.yes ?? false;
@@ -166,8 +176,14 @@ export async function initBottle(flags: BottleFlags) {
   const config = { ...example, bindHost: "127.0.0.1", speaker: { ...example.speaker, url: speakerUrl }, stateRoot, outputRoot, piRoot };
   const local = example.modules["local-model"];
   const known = local.models.some((entry: { id: string }) => entry.id === model);
-  if (model) config.modules["local-model"] = { upstream: endpoint, models: known ? local.models : [{ id: model, label: model }], apiKey: picked?.apiKey };
-  else delete config.modules["local-model"];
+  if (model) {
+    const window = await contextWindow(endpoint, model, picked?.apiKey);
+    if (!window) p.log.warn(`${endpoint} did not report a context size: set contextWindow on the model in config.json, or Pi assumes 128k.`);
+    const entry = known ? local.models.find((m: { id: string }) => m.id === model) : { id: model, label: model };
+    config.modules["local-model"] = { upstream: endpoint, models: [{ ...entry, contextWindow: window }], apiKey: picked?.apiKey };
+    // A 16 GB machine holding a local model has room for one VM beside it.
+    if (totalmem() < 17 * 1024 ** 3) config.maxAgents = 1;
+  } else delete config.modules["local-model"];
   // The chosen model is every template's default: a fresh speaker holds no key for the hosted ones (-m picks those).
   if (model) for (const template of config.templates) template.model ??= `local/${model}`;
   try {

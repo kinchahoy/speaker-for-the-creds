@@ -63,7 +63,7 @@ All configuration and encrypted credentials use one unified layout:
 
 - **`DATA_DIR/config.json`** (plain JSON, hot-reloaded): holds `resources`, `groups`, `tiers`, and `features` (optional parts; today only `{ "push": false }` to turn Web Push off).
 - **`DATA_DIR/store.json`** (encrypted): holds `credentials` (keyed by `resourceCfg.credential ?? resourceId` so multiple resources on one account can share a token or rotating OAuth refresh token), speaker's `ssh` key, the proxy `ca`, and Web Push keys/subscriptions.
-- **`speaker/presets.json`**: starter resource configs (`github`, `gitlab`, `slack`, `gcal`, `homeassistant-todo`, `obsidian`, `linear`, `anthropic`, `openai`, `openrouter`, `context7`).
+- **`speaker/presets.json`**: starter resource configs (`github`, `gitlab`, `slack`, `gcal`, `homeassistant`, `homeassistant-todo`, `obsidian`, `linear`, `anthropic`, `openai`, `openrouter`, `context7`).
 
 Each entry in `resources` declares a `kind` implemented by a self-contained `ResourceKind` module in `speaker/kinds/`:
 
