@@ -172,13 +172,13 @@ catalogs:
       version: 2.1.11
     '@types/node':
       specifier: latest
-      version: 26.6.12
+      version: 26.6.11
     commander:
       specifier: latest
       version: 15.1.0
     hono:
       specifier: latest
-      version: 5.0.2
+      version: 5.0.1
     oxfmt:
       specifier: latest
       version: 0.82.0
@@ -191,9 +191,6 @@ catalogs:
     zod:
       specifier: latest
       version: 4.6.7
-
-patchedDependencies:
-  ssh2@1.17.0: 45d156e6d7162d9fcdfcbcabf6bf5ed180fe5229e5e6ac107e94b5e34d26f32a
 
 importers:
 
@@ -210,13 +207,13 @@ importers:
         version: 1.9.0
       '@hono/node-server':
         specifier: 'catalog:'
-        version: 2.1.11(hono@5.0.2)
+        version: 2.1.11(hono@5.0.1)
       commander:
         specifier: 'catalog:'
         version: 15.1.0
       hono:
         specifier: 'catalog:'
-        version: 5.0.2
+        version: 5.0.1
       hookable:
         specifier: ^6.1.2
         version: 6.1.2
@@ -225,10 +222,10 @@ importers:
         version: 10.31.0
       microsandbox:
         specifier: latest
-        version: 0.8.5
+        version: 0.8.4
       proxy-chain:
         specifier: latest
-        version: 3.0.4
+        version: 3.0.3
       undici:
         specifier: latest
         version: 8.14.1
@@ -238,7 +235,7 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 26.6.12
+        version: 26.6.11
       oxfmt:
         specifier: 'catalog:'
         version: 0.82.0
@@ -251,13 +248,13 @@ importers:
     optionalDependencies:
       '@superradcompany/microsandbox-darwin-arm64':
         specifier: latest
-        version: 0.8.5
+        version: 0.8.4
       '@superradcompany/microsandbox-linux-arm64-gnu':
         specifier: latest
-        version: 0.8.5
+        version: 0.8.4
       '@superradcompany/microsandbox-linux-x64-gnu':
         specifier: latest
-        version: 0.8.5
+        version: 0.8.4
 
   speaker:
     dependencies:
@@ -266,7 +263,7 @@ importers:
         version: 1.9.0
       '@hono/node-server':
         specifier: 'catalog:'
-        version: 2.1.11(hono@5.0.2)
+        version: 2.1.11(hono@5.0.1)
       '@modelcontextprotocol/client':
         specifier: latest
         version: 2.5.0
@@ -281,10 +278,10 @@ importers:
         version: 0.45.0
       hono:
         specifier: 'catalog:'
-        version: 5.0.2
+        version: 5.0.1
       hono-rate-limiter:
         specifier: latest
-        version: 0.5.4(hono@5.0.2)
+        version: 0.5.4(hono@5.0.1)
       hookable:
         specifier: ^6.1.2
         version: 6.1.2
@@ -302,7 +299,7 @@ importers:
         version: 10.31.0
       lucide-static:
         specifier: latest
-        version: 1.91.0
+        version: 1.89.0
       marked:
         specifier: ^18.4.1
         version: 18.4.1
@@ -314,7 +311,7 @@ importers:
         version: 1.12.0
       ssh2:
         specifier: latest
-        version: 1.17.0(patch_hash=45d156e6d7162d9fcdfcbcabf6bf5ed180fe5229e5e6ac107e94b5e34d26f32a)
+        version: 1.17.0
       web-push:
         specifier: latest
         version: 4.0.0
@@ -330,7 +327,7 @@ importers:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 26.6.12
+        version: 26.6.11
       '@types/shell-quote':
         specifier: latest
         version: 1.7.5
@@ -411,12 +408,12 @@ packages:
     peerDependencies:
       hono: ^4 || ^5.0.0-0
 
-  '@microsandbox/core@0.8.5':
-    resolution: {integrity: sha512-HaEK2CQru1TRXLkO6grY5FP3nBOhsXCn1PyKKqejTi24cNfxaYKRyL7sl/cth+g/OivdCu247DODk0QJUfmKIA==}
+  '@microsandbox/core@0.8.4':
+    resolution: {integrity: sha512-xyj/l+i3JlJfiX5bDqmuXtu0AJErJqCgO7uWeWcQI8imsBwsY4SBMW2UiXHSzFZN7Ba36FeHqFFfmmcEe70g+w==}
     engines: {node: '>= 22'}
 
-  '@microsandbox/types@0.8.5':
-    resolution: {integrity: sha512-SMVbyDX11dd2u8a5yslfO2FGoTH8lI4ZCb6Xo8EsFO5y4U9ezLWF4fernXMQgCWm3LXysqXm8pP5q+/uH0ZUuA==}
+  '@microsandbox/types@0.8.4':
+    resolution: {integrity: sha512-epTVOr+ncMeQjk3nvwZZ6G5BOJLLWY3a0PcRIaYt6dhD0ElR5T0jUtGUuR9oMeamRzlyxpjTq2qG6owXvJRIVA==}
 
   '@modelcontextprotocol/client@2.5.0':
     resolution: {integrity: sha512-timRBD/kfCcYsLoo8IVonaNJmMx5HHBe74gpdCqShZwykkW9XyhUXbvO6M6Fq1KYrs3bOnJ8VKw36hji8lSscQ==}
@@ -760,34 +757,34 @@ packages:
   '@picocss/pico@2.1.1':
     resolution: {integrity: sha512-kIDugA7Ps4U+2BHxiNHmvgPIQDWPDU4IeU6TNRdvXQM1uZX+FibqDQT2xUOnnO2yq/LUHcwnGlu1hvf4KfXnMg==}
 
-  '@superradcompany/microsandbox-darwin-arm64@0.8.5':
-    resolution: {integrity: sha512-Ws0GpqEQezo00G0Trbh3dskbF7xksf5GRUCwjHGLAoPWv4tF71qgTsFb55XPDBuoe2PsQwXqW6ufbWoQAJS6jQ==}
+  '@superradcompany/microsandbox-darwin-arm64@0.8.4':
+    resolution: {integrity: sha512-2fIhIyfgK/x5YEYnXKk7TCrpDAxsBczLFS0x5wAH5ah973AwD4YR/X9iT+PwJ9ehLZP7bX4VdIw3wXAvkI6f3w==}
     engines: {node: '>= 22'}
     cpu: [arm64]
     os: [darwin]
 
-  '@superradcompany/microsandbox-linux-arm64-gnu@0.8.5':
-    resolution: {integrity: sha512-RbfLEb3Hz1d79a7JpsyhFBt9MwbnCl/afzQdE7U5dzaTIhvcO+JUNvgrAruL2n/lxRpw8f40rROMfph8DYVYiw==}
+  '@superradcompany/microsandbox-linux-arm64-gnu@0.8.4':
+    resolution: {integrity: sha512-IJete7iRvFIT3B4k3dwh74YAbwOC32rbTbl5C531nFooAm9n7kT9vd+IzdiCbDtjt+07rn57QxAq+84rAmdiyQ==}
     engines: {node: '>= 22'}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@superradcompany/microsandbox-linux-x64-gnu@0.8.5':
-    resolution: {integrity: sha512-skMPS18ZF11oEbiZw24fjvf8X2X2KeJPQPXRliJ8GEQShlKMgPlTXg1gBBfRUoUu2c/JsE35LgUZgm+qdkeh/g==}
+  '@superradcompany/microsandbox-linux-x64-gnu@0.8.4':
+    resolution: {integrity: sha512-tscvcKV7eAklJ3AVE4Kw19Fj84NEaSud6j+LcJ4xXTXAIG5y8YuM+cMM6vz7IYPxUO1AspUniJvN4Yk4eM2Htg==}
     engines: {node: '>= 22'}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@superradcompany/microsandbox-win32-arm64-msvc@0.8.5':
-    resolution: {integrity: sha512-GHpSqcTuvf25ztytJBRdGtqXFHgTwC+/I+4JGWUfmk60foSuk3u3hQSa/Pnfvt1RIYZDUbf+cCQPylW8d8ewKA==}
+  '@superradcompany/microsandbox-win32-arm64-msvc@0.8.4':
+    resolution: {integrity: sha512-wtfXxMOLSVdUrpLlJfo8Tc+sSZyvXGzz4l3H+7gSmkhsLZinkQ/NiBtcXJwOL/VSHxRAMtBKpkp9Lk9TJ+tPPQ==}
     engines: {node: '>= 22'}
     cpu: [arm64]
     os: [win32]
 
-  '@superradcompany/microsandbox-win32-x64-msvc@0.8.5':
-    resolution: {integrity: sha512-dwvWtGIExpuKt3K+MvtYohZjhHqCqEiKNOxUrBn1eH8T0DcsMZyBWcID8mTXcU0si72izKCDturlYtwlj+n6Jg==}
+  '@superradcompany/microsandbox-win32-x64-msvc@0.8.4':
+    resolution: {integrity: sha512-7oKTcHtCGmUDvoyB08Ve99Z9xe0KZBFx2iVaXxMMb2Bi+WQdQBwOzg7NiDJpKj7GPtL83gImGPHgT1ugI5nRew==}
     engines: {node: '>= 22'}
     cpu: [x64]
     os: [win32]
@@ -795,8 +792,8 @@ packages:
   '@types/node@18.19.130':
     resolution: {integrity: sha512-GRaXQx6jGfL8sKfaIDD6OupbIHBr9jv7Jnaml9tB7l4v068PAOXqfcujMMo5PhbIs6ggR1XODELqahT2R8v0fg==}
 
-  '@types/node@26.6.12':
-    resolution: {integrity: sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==}
+  '@types/node@26.6.11':
+    resolution: {integrity: sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==}
 
   '@types/shell-quote@1.7.5':
     resolution: {integrity: sha512-+UE8GAGRPbJVQDdxi16dgadcBfQ+KG2vgZhV1+3A1XmHbmwcdwhCUwIdy+d3pAGrbvgRoVSjeI9vOWyq376Yzw==}
@@ -1019,8 +1016,8 @@ packages:
       unstorage:
         optional: true
 
-  hono@5.0.2:
-    resolution: {integrity: sha512-vaAqPgcBs82Oe037YZbFX8gzufCZ6iUQWuRRbAdOI1Gw2CWXaJ0Ytdi0BAFyiKfMn6t7HimkOWtpldE9ne547w==}
+  hono@5.0.1:
+    resolution: {integrity: sha512-siurwv4W+0FS3eK2HSrvq01HB3HPC4dQCKtjiKVArZfCFgZldKjAqjrSJwjGTFY3oDjOrholT29hcV/VzMiiWw==}
     engines: {node: '>=22.12.0'}
 
   hookable@6.1.2:
@@ -1067,16 +1064,16 @@ packages:
     engines: {node: '>=16'}
     hasBin: true
 
-  lucide-static@1.91.0:
-    resolution: {integrity: sha512-yAqxh8H5ZiXzJunysLy+DlCrzblmbtZEd/B2dGhgE//LKKpv1DO7FmyOdypiDYoNQjlqao1fY781tFzZsiBIzg==}
+  lucide-static@1.89.0:
+    resolution: {integrity: sha512-bYYyGCTr49WMpv920sv8hs1YyQquQBi5gnNMfozJXJaSl4N2K7Qa0VYgOYXgar2rqZuIVy3vwB+JY7hXSOXmqw==}
 
   marked@18.4.1:
     resolution: {integrity: sha512-t0LCLuEv9HH38OZDnLhwUQZ/bwCeg0tK8eY3ssZHKEtiYW0nS5CKWqwETSt/pP6OC46Zwa26S1m5bwbjKTJgPA==}
     engines: {node: '>= 20'}
     hasBin: true
 
-  microsandbox@0.8.5:
-    resolution: {integrity: sha512-buoBCmbDfAzBs3JiUVCb1tx5IGXPTPf90M2uFNPhoi9oR4Xy0gHERYs/3hz2AoPb/UIMoNOeUhkJa0rE8cKliw==}
+  microsandbox@0.8.4:
+    resolution: {integrity: sha512-ZpEooGR5KTZ+JbvtP1mOW91jlTeoHtQYVEyfjAbDCFhKcqB6yJMCmNddB9mr/pvSHkn/gHYA/+ko3rgZyna8gw==}
     engines: {node: '>= 22'}
     hasBin: true
 
@@ -1135,8 +1132,8 @@ packages:
       kerberos:
         optional: true
 
-  proxy-chain@3.0.4:
-    resolution: {integrity: sha512-ELQ2fAH5Ctmxjk7e96Ox7JpGRhdA13kZFpFdV8BCB2UfGiNFzKKSKwWqNTxWA39uQM6oCVr7VbEpq3SrwPAzHQ==}
+  proxy-chain@3.0.3:
+    resolution: {integrity: sha512-okxE6QDZKsagndl1iUY86+1xPqfZUd8JLQn5JRa/1PpzCVwwprFK/Uc3++78UIBvBOdbeXbdBZLqd3IqpE7ypA==}
     engines: {node: '>=20.11'}
 
   reflect-metadata@0.2.2:
@@ -1281,15 +1278,15 @@ snapshots:
       fast-wrap-ansi: 0.2.4
       sisteransi: 2.0.1
 
-  '@hono/node-server@2.1.11(hono@5.0.2)':
+  '@hono/node-server@2.1.11(hono@5.0.1)':
     dependencies:
-      hono: 5.0.2
+      hono: 5.0.1
 
-  '@microsandbox/core@0.8.5':
+  '@microsandbox/core@0.8.4':
     dependencies:
-      '@microsandbox/types': 0.8.5
+      '@microsandbox/types': 0.8.4
 
-  '@microsandbox/types@0.8.5': {}
+  '@microsandbox/types@0.8.4': {}
 
   '@modelcontextprotocol/client@2.5.0':
     dependencies:
@@ -1531,26 +1528,26 @@ snapshots:
 
   '@picocss/pico@2.1.1': {}
 
-  '@superradcompany/microsandbox-darwin-arm64@0.8.5':
+  '@superradcompany/microsandbox-darwin-arm64@0.8.4':
     optional: true
 
-  '@superradcompany/microsandbox-linux-arm64-gnu@0.8.5':
+  '@superradcompany/microsandbox-linux-arm64-gnu@0.8.4':
     optional: true
 
-  '@superradcompany/microsandbox-linux-x64-gnu@0.8.5':
+  '@superradcompany/microsandbox-linux-x64-gnu@0.8.4':
     optional: true
 
-  '@superradcompany/microsandbox-win32-arm64-msvc@0.8.5':
+  '@superradcompany/microsandbox-win32-arm64-msvc@0.8.4':
     optional: true
 
-  '@superradcompany/microsandbox-win32-x64-msvc@0.8.5':
+  '@superradcompany/microsandbox-win32-x64-msvc@0.8.4':
     optional: true
 
   '@types/node@18.19.130':
     dependencies:
       undici-types: 5.26.5
 
-  '@types/node@26.6.12':
+  '@types/node@26.6.11':
     dependencies:
       undici-types: 8.9.0
 
@@ -1562,15 +1559,15 @@ snapshots:
 
   '@types/web-push@3.6.4':
     dependencies:
-      '@types/node': 26.6.12
+      '@types/node': 26.6.11
 
   '@types/write-file-atomic@4.0.3':
     dependencies:
-      '@types/node': 26.6.12
+      '@types/node': 26.6.11
 
   '@types/ws@8.18.2':
     dependencies:
-      '@types/node': 26.6.12
+      '@types/node': 26.6.11
 
   '@typescript/typescript-aix-ppc64@7.0.2':
     optional: true
@@ -1710,11 +1707,11 @@ snapshots:
     dependencies:
       fast-string-width: 3.0.2
 
-  hono-rate-limiter@0.5.4(hono@5.0.2):
+  hono-rate-limiter@0.5.4(hono@5.0.1):
     dependencies:
-      hono: 5.0.2
+      hono: 5.0.1
 
-  hono@5.0.2: {}
+  hono@5.0.1: {}
 
   hookable@6.1.2: {}
 
@@ -1760,19 +1757,19 @@ snapshots:
     dependencies:
       commander: 10.0.1
 
-  lucide-static@1.91.0: {}
+  lucide-static@1.89.0: {}
 
   marked@18.4.1: {}
 
-  microsandbox@0.8.5:
+  microsandbox@0.8.4:
     dependencies:
-      '@microsandbox/core': 0.8.5
+      '@microsandbox/core': 0.8.4
     optionalDependencies:
-      '@superradcompany/microsandbox-darwin-arm64': 0.8.5
-      '@superradcompany/microsandbox-linux-arm64-gnu': 0.8.5
-      '@superradcompany/microsandbox-linux-x64-gnu': 0.8.5
-      '@superradcompany/microsandbox-win32-arm64-msvc': 0.8.5
-      '@superradcompany/microsandbox-win32-x64-msvc': 0.8.5
+      '@superradcompany/microsandbox-darwin-arm64': 0.8.4
+      '@superradcompany/microsandbox-linux-arm64-gnu': 0.8.4
+      '@superradcompany/microsandbox-linux-x64-gnu': 0.8.4
+      '@superradcompany/microsandbox-win32-arm64-msvc': 0.8.4
+      '@superradcompany/microsandbox-win32-x64-msvc': 0.8.4
 
   minimalistic-assert@1.0.1: {}
 
@@ -1833,7 +1830,7 @@ snapshots:
 
   proxy-agent-negotiate@1.1.0: {}
 
-  proxy-chain@3.0.4:
+  proxy-chain@3.0.3:
     dependencies:
       socks: 2.8.11
       socks-proxy-agent: 10.1.0
@@ -1874,7 +1871,7 @@ snapshots:
       ip-address: 10.7.7
       smart-buffer: 4.2.0
 
-  ssh2@1.17.0(patch_hash=45d156e6d7162d9fcdfcbcabf6bf5ed180fe5229e5e6ac107e94b5e34d26f32a):
+  ssh2@1.17.0:
     dependencies:
       asn1: 0.2.6
       bcrypt-pbkdf: 1.0.2

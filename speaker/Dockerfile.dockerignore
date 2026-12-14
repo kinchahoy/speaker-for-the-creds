@@ -3,7 +3,6 @@
 !pnpm-workspace.yaml
 !package.json
 !pnpm-lock.yaml
-!patches
 !bottle/package.json
 !speaker/package.json
 !speaker/*.ts

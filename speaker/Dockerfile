@@ -11,7 +11,6 @@ RUN npm install -g pnpm@latest
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY speaker/package.json speaker/
 COPY bottle/package.json bottle/
-COPY patches patches
 RUN if [ "$LOCKED" = 1 ]; then pnpm install --filter speaker --prod --frozen-lockfile --ignore-scripts; \
   else pnpm update --filter speaker --prod --ignore-scripts --config.lockfile=false; fi
 
