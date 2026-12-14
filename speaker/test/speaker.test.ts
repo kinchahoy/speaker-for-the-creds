@@ -312,6 +312,8 @@ const chromium = () => {
 }
 
 test('a browser site: the owner signs in through the live view, then a granted agent drives it with allowlisted commands', async (t) => {
+  // First: it throws when Chromium is missing, and a server already listening would keep the run alive.
+  const executable = chromium()
   // A login form that sets a cookie and greets the signed-in user.
   const site = createServer((req, res) => {
     if (req.method === 'POST') {
@@ -342,7 +344,7 @@ test('a browser site: the owner signs in through the live view, then a granted a
       ...process.env,
       BROWSER_BROKER_PORT: String(port),
       BROWSER_BROKER_TOKEN: token,
-      AGENT_BROWSER_EXECUTABLE_PATH: chromium(),
+      AGENT_BROWSER_EXECUTABLE_PATH: executable,
     },
     stdio: ['ignore', 'pipe', 'inherit'],
   })
