@@ -22,6 +22,8 @@ export const localModelSchema = z
       .array(ModelEntry)
       .min(1)
       .refine((models) => unique(models.map(({ id }) => id)), "local-model repeats a model id"),
+    /** For a server that demands a key (Unsloth Studio, `llama-server --api-key`). Sent from the host; the VM never sees it. */
+    apiKey: z.string().min(1).optional(),
     wake: z.object({ command: z.string().min(1), waitSeconds: z.number().positive().default(180) }).optional(),
   })
   .strict();
@@ -29,10 +31,11 @@ export const localModelSchema = z
 export type LocalModelOptions = z.infer<typeof localModelSchema>;
 
 /** Shared upstream probe, wake-once, same-origin route, and Pi `local` provider used by local model modules. */
-export const createLocalUpstream = ({ upstream, models, wake }: LocalModelOptions) => {
+export const createLocalUpstream = ({ upstream, models, wake, apiKey }: LocalModelOptions) => {
   const base = `http://${upstream}`;
+  const headers: Record<string, string> = apiKey ? { authorization: `Bearer ${apiKey}` } : {};
   const up = () =>
-    fetch(`${base}/v1/models`, { signal: AbortSignal.timeout(2_000) }).then(
+    fetch(`${base}/v1/models`, { headers, signal: AbortSignal.timeout(2_000) }).then(
       (response) => response.ok,
       () => false,
     );
@@ -66,7 +69,7 @@ export const createLocalUpstream = ({ upstream, models, wake }: LocalModelOption
       if (path.startsWith("/hosted/")) return undefined;
       const target = new URL(path, base);
       if (target.origin !== new URL(base).origin) return { refuse: render("http-one-host") };
-      return { target, ...(wake && { revive: async () => !(await up()) && ready() }) };
+      return { target, headers, ...(wake && { revive: async () => !(await up()) && ready() }) };
     },
     up,
   };
@@ -78,7 +81,7 @@ export const createLocalUpstream = ({ upstream, models, wake }: LocalModelOption
     },
   };
 
-  return { base, up, ready, modelSource, hooks };
+  return { base, headers, up, ready, modelSource, hooks };
 };
 
 /**

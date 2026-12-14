@@ -11,7 +11,7 @@ import { bottleHome, configPathFromEnv, microsandboxHome, validateConfig } from 
 import { localModelProblem } from "./src/modules/local-model.ts";
 import { answered, ask, fail, ok } from "../speaker/init.ts";
 
-export type BottleFlags = { yes?: boolean; speakerUrl?: string; modelEndpoint?: string; model?: string; link?: boolean };
+export type BottleFlags = { yes?: boolean; speakerUrl?: string; modelEndpoint?: string; modelApiKey?: string; model?: string; link?: boolean };
 
 const here = import.meta.dirname;
 const MIN_FREE_GIB = 20;
@@ -73,21 +73,34 @@ async function askText(
   return problem ? fail(...invalid(value, problem)) : value;
 }
 
-async function pickModel(endpoint: string, wanted: string | undefined, yes: boolean) {
+async function pickModel(endpoint: string, wanted: string | undefined, yes: boolean, apiKey: string | undefined) {
   const url = `http://${endpoint}/v1/models`;
-  const listed = await fetch(url, { signal: AbortSignal.timeout(5_000) })
-    .then(async (response) => Models.parse(await response.json()).data.map((entry) => entry.id))
-    .catch(() => fail(`the model server did not answer ${url} with a model list`, "start it, or correct the host:port (an OpenAI-compatible server)"));
+  const get = (key: string | undefined) => fetch(url, { headers: key ? { authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(5_000) });
+  const unanswered = () => fail(`the model server did not answer ${url} with a model list`, "start it, or correct the host:port (an OpenAI-compatible server)");
+  let response = await get(apiKey).catch(unanswered);
+  if (response.status === 401 && !apiKey && !yes) {
+    apiKey = answered(await p.password({ message: "The model server wants an API key" }));
+    response = await get(apiKey).catch(unanswered);
+  }
+  if (response.status === 401) fail(`${url} refused the API key`, "pass the server's key with --model-api-key");
+  const listed = await response
+    .json()
+    .then((body) => Models.parse(body).data.map((entry) => entry.id))
+    .catch(unanswered);
   if (listed.length === 0) fail(`${url} lists no models`, "load a model on that server");
-  if (wanted !== undefined) return listed.includes(wanted) ? wanted : fail(`${endpoint} does not serve model ${wanted}`, `use one of: ${listed.join(", ")}`);
-  if (listed.length === 1) return listed[0]!;
+  const chosen = (model: string) => ({ model, apiKey });
+  if (wanted !== undefined)
+    return listed.includes(wanted) ? chosen(wanted) : fail(`${endpoint} does not serve model ${wanted}`, `use one of: ${listed.join(", ")}`);
+  if (listed.length === 1) return chosen(listed[0]!);
   if (yes) fail(`${endpoint} serves several models (${listed.join(", ")})`, "pass --model <id>");
-  return answered(
-    await p.autocomplete({
-      message: `Model (${listed.length} available; type to filter, arrows move, Enter picks the highlighted one)`,
-      maxItems: 8,
-      options: listed.map((id) => ({ value: id, label: id })),
-    }),
+  return chosen(
+    answered(
+      await p.autocomplete({
+        message: `Model (${listed.length} available; type to filter, arrows move, Enter picks the highlighted one)`,
+        maxItems: 8,
+        options: listed.map((id) => ({ value: id, label: id })),
+      }),
+    ),
   );
 }
 
@@ -146,13 +159,14 @@ export async function initBottle(flags: BottleFlags) {
     ["--yes needs the model server", "pass --model-endpoint host:port, or --model-endpoint none"],
     (value, problem) => [`the model server ${value} ${problem}`, "pass --model-endpoint host:port, or none"],
   );
-  const model = endpoint === "none" ? undefined : await pickModel(endpoint, flags.model, yes);
+  const picked = endpoint === "none" ? undefined : await pickModel(endpoint, flags.model, yes, flags.modelApiKey);
+  const model = picked?.model;
 
   const example = JSON.parse(readFileSync(join(here, "config.example.json"), "utf8"));
   const config = { ...example, bindHost: "127.0.0.1", speaker: { ...example.speaker, url: speakerUrl }, stateRoot, outputRoot, piRoot };
   const local = example.modules["local-model"];
   const known = local.models.some((entry: { id: string }) => entry.id === model);
-  if (model) config.modules["local-model"] = { upstream: endpoint, models: known ? local.models : [{ id: model, label: model }] };
+  if (model) config.modules["local-model"] = { upstream: endpoint, models: known ? local.models : [{ id: model, label: model }], apiKey: picked?.apiKey };
   else delete config.modules["local-model"];
   // The chosen model is every template's default: a fresh speaker holds no key for the hosted ones (-m picks those).
   if (model) for (const template of config.templates) template.model ??= `local/${model}`;

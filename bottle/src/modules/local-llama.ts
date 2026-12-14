@@ -20,11 +20,11 @@ const normalizeStatus = (value?: string): LocalModelStatus["status"] =>
 export default defineModule({
   schema: localModelSchema,
   create: (options) => {
-    const { base, ready, modelSource, hooks } = createLocalUpstream(options);
+    const { base, headers, ready, modelSource, hooks } = createLocalUpstream(options);
     const labels = new Map(options.models.map(({ id, label }) => [id, label]));
 
     const readPresets = async () => {
-      const res = await fetch(`${base}/models`, { signal: AbortSignal.timeout(2_000) });
+      const res = await fetch(`${base}/models`, { headers, signal: AbortSignal.timeout(2_000) });
       if (!res.ok) throw new Error(`llama /models answered ${res.status}`);
       const { data } = (await res.json()) as { data?: LlamaModelRow[] };
       const rows = Array.isArray(data) ? data : [];
@@ -47,7 +47,7 @@ export default defineModule({
       const activeRequests = activeRow?.status?.active_requests ?? 0;
       let busyReason = activeRequests > 0 ? `serving ${activeRequests} request${activeRequests > 1 ? "s" : ""} on ${activeEntry?.id}` : undefined;
       if (!busyReason && activeEntry?.status === "loaded") {
-        const response = await fetch(`${base}/slots?model=${encodeURIComponent(activeEntry.id)}`, { signal: AbortSignal.timeout(2_000) })
+        const response = await fetch(`${base}/slots?model=${encodeURIComponent(activeEntry.id)}`, { headers, signal: AbortSignal.timeout(2_000) })
           .then((res) => (res.ok ? (res.json() as Promise<LlamaSlot[]>) : undefined))
           .catch(() => undefined);
         if (Array.isArray(response) && response.some((slot) => slot.is_processing === true)) busyReason = `serving a request on ${activeEntry.id}`;
@@ -80,7 +80,7 @@ export default defineModule({
 
         const res = await fetch(`${base}/models/load`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { ...headers, "content-type": "application/json" },
           body: JSON.stringify({ model }),
           signal: AbortSignal.timeout(30_000),
         }).catch((error: Error) => {
