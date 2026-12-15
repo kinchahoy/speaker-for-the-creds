@@ -614,7 +614,7 @@ const themeButton = html`<button type="button" id="theme" aria-label="Change the
 const confirmDialog = html`<dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body"><article><h3 id="confirm-title">Confirm</h3><p id="confirm-body"></p><footer><button type="button" data-no>Keep</button><button type="button" class="danger" id="confirm-yes" data-yes>Confirm</button></footer></article></dialog>`
 
 export const layout = (nonce: string | undefined, section: Section, body: Html | string, pending = 0) =>
-  html`${head(nonce, pending)}<body hx-boost="true" hx-ext="morph,sse" sse-connect="/admin/events" hx-disabled-elt="find button"><header><a class="brand" href="/admin">${logo}<strong>Speaker for the <em>creds</em></strong></a><nav aria-label="Sections">${sections.map(
+  html`${head(nonce, pending)}<body hx-boost="true" hx-ext="morph,sse" sse-connect="/admin/events"><header><a class="brand" href="/admin">${logo}<strong>Speaker for the <em>creds</em></strong></a><nav aria-label="Sections">${sections.map(
     ([id, label, href]) =>
       html`<a href="${href}" ${raw(id === section ? 'aria-current="page"' : '')}>${label}${id === 'agents' ? html`<span class="count" id="nav-count" ${raw(pending ? '' : 'hidden')}>${pending}</span>` : ''}</a>`,
   )}</nav><div class="header-right"><span id="live-status" role="status" hidden></span>${themeButton}</div></header><main>${typeof body === 'string' ? raw(body) : body}</main>${confirmDialog}</body></html>`
@@ -1348,7 +1348,7 @@ canvas.onmousedown = (e) => { canvas.focus(); mouse('mousePressed', e) }
 canvas.onmouseup = (e) => mouse('mouseReleased', e)
 canvas.onmousemove = (e) => mouse('mouseMoved', e, { button: 'none', clickCount: 0 })
 canvas.onwheel = (e) => { e.preventDefault(); mouse('mouseWheel', e, { button: 'none', clickCount: 0, deltaX: e.deltaX, deltaY: e.deltaY }) }
-const codes = { Enter: 13, Backspace: 8, Tab: 9, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }
+const codes = { Enter: 13, Backspace: 8, Delete: 46, Tab: 9, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }
 const char = (text) => send({ type: 'input_keyboard', eventType: 'char', text })
 canvas.onkeydown = (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return
@@ -1358,7 +1358,8 @@ canvas.onkeydown = (e) => {
   else if (e.key.length === 1) char(e.key)
 }
 // A pasted password (from a password manager) is typed in, one character at a time.
-document.onpaste = (e) => { for (const c of e.clipboardData.getData('text')) char(c) }`
+document.onpaste = (e) => { for (const c of e.clipboardData.getData('text')) char(c) }
+document.querySelectorAll('time[data-local]').forEach((t) => { t.textContent = new Date(t.dateTime).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) })`
 
 export const browserPage = (nonce: string | undefined, site: string, until: number) =>
-  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${site} · Speaker for the creds</title><style>${raw(css)}</style><script nonce="${nonce ?? ''}">${raw(themeHeadScript)}</script></head><body><main class="browser-view"><h1>${site} <small id="status">Connecting</small></h1><p>Click into the page and sign in; paste works for passwords. Agents holding <code>${site}.use</code> use this session until it closes ${local(until, 'Closes ')}. <a href="/admin/setup#setup-resources">Back to Setup</a></p><canvas width="1280" height="720" tabindex="0" aria-label="Live view of ${site}"></canvas><script nonce="${nonce ?? ''}">${raw(viewScript)}</script></main></body></html>`
+  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${site} · Speaker for the creds</title><style>${raw(css)}</style><script nonce="${nonce ?? ''}">${raw(themeHeadScript)}</script></head><body><main class="browser-view"><h1>${site} <small id="status">Connecting</small></h1><p>Click into the page and sign in; paste works for passwords. Agents holding <code>${site}.use</code> use this session until ${local(until)}. <a href="/admin/setup#setup-resources">Back to Setup</a></p><canvas width="1280" height="720" tabindex="0" aria-label="Live view of ${site}"></canvas><script nonce="${nonce ?? ''}">${raw(viewScript)}</script></main></body></html>`

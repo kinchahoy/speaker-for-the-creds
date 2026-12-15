@@ -100,8 +100,11 @@ export function createBrowser(env: Env) {
       method: 'POST',
       headers: { authorization: `Bearer ${env.broker.token}`, 'content-type': 'application/json' },
       body: JSON.stringify({ args, screenshot }),
+    }).catch(() => {
+      throw new HTTPException(502, { message: 'Browser broker is unreachable' })
     })
-    if (!response.ok) throw new Error(`browser broker answered ${response.status}: ${await response.text()}`)
+    if (!response.ok)
+      throw new HTTPException(502, { message: `Browser broker answered ${response.status}: ${await response.text()}` })
     return brokerReply.parse(await response.json())
   }
   // Why the command cannot run on this site, or undefined when it may.
@@ -126,7 +129,7 @@ export function createBrowser(env: Env) {
     if (!setup) throw new HTTPException(404, { message: `There is no browser site ${site}` })
     if (!env.wanted(site))
       throw new HTTPException(409, {
-        message: `No agent holds or is asking for browser:${site}; it opens once one does (from its approval card or here)`,
+        message: `No agent holds or is asking for browser:${site}; it opens once one does (here in Setup)`,
       })
     // Recorded before the first await, so a second open (or a close) while this one runs is refused.
     const session: Session = {
@@ -192,11 +195,18 @@ export function createBrowser(env: Env) {
     const back = '/admin/setup#setup-resources'
     admin.post('/browser/:site/open', async (c) => {
       const { life } = z.object({ life: z.enum(['1h', '8h', '1d']) }).parse(await fields(c))
-      await open(c.req.param('site'), lifetimes[life])
+      try {
+        await open(c.req.param('site'), lifetimes[life])
+      } catch (err) {
+        if (err instanceof HTTPException && [404, 409, 502, 503].includes(err.status))
+          return c.redirect(`/admin/setup?error=${encodeURIComponent(err.message)}#setup-resources`, 303)
+        throw err
+      }
       return c.redirect(`/admin/browser/${encodeURIComponent(c.req.param('site'))}`, 303)
     })
     admin.post('/browser/:site/close', async (c) => {
-      await close(c.req.param('site'), 'closed by the owner')
+      const site = c.req.param('site')
+      if (live(site)) await close(site, 'closed by the owner')
       return c.redirect(back, 303)
     })
     // The live view. A WebSocket upgrade is a GET, so the admin same-origin check does not cover it: check Origin here.
