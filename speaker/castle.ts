@@ -44,12 +44,12 @@ export async function castle() {
       ctx.globalAlpha = 1
     }
     const open = phase(11.2, 0.75) - phase(14.2, 0.75)
+    const arch = new Path2D(`M-6 ${floor}V61L-4 57L0 54L4 57L6 61V${floor}Z`)
     if (open) {
       ctx.save()
       ctx.translate(gate, 0)
-      ctx.clip(new Path2D(`M-6 ${floor}V61L-4 57L0 54L4 57L6 61V${floor}Z`))
+      ctx.clip(arch)
       ctx.drawImage(art, 128, 46, 12, 28, -6, 54, 12, floor - 54)
-      ctx.drawImage(art, gate - 6, 54, 12, floor - 54, -6 - round(12 * open), 54, 12, floor - 54)
       ctx.restore()
     }
 
@@ -80,16 +80,17 @@ export async function castle() {
 
     const arrive = phase(0, 3.2),
       travel = phase(8, 3),
-      enter = phase(12, 1.6)
-    const x = round(254 - 192 * arrive + (gate - 74) * travel + 12 * enter)
-    const y = round(133 - 28 * arrive + (floor - 98) * travel - 7 * enter)
-    if (enter < 1) {
+      approach = phase(12, 1),
+      enter = phase(13, 1.9)
+    const x = round(254 - 192 * arrive + (gate - 74) * travel + 12 * approach)
+    const y = round(133 - 28 * arrive + (floor - 98) * travel - 7 * approach - 14 * enter)
+    if (enter < 1 || open) {
       ctx.save()
       ctx.translate(x, y)
-      const size = 1 - 0.2 * travel - 0.8 * enter
+      const size = 1 - 0.2 * travel - 0.18 * approach - 0.4 * enter
       ctx.scale(t < 7.5 ? -size : size, size)
       dot(-11, -1, ink, 22)
-      const moving = arrive < 1 || (travel > 0 && travel < 1) || enter > 0
+      const moving = arrive < 1 || (travel > 0 && travel < 1) || approach > 0
       dot(-5, -25, '#fff7c6', 1, 5)
       dot(-5, -26, tick % 12 < 3 ? gold : ink, 2, 2)
       sprite(56, 18, 22, -9, -22)
@@ -97,6 +98,15 @@ export async function castle() {
       const lift = phase(6.5, 0.5) - phase(11, 0.5)
       for (let i = 0; i <= 6; i++) dot(6 + i, -10 - round(i * lift), '#a26fff', 2, 2)
       sprite(88, 7, 5, 10, -14 - 6 * lift)
+      ctx.restore()
+    }
+
+    // Close the door in front of the receding droid.
+    if (open && open < 1) {
+      ctx.save()
+      ctx.translate(gate, 0)
+      ctx.clip(arch)
+      ctx.drawImage(art, gate - 6, 54, 12, floor - 54, -6 - round(12 * open), 54, 12, floor - 54)
       ctx.restore()
     }
 
