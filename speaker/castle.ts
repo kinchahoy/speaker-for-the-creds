@@ -20,8 +20,9 @@ export async function castle() {
     { x: 197, sx: 0, sy: 216, torches: [181, 207], floor: 86, jewel: 50, color: '#ff344f' },
     { x: 225, sx: 98, sy: 216, torches: [207, 235], floor: 91, jewel: 63, color: '#45f646' },
   ]
+  let door = 0
   function draw(frame: number) {
-    const door = Math.floor(frame / 204) % 3
+    if (frame % 204 === 0) door = (door + (Math.random() < 0.5 ? 1 : 2)) % doors.length
     const { x: gate, sx, sy, torches, floor, jewel, color } = doors[door]
     const tick = frame % 204,
       t = tick / 12
@@ -33,7 +34,20 @@ export async function castle() {
     if (tick % 55 > 1) sprite(132, 4, 2, 28, 64)
     if (tick % 72 < 18) dot(136, 49, gold)
     if (tick % 87 < 9) dot(83, 59, gold, 2)
-    if (frame % 151 < 5) sprite(116, 5, 5, Math.floor(frame / 151) % 2 ? 124 : 139, 37)
+    const twinkle = (x: number, y: number, age: number) => {
+      if (age < 0 || age > 6) return
+      if (age >= 2 && age <= 4) {
+        dot(x - 1, y, '#a26fff', 3)
+        dot(x, y - 1, '#a26fff', 1, 3)
+      }
+      dot(x, y, '#fff7c6')
+    }
+    const beat = frame % 96
+    if (frame % 192 < 96) twinkle(126, 39, beat)
+    else {
+      twinkle(141, 37, beat)
+      twinkle(112, 34, beat - 2)
+    }
 
     // Fade in the matching torchlight, then slide the door into its jamb.
     const light = phase(7, 0.4) - phase(15, 0.6)
