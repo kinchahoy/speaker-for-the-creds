@@ -241,15 +241,14 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 .front{max-width:44rem;margin:0 auto;padding:22px 0 44px}
 .front>header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding-bottom:12px;margin-bottom:18px;border-bottom:1px solid var(--line)}
 .front .auth-brand{margin:0;font-size:17px}
-.front-intro{font-size:14px;line-height:1.55;margin-bottom:14px}
-.front-intro h1{font-size:20px;letter-spacing:-.4px;margin:0 0 6px}
-.front-intro p{margin:0 0 8px;color:var(--muted)}
-.front-links{display:flex;gap:14px;align-items:center;font-size:13px}
-.sq-stage{margin:14px 0 18px;border:1px solid var(--line);border-radius:10px;background:#000;overflow:hidden;box-shadow:light-dark(0 8px 24px rgba(18,22,40,.16),none)}
+.front-intro{font-size:14px;line-height:1.55;margin:0 0 14px;color:var(--muted)}
+.front-intro h1{display:none}
+.front-intro p{margin:0}
+.front-nav{display:flex;align-items:center;gap:12px}
+.front-nav>a:not(.btn){font-size:13px;color:var(--muted);text-decoration:none}
+.front-nav>a:not(.btn):hover{color:var(--accent)}
+.sq-stage{margin:0 0 16px;border:1px solid var(--line);border-radius:10px;background:#000;overflow:hidden;box-shadow:light-dark(0 8px 24px rgba(18,22,40,.16),none)}
 .sq-svg{display:block;width:100%;height:auto;image-rendering:pixelated}
-.sq-cap{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 12px;border-top:1px solid #262a42;background:#131526;color:#b8bfe0;font:12px/1.4 ui-monospace,monospace}
-.sq-cap a{color:#c5baff;text-decoration:none;white-space:nowrap}
-.sq-cap a:hover{text-decoration:underline}
 .sq-bot{animation:sqBot 8s steps(1,end) infinite}
 .sq-card{animation:sqCard 8s steps(1,end) infinite}
 .sq-orb{animation:sqOrb 2.2s steps(2,end) infinite}
@@ -832,10 +831,6 @@ const frontScene = html`<figure class="sq-stage">
     <text x="8" y="149" fill="#f1f2fc" font-family="ui-monospace,monospace" font-size="9">&gt; ask oracle for lavender door (1h)</text>
     <rect class="sq-cur" x="206" y="142" width="6" height="8" fill="#f1f2fc"/>
   </svg>
-  <figcaption class="sq-cap">
-    <span>Speaker for the creds™ · temporary pass to one door, keyring stays sealed.</span>
-    <a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener">GitHub README ↗</a>
-  </figcaption>
 </figure>`
 
 export const frontPage = (help: string) => {
@@ -843,7 +838,7 @@ export const frontPage = (help: string) => {
   const split = clean.indexOf('\n---\n')
   const introMd = split === -1 ? '' : clean.slice(0, split)
   const agentMd = split === -1 ? clean : clean.slice(split + 5)
-  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style></head><body><main class="front"><header><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><a href="/admin" class="btn primary">Owner sign-in</a></header>${frontScene}${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}</section>` : ''}<details class="agent-doc"><summary>Agent instructions (SKILL.md · plain Markdown for curl)</summary><article class="doc">${raw(marked.parse(agentMd, { async: false }))}</article></details></main></body></html>`
+  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style></head><body><main class="front"><header><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><div class="front-nav"><a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener">GitHub ↗</a><a href="/admin" class="btn primary">Owner sign-in</a></div></header>${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}</section>` : ''}${frontScene}<details class="agent-doc"><summary>Agent instructions (SKILL.md · plain Markdown for curl)</summary><article class="doc">${raw(marked.parse(agentMd, { async: false }))}</article></details></main></body></html>`
 }
 
 export const signInPage = (
