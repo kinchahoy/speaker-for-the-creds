@@ -5,18 +5,17 @@ description: "Get timeboxed, owner-approved access through speaker-creds: HTTP A
 
 # `✍︎` speaker-creds
 
-Agents request temporary access. The owner decides what to share and for how long.
+Speaker for the creds lets you give agents time-limited access to resources and APIs without sharing the underlying credentials.
 
 ---
 
-## `✧` For agents
-
 `speaker-creds` (`$SPEAKER_URL`) holds the owner's keys and proxies requests so real credentials stay off this machine. Keep your bearer token out of output. *(Inside a bottle VM, use `request_capability` and `speaker` instead.)*
 
-### 1. Enroll once
+## 1. Enroll once
 
 ```sh
-curl -fsSL "$SPEAKER_URL/_speaker/enroll.sh" | sh -s -- "<task in <=8 words>" "<model · app>"
+curl -fsSL "$SPEAKER_URL/_speaker/enroll.sh" |
+  sh -s -- "<task in <=8 words>" "<model · app>"
 ```
 
 Writes `${XDG_STATE_HOME:-$HOME/.local/state}/speaker/header` (`Authorization: Bearer <token>`, mode 600), prints the catalog, and (if enabled) installs `ca-bundle.pem` + `with-proxy`. If `ENROLL_TOKEN` is set on the server, export `SPEAKER_ENROLL_TOKEN` first.
@@ -25,23 +24,26 @@ Writes `${XDG_STATE_HOME:-$HOME/.local/state}/speaker/header` (`Authorization: B
 
 Send `Speaker-Agent: <short-task-id>` on every call so the owner can tell tasks apart on approval cards.
 
-### 2. Request & call
+## 2. Request access and call a service
 
 ```sh
 H="${XDG_STATE_HOME:-$HOME/.local/state}/speaker/header"
 
 # Ask explicitly (recommended; Speaker-Wait holds up to 120s):
-curl -s -m 70 -H @"$H" -H 'Speaker-Agent: <task-id>' -H 'Speaker-Wait: 60' \
-  -H 'content-type: application/json' \
+curl -s -m 70 -H @"$H" -H 'Speaker-Agent: <task-id>' \
+  -H 'Speaker-Wait: 60' -H 'content-type: application/json' \
   -d '{"want":["<resource>.read"],"reason":"<one sentence>","duration":"2h"}' \
   "$SPEAKER_URL/_speaker/requests"
 
 # Or call directly (add Speaker-Reason + Speaker-Wait to file a card inline):
-curl -s -H @"$H" -H 'Speaker-Agent: <task-id>' "$SPEAKER_URL/<resource>/<path>"
+curl -s -H @"$H" -H 'Speaker-Agent: <task-id>' \
+  "$SPEAKER_URL/<resource>/<path>"
 ```
 
 - **`want` items:** shorthand `"<resource>.<action>"` (e.g. `notes.read`, `github.write`, `homelab.run`, `amazon.use`), `"group:<name>"`, or scoped JSON `{"resource":"gitlab","action":"write","project":"org/app","max":40}`.
 - **Durations:** `30m` | `1h` | `2h` | `1d` | `30d`. Repeating the same items joins an existing pending card.
+
+## 3. Resource reference
 
 | Need | Grant | Usage |
 | --- | --- | --- |
@@ -53,7 +55,7 @@ curl -s -H @"$H" -H 'Speaker-Agent: <task-id>' "$SPEAKER_URL/<resource>/<path>"
 | SSH / folder | `<target>.run`, `<share>.read`/`.write` | Pass `"sshKey":"<ed25519-pub>"` in request; use exact commands from catalog (`ssh`/`folder` names are unlisted) |
 | Bundle | `group:<name>` | Grants all items in the group on one card |
 
-### 3. Errors
+## 4. Troubleshooting
 
 Errors return JSON `{ error, message, next?, tell_user? }`:
 

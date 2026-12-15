@@ -243,33 +243,51 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 .front{max-width:720px;margin:0 auto;padding:22px 0 44px}
 .front>header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding-bottom:12px;margin-bottom:18px;border-bottom:1px solid var(--line)}
 .front .auth-brand{margin:0;font-size:17px}
-.front-intro{font-size:14px;line-height:1.55;margin:0 0 14px;color:var(--muted)}
+.front-intro{max-width:60ch;margin:18px auto 22px;text-align:center;line-height:1.55;text-wrap:balance}
 .front-intro h1{display:none}
 .front-intro p{margin:0}
+.front-intro p+p{margin-top:6px;color:var(--muted);font-size:14px}
 .front-nav{display:flex;align-items:center;gap:12px}
 .front-nav>a:not(.btn){font-size:13px;color:var(--muted);text-decoration:none}
 .front-nav>a:not(.btn):hover{color:var(--accent)}
-.front canvas{display:block;width:100%;height:auto;image-rendering:pixelated;background:#060315;margin-bottom:16px}
-.agent-doc{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:0 14px}
-.agent-doc>summary{display:flex;align-items:center;gap:8px;min-height:42px;font-size:13.5px;font-weight:650;color:var(--ink);list-style:none;cursor:pointer}
-.agent-doc>summary::-webkit-details-marker{display:none}
-.agent-doc>summary::after{content:"Show";margin-left:auto;font-size:12px;font-weight:550;color:var(--accent)}
-.agent-doc[open]>summary::after{content:"Hide"}
-.agent-doc[open]{padding-bottom:14px}
-.agent-doc .doc{border-top:1px solid var(--line);padding-top:12px}
-.doc{font-size:13.5px;line-height:1.52}
-.doc h1{font-size:18px;letter-spacing:-.3px;margin:0 0 .45em}
-.doc h2{font-size:14.5px;letter-spacing:-.2px;margin:1.25em 0 .4em;color:var(--ink)}
-.doc h3{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--accent);margin:1.3em 0 .4em}
-.doc p,.doc ul{margin:.45em 0}
-.doc ul{padding-left:18px}
-.doc pre{padding:9px 12px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:7px;background:var(--surface-2);overflow-x:auto;font:12px/1.45 ui-monospace,monospace;margin:.6em 0}
-.doc :not(pre)>code{padding:1px 5px;border-radius:4px;background:var(--surface-2);font:12px ui-monospace,monospace}
-.doc table{width:100%;border-collapse:collapse;font-size:12.5px;margin:.65em 0}
-.doc th,.doc td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-.doc th{color:var(--muted);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em}
-.doc tbody tr:hover{background:var(--surface-2)}
-.doc hr{border:0;border-top:1px solid var(--line);margin:1.25em 0}
+.front canvas{display:block;width:100%;height:auto;image-rendering:pixelated;background:#060315}
+.front button{border:0;min-height:36px;padding:0 8px;color:var(--accent);font-size:13px;font-weight:600}
+.agent-guide{border-block:1px solid var(--line);padding:6px 0}
+.agent-guide button{float:right}
+.agent-guide summary{min-height:36px;line-height:36px;font-weight:650;width:fit-content}
+.agent-guide summary::marker{color:var(--accent)}
+.doc{clear:both;font-size:15px;line-height:1.6;overflow-wrap:anywhere;padding:8px 0}
+.doc h2{font-size:18px;letter-spacing:-.3px;margin:1.5em 0 .5em;color:var(--accent)}
+.doc p,.doc ul{margin:.8em 0}
+.doc li+li{margin-top:.45em}
+.doc ul{padding-left:20px}
+.doc pre{padding:12px 14px;background:var(--surface-2);border-radius:8px;white-space:pre-wrap;line-height:1.5}
+.doc pre:has(button)::before{content:'Shell';color:var(--muted);font:600 12px/36px system-ui}
+.doc pre code{display:block;clear:both}
+.doc :not(pre)>code{color:color-mix(in srgb,var(--accent) 40%,var(--ink))}
+.doc>a,.doc summary{font-size:14px;color:var(--accent);line-height:36px}
+.doc summary{font-weight:550}
+.doc table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.5}
+.doc th,.doc td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.doc th{color:var(--muted);font-weight:600;font-size:13px}
+.doc td:first-child{width:23%;font-weight:600}
+.doc td:nth-child(2){width:25%}
+@media(max-width:640px){
+ .doc table,.doc tbody,.doc td{display:block}
+ .doc thead{display:none}
+ .doc tr{display:grid;gap:4px;padding:12px 0;border-bottom:1px solid var(--line)}
+ .doc tr td{width:100%;border:0;padding:0}
+ .doc td:first-child{font-size:15px}
+ .doc td:nth-child(2)::before{content:'Grant · ';color:var(--muted);font-size:13px}
+}
+@media(max-width:450px){
+ .front>header,.front-nav,.front .auth-brand{gap:6px}
+ .front .auth-brand{font-size:15px}
+ .front .btn{padding:0 8px;font-size:14px}
+ .front .logo{display:none}
+ .agent-guide summary{font-size:14px}
+ .agent-guide>button{padding:0 2px;font-size:12px}
+}
 
 /* Browser live view */
 .browser-view{padding:18px 0}
@@ -661,12 +679,43 @@ const password = (name: string, label: string, autocomplete: string) =>
 const frontIcon = readFileSync(new URL(import.meta.resolve('lucide-static/icons/key-round.svg')), 'utf8')
 const castleArt = readFileSync(new URL('./castle.png', import.meta.url), 'base64')
 
+function guideControls() {
+  const guide = document.querySelector('.agent-guide')!
+  if (!navigator.clipboard) return
+  const copy = (parent: Element, label: string, text: string) => {
+    const button = document.createElement('button')
+    button.textContent = label
+    button.setAttribute('aria-live', 'polite')
+    button.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(text)
+        button.textContent = 'Copied'
+      } catch {
+        button.textContent = 'Copy failed'
+      }
+      setTimeout(() => (button.textContent = label), 1800)
+    }
+    parent.prepend(button)
+  }
+  copy(
+    guide,
+    'Copy agent prompt',
+    'Use speaker-creds for temporary access. Fetch ' + location.origin + '/ and follow the agent instructions there.',
+  )
+  const source = guide.querySelector('template')!
+  copy(guide.querySelector('article')!, 'Copy Markdown', source.content.textContent!)
+  for (const code of guide.querySelectorAll('pre code')) copy(code.parentElement!, 'Copy', code.textContent!)
+}
+
 export const frontPage = (help: string) => {
   const clean = help.replace(/^---\n[\s\S]*?\n---\n/, '')
   const split = clean.indexOf('\n---\n')
   const introMd = split === -1 ? '' : clean.slice(0, split)
-  const agentMd = split === -1 ? clean : clean.slice(split + 5)
-  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style></head><body><main class="front"><header><div class="auth-brand"><span class="logo" aria-hidden="true">${raw(frontIcon)}</span><span>Speaker for the <em>creds</em></span></div><div class="front-nav"><a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener">GitHub ↗</a><a href="/admin" class="btn primary">Admin →</a></div></header>${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}</section>` : ''}<canvas width="240" height="150" data-art="data:image/png;base64,${castleArt}" role="img" aria-label="The Speaker keeps the original keys. A little tracked droid receives a temporary key that lights just one castle door."></canvas><script>(${raw(castle.toString())})()</script><details class="agent-doc"><summary>Agent instructions</summary><article class="doc">${raw(marked.parse(agentMd, { async: false }))}</article></details></main></body></html>`
+  const agentMd = (split === -1 ? clean : clean.slice(split + 5)).replace(
+    /^\*No POSIX shell\?\* (.+)$/m,
+    '<details><summary>Enroll without a POSIX shell</summary>\n\n$1\n\n</details>',
+  )
+  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style></head><body><main class="front"><header><div class="auth-brand"><span class="logo" aria-hidden="true">${raw(frontIcon)}</span><span>Speaker for the <em>creds</em></span></div><div class="front-nav"><a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener">GitHub ↗</a><a href="/admin" class="btn primary">Sign in →</a></div></header><canvas width="240" height="150" data-art="data:image/png;base64,${castleArt}" role="img" aria-label="The Speaker keeps the original keys. A little tracked droid receives a temporary key that lights just one castle door."></canvas><script>(${raw(castle.toString())})()</script>${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}<p>Sign in above to manage access. Agents follow the instructions below.</p></section>` : ''}<section class="agent-guide"><details><summary>Agent instructions</summary><article class="doc"><a href="/_speaker/help">View Markdown</a>${raw(marked.parse(agentMd, { async: false }))}</article></details><template>${help}</template></section><script>(${raw(guideControls.toString())})()</script></main></body></html>`
 }
 
 export const signInPage = (
