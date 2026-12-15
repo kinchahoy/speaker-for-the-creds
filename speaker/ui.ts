@@ -263,10 +263,10 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
   8%{transform:translateX(14px)}
   16%{transform:translateX(28px)}
   24%{transform:translateX(42px)}
-  32%,50%{transform:translateX(56px)}
+  32%,50%{transform:translateX(54px)}
   58%{transform:translateX(84px)}
-  66%{transform:translateX(112px)}
-  74%,92%{transform:translateX(134px)}
+  66%{transform:translateX(118px)}
+  74%,92%{transform:translateX(152px)}
   100%{transform:translateX(0)}
 }
 @keyframes sqBub{
@@ -278,10 +278,10 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
   0%,40%{opacity:0;transform:translate(0,0)}
   44%{opacity:1;transform:translate(-10px,0)}
   50%{opacity:1;transform:translate(-18px,4px)}
-  58%{opacity:1;transform:translate(10px,4px)}
-  66%{opacity:1;transform:translate(38px,4px)}
-  74%,82%{opacity:1;transform:translate(62px,2px)}
-  86%,100%{opacity:0;transform:translate(62px,2px)}
+  58%{opacity:1;transform:translate(12px,4px)}
+  66%{opacity:1;transform:translate(46px,4px)}
+  74%,82%{opacity:1;transform:translate(82px,2px)}
+  86%,100%{opacity:0;transform:translate(82px,2px)}
 }
 @keyframes sqOrb{0%,100%{opacity:1}50%{opacity:.55}}
 @keyframes sqWiz{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
@@ -697,93 +697,101 @@ const password = (name: string, label: string, autocomplete: string) =>
 
 /** The front page: low-fi pixel oracle scene for humans, collapsible agent instructions for curl/SKILL.md. */
 const frontScene = html`<figure class="sq-stage">
-  <svg class="sq-svg" viewBox="0 0 260 82" shape-rendering="crispEdges" role="img" aria-label="A small pixel robot approaches a cloaked wizard oracle, receives a glowing temporary keycard, and unlocks a vault door">
+  <svg class="sq-svg" viewBox="0 0 280 82" shape-rendering="crispEdges" role="img" aria-label="A small pixel robot approaches a cloaked wizard oracle, receives a lavender keycard, rolls past the blue door, and unlocks only the matching lavender door while the amber door stays locked">
     <!-- Starry EGA sky & stone floor -->
-    <rect width="260" height="82" fill="#0d0e1a"/>
+    <rect width="280" height="82" fill="#0d0e1a"/>
     <rect x="14" y="10" width="2" height="2" fill="#4f5682"/>
     <rect x="48" y="16" width="2" height="2" fill="#7c85b8"/>
     <rect x="86" y="8" width="2" height="2" fill="#4f5682"/>
-    <rect x="168" y="12" width="2" height="2" fill="#7c85b8"/>
-    <rect x="196" y="20" width="2" height="2" fill="#4f5682"/>
-    <rect x="0" y="64" width="260" height="2" fill="#2a2f4d"/>
-    <rect x="0" y="66" width="260" height="16" fill="#171a2d"/>
+    <rect x="150" y="12" width="2" height="2" fill="#7c85b8"/>
+    <rect x="184" y="8" width="2" height="2" fill="#4f5682"/>
+    <rect x="0" y="64" width="280" height="2" fill="#2a2f4d"/>
+    <rect x="0" y="66" width="280" height="16" fill="#171a2d"/>
     <rect x="20" y="70" width="16" height="2" fill="#232844"/>
     <rect x="92" y="74" width="20" height="2" fill="#232844"/>
-    <rect x="176" y="70" width="18" height="2" fill="#232844"/>
+    <rect x="186" y="70" width="18" height="2" fill="#232844"/>
 
-    <!-- Vault door on the right -->
-    <rect x="210" y="18" width="34" height="46" fill="#262b47"/>
-    <rect x="214" y="22" width="26" height="42" fill="#1b1f36"/>
-    <rect x="216" y="24" width="22" height="38" fill="#2e3559"/>
-    <!-- Open doorway glow -->
+    <!-- 3 colored doors: Blue (locked), Lavender (opens!), Amber (locked) -->
+    <!-- Door 1: Blue -->
+    <rect x="164" y="22" width="28" height="42" fill="#1b3a5c"/>
+    <rect x="167" y="25" width="22" height="39" fill="#162840"/>
+    <rect x="169" y="27" width="18" height="35" fill="#21466e"/>
+    <rect x="169" y="29" width="18" height="3" fill="#8acaff"/>
+    <rect x="160" y="42" width="3" height="6" fill="#3a416b"/>
+    <rect x="161" y="43" width="1" height="2" fill="#ff6b6b"/>
+
+    <!-- Door 2: Lavender (matching keycard!) -->
+    <rect x="202" y="22" width="28" height="42" fill="#4b3da8"/>
+    <rect x="205" y="25" width="22" height="39" fill="#221e42"/>
+    <rect x="207" y="27" width="18" height="35" fill="#3a2f82"/>
+    <rect x="207" y="29" width="18" height="3" fill="#c5baff"/>
     <g class="sq-door-open">
-      <rect x="216" y="24" width="22" height="38" fill="#ffcf90"/>
-      <rect x="220" y="28" width="14" height="34" fill="#fff2d1"/>
+      <rect x="207" y="27" width="18" height="35" fill="#c5baff"/>
+      <rect x="210" y="30" width="12" height="32" fill="#f3efff"/>
     </g>
-    <!-- Card reader & LED -->
-    <rect x="202" y="40" width="6" height="10" fill="#3a416b"/>
-    <rect class="sq-led-r" x="204" y="42" width="2" height="2" fill="#ff6b6b"/>
-    <rect class="sq-led-g" x="204" y="42" width="2" height="2" fill="#52d18a"/>
+    <rect x="198" y="42" width="3" height="6" fill="#3a416b"/>
+    <rect class="sq-led-r" x="199" y="43" width="1" height="2" fill="#ff6b6b"/>
+    <rect class="sq-led-g" x="199" y="43" width="1" height="2" fill="#52d18a"/>
 
-    <!-- Mysterious Oracular Wizard (center) -->
+    <!-- Door 3: Amber -->
+    <rect x="240" y="22" width="28" height="42" fill="#6b441a"/>
+    <rect x="243" y="25" width="22" height="39" fill="#2e2012"/>
+    <rect x="245" y="27" width="18" height="35" fill="#4f3316"/>
+    <rect x="245" y="29" width="18" height="3" fill="#ffcf90"/>
+    <rect x="236" y="42" width="3" height="6" fill="#3a416b"/>
+    <rect x="237" y="43" width="1" height="2" fill="#ff6b6b"/>
+
+    <!-- Mysterious Oracular Wizard -->
     <g class="sq-wiz">
-      <!-- Pointy hat -->
-      <rect x="120" y="12" width="4" height="4" fill="#5b4bc4"/>
-      <rect x="118" y="16" width="8" height="4" fill="#5b4bc4"/>
-      <rect x="116" y="20" width="12" height="4" fill="#4b3da8"/>
-      <rect x="112" y="24" width="20" height="3" fill="#7c6cf0"/>
-      <!-- Hood & glowing eyes -->
-      <rect x="116" y="27" width="12" height="9" fill="#141626"/>
+      <rect x="114" y="12" width="4" height="4" fill="#5b4bc4"/>
+      <rect x="112" y="16" width="8" height="4" fill="#5b4bc4"/>
+      <rect x="110" y="20" width="12" height="4" fill="#4b3da8"/>
+      <rect x="106" y="24" width="20" height="3" fill="#7c6cf0"/>
+      <rect x="110" y="27" width="12" height="9" fill="#141626"/>
+      <rect x="112" y="30" width="2" height="2" fill="#ffcf90"/>
       <rect x="118" y="30" width="2" height="2" fill="#ffcf90"/>
-      <rect x="124" y="30" width="2" height="2" fill="#ffcf90"/>
-      <!-- Robe -->
-      <rect x="114" y="36" width="16" height="28" fill="#3a2f82"/>
-      <rect x="118" y="36" width="8" height="28" fill="#4b3da8"/>
-      <rect x="120" y="42" width="4" height="16" fill="#c5baff"/>
-      <!-- Staff & glowing key-orb -->
-      <rect x="134" y="24" width="2" height="40" fill="#8b6b4a"/>
-      <rect class="sq-orb" x="132" y="18" width="6" height="6" fill="#8acaff"/>
-      <rect class="sq-orb" x="134" y="20" width="2" height="2" fill="#ffffff"/>
+      <rect x="108" y="36" width="16" height="28" fill="#3a2f82"/>
+      <rect x="112" y="36" width="8" height="28" fill="#4b3da8"/>
+      <rect x="114" y="42" width="4" height="16" fill="#c5baff"/>
+      <rect x="128" y="24" width="2" height="40" fill="#8b6b4a"/>
+      <rect class="sq-orb" x="126" y="18" width="6" height="6" fill="#8acaff"/>
+      <rect class="sq-orb" x="128" y="20" width="2" height="2" fill="#ffffff"/>
     </g>
 
-    <!-- Glowing temporary keycard handed from wizard to bot to door -->
+    <!-- Glowing Lavender keycard matching Door 2 -->
     <g class="sq-card">
-      <rect x="108" y="40" width="8" height="5" fill="#52d18a"/>
-      <rect x="110" y="42" width="4" height="1" fill="#ffffff"/>
+      <rect x="102" y="40" width="8" height="5" fill="#c5baff"/>
+      <rect x="104" y="42" width="4" height="1" fill="#ffffff"/>
     </g>
 
     <!-- Speech bubble when bot asks -->
     <g class="sq-bubble">
-      <rect x="64" y="22" width="24" height="12" fill="#eef0fa"/>
-      <rect x="74" y="34" width="4" height="2" fill="#eef0fa"/>
+      <rect x="58" y="22" width="24" height="12" fill="#eef0fa"/>
+      <rect x="68" y="34" width="4" height="2" fill="#eef0fa"/>
+      <rect x="62" y="26" width="4" height="2" fill="#5341be"/>
       <rect x="68" y="26" width="4" height="2" fill="#5341be"/>
-      <rect x="74" y="26" width="4" height="2" fill="#5341be"/>
-      <rect x="80" y="26" width="4" height="2" fill="#ff8f3f"/>
+      <rect x="74" y="26" width="4" height="2" fill="#ff8f3f"/>
     </g>
 
     <!-- Space Quest-esque little robot -->
     <g class="sq-bot">
-      <!-- Antenna -->
-      <rect x="26" y="34" width="2" height="4" fill="#8acaff"/>
-      <rect x="25" y="32" width="4" height="2" fill="#ffcf90"/>
-      <!-- Head -->
-      <rect x="20" y="38" width="14" height="10" fill="#9aa4c7"/>
-      <rect x="22" y="40" width="10" height="5" fill="#181c2e"/>
+      <rect x="22" y="34" width="2" height="4" fill="#8acaff"/>
+      <rect x="21" y="32" width="4" height="2" fill="#ffcf90"/>
+      <rect x="16" y="38" width="14" height="10" fill="#9aa4c7"/>
+      <rect x="18" y="40" width="10" height="5" fill="#181c2e"/>
+      <rect x="20" y="42" width="2" height="2" fill="#63b3ed"/>
       <rect x="24" y="42" width="2" height="2" fill="#63b3ed"/>
-      <rect x="28" y="42" width="2" height="2" fill="#63b3ed"/>
-      <!-- Body -->
-      <rect x="18" y="48" width="18" height="11" fill="#7c86a8"/>
-      <rect x="22" y="51" width="10" height="4" fill="#323854"/>
-      <rect x="24" y="52" width="2" height="2" fill="#52d18a"/>
-      <!-- Treads -->
-      <rect x="18" y="59" width="18" height="5" fill="#3a405c"/>
-      <rect x="20" y="61" width="3" height="2" fill="#181c2e"/>
-      <rect x="26" y="61" width="3" height="2" fill="#181c2e"/>
-      <rect x="31" y="61" width="3" height="2" fill="#181c2e"/>
+      <rect x="14" y="48" width="18" height="11" fill="#7c86a8"/>
+      <rect x="18" y="51" width="10" height="4" fill="#323854"/>
+      <rect x="20" y="52" width="2" height="2" fill="#52d18a"/>
+      <rect x="14" y="59" width="18" height="5" fill="#3a405c"/>
+      <rect x="16" y="61" width="3" height="2" fill="#181c2e"/>
+      <rect x="22" y="61" width="3" height="2" fill="#181c2e"/>
+      <rect x="27" y="61" width="3" height="2" fill="#181c2e"/>
     </g>
   </svg>
   <figcaption class="sq-cap">
-    <span>If you’re a human, you probably wandered in by accident—this is where AI agents come to beg for temporary API passes instead of getting the actual keys.</span>
+    <span>If you’re a human, you probably wandered in by accident—this is where AI agents come to beg for a temporary pass to one door instead of getting the keyring.</span>
     <a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener">GitHub README ↗</a>
   </figcaption>
 </figure>`

@@ -302,11 +302,20 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
     .use('/_speaker/help', etag())
     .get('/_speaker/help', (c) => c.text(withAddress(c, core.skill), 200, markdown))
     .get('/_speaker/enroll.sh', (c) => c.text(withAddress(c, core.enroll), 200, { 'content-type': 'text/plain' }))
-    .get('/', (c) =>
-      c.req.header('accept')?.includes('text/html')
-        ? c.html(frontPage(withAddress(c, core.skill)))
-        : c.text(withAddress(c, core.skill), 200, markdown),
-    )
+    .get('/', (c) => {
+      const accept = c.req.header('accept') ?? ''
+      const dest = c.req.header('sec-fetch-dest')
+      const ua = c.req.header('user-agent') ?? ''
+      const browser =
+        accept.includes('text/html') &&
+        (dest === 'document' ||
+          (!dest &&
+            /^Mozilla\/5\.0\b/.test(ua) &&
+            !/(curl|wget|python|node|undici|httpie|claude|anthropic|openai|bot|fetch|spider|crawler|go-http|headless)/i.test(
+              ua,
+            )))
+      return browser ? c.html(frontPage(withAddress(c, core.skill))) : c.text(withAddress(c, core.skill), 200, markdown)
+    })
     .post('/_speaker/agents', locked, enrollGuard, enrollmentLimit, async (c) => {
       const { tokenHash, want, reason, duration, sshKey, ...identity } = enrollSchema.parse(await c.req.json())
       if (core.agentByToken(tokenHash)) throw invalid(say('already_enrolled'))
