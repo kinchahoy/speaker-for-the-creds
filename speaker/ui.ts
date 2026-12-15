@@ -241,17 +241,58 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 .front{max-width:44rem;margin:0 auto;padding:22px 0 44px}
 .front>header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding-bottom:12px;margin-bottom:18px;border-bottom:1px solid var(--line)}
 .front .auth-brand{margin:0;font-size:17px}
-.doc{font-size:13.5px;line-height:1.5}
-.doc h1{font-size:19px;letter-spacing:-.4px;margin:0 0 .45em}
-.doc h2{font-size:15px;margin:1.35em 0 .4em}
-.doc h3{font-size:13.5px;margin:1.1em 0 .3em}
+.front-intro{font-size:14px;line-height:1.55;margin-bottom:16px}
+.front-intro h1{font-size:20px;letter-spacing:-.4px;margin:0 0 6px}
+.front-intro p{margin:0;color:var(--muted)}
+.demos{display:grid;gap:12px;margin:16px 0 18px}
+.demo-card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow:hidden}
+.demo-lbl{font:600 11px/1 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:8px}
+.gate-svg{display:block;width:100%;height:auto;max-height:76px}
+.gate-box{fill:var(--surface-2);stroke:var(--strong);stroke-width:1.2}
+.gate-mid{fill:var(--tint);stroke:var(--accent);stroke-width:1.4}
+.gate-txt{fill:var(--ink);font:600 11px ui-monospace,monospace;text-anchor:middle}
+.gate-sub{fill:var(--muted);font:10px ui-monospace,monospace;text-anchor:middle}
+.gate-wire{stroke:var(--strong);stroke-width:1.5;stroke-dasharray:4 4}
+.pkt-in{fill:var(--muted);animation:pktIn 3.6s linear infinite}
+.pkt-out{fill:var(--accent);animation:pktOut 3.6s linear infinite}
+.gate-pulse{fill:none;stroke:var(--accent);stroke-width:1.5;animation:gatePulse 3.6s ease-out infinite}
+@keyframes pktIn{0%{transform:translateX(0);opacity:0}8%{opacity:1}42%{transform:translateX(124px);opacity:1}48%,100%{transform:translateX(124px);opacity:0}}
+@keyframes gatePulse{0%,42%{opacity:0;transform:scale(.95)}50%{opacity:1;transform:scale(1.04)}62%,100%{opacity:0;transform:scale(1.12)}}
+@keyframes pktOut{0%,52%{transform:translateX(0);opacity:0}58%{opacity:1}92%{transform:translateX(124px);opacity:1}100%{transform:translateX(124px);opacity:0}}
+.pixel-wrap{display:flex;align-items:center;gap:14px;position:relative;padding:6px 10px;border-radius:8px;background:light-dark(#151828,#0d0f18);color:#d7daf0;overflow:hidden}
+.pixel-wrap::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,transparent 0 2px,rgba(255,255,255,.04) 2px 3px);pointer-events:none}
+.pixel-svg{width:36px;height:36px;flex:none;image-rendering:pixelated;animation:pixBob 2.4s steps(2,end) infinite}
+@keyframes pixBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+.pixel-meta{font:12px/1.45 ui-monospace,monospace;min-width:0}
+.pixel-meta b{color:#c5baff;letter-spacing:.04em}
+.pixel-meta span{display:block;color:#8e95b8;font-size:11.5px}
+.ticker{font:12px/1.55 ui-monospace,monospace;background:light-dark(#151828,#0d0f18);color:#d7daf0;border-radius:8px;padding:9px 12px;display:grid;gap:3px}
+.tick-line{display:flex;gap:8px;opacity:.45;animation:tickHi 4.5s steps(1,end) infinite}
+.tick-line:nth-child(2){animation-delay:1.5s}
+.tick-line:nth-child(3){animation-delay:3s}
+.tick-line b{color:#c5baff;font-weight:600}
+.tick-line em{color:#ffcf90;font-style:normal}
+.tick-line i{color:#52d18a;font-style:normal}
+@keyframes tickHi{0%,33%{opacity:1}34%,100%{opacity:.4}}
+.agent-doc{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:0 14px}
+.agent-doc>summary{display:flex;align-items:center;gap:8px;min-height:42px;font-size:13.5px;font-weight:650;color:var(--ink);list-style:none;cursor:pointer}
+.agent-doc>summary::-webkit-details-marker{display:none}
+.agent-doc>summary::after{content:"Show";margin-left:auto;font-size:12px;font-weight:550;color:var(--accent)}
+.agent-doc[open]>summary::after{content:"Hide"}
+.agent-doc[open]{padding-bottom:14px}
+.agent-doc .doc{border-top:1px solid var(--line);padding-top:12px}
+.doc{font-size:13.5px;line-height:1.52}
+.doc h1{font-size:18px;letter-spacing:-.3px;margin:0 0 .45em}
+.doc h2{font-size:14.5px;letter-spacing:-.2px;margin:1.25em 0 .4em;color:var(--ink)}
+.doc h3{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--accent);margin:1.3em 0 .4em}
 .doc p,.doc ul{margin:.45em 0}
 .doc ul{padding-left:18px}
-.doc pre{padding:9px 11px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2);overflow-x:auto;font-size:12px;line-height:1.4;margin:.6em 0}
-.doc :not(pre)>code{padding:1px 4px;border-radius:4px;background:var(--surface-2);font-size:12.5px}
+.doc pre{padding:9px 12px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:7px;background:var(--surface-2);overflow-x:auto;font:12px/1.45 ui-monospace,monospace;margin:.6em 0}
+.doc :not(pre)>code{padding:1px 5px;border-radius:4px;background:var(--surface-2);font:12px ui-monospace,monospace}
 .doc table{width:100%;border-collapse:collapse;font-size:12.5px;margin:.65em 0}
-.doc th,.doc td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-.doc th{color:var(--muted);font-weight:600}
+.doc th,.doc td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.doc th{color:var(--muted);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em}
+.doc tbody tr:hover{background:var(--surface-2)}
 .doc hr{border:0;border-top:1px solid var(--line);margin:1.25em 0}
 
 /* Browser live view */
@@ -641,8 +682,53 @@ const password = (name: string, label: string, autocomplete: string) =>
   html`<label>${label}<input name="${name}" type="password" autocomplete="${autocomplete}" required></label>`
 
 /** The front page: the agent help (speaker's own skill, trusted Markdown) set as a document, with the owner's way in on top. */
-export const frontPage = (help: string) =>
-  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style></head><body><main class="front"><header><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><a href="/admin" class="btn primary">Owner sign-in</a></header><article class="doc">${raw(marked.parse(help.replace(/^---\n[\s\S]*?\n---\n/, ''), { async: false }))}</article></main></body></html>`
+const frontDemos = html`<div class="demos" aria-label="Architecture previews">
+  <div class="demo-card">
+    <div class="demo-lbl">1 · Vault Gate</div>
+    <svg class="gate-svg" viewBox="0 0 560 72" role="img" aria-label="Agent sends request to Speaker, owner approves, Speaker injects credential to upstream">
+      <line class="gate-wire" x1="112" y1="36" x2="226" y2="36"/>
+      <line class="gate-wire" x1="334" y1="36" x2="448" y2="36"/>
+      <rect class="gate-box" x="12" y="14" width="100" height="44" rx="8"/>
+      <text class="gate-txt" x="62" y="34">Agent</text>
+      <text class="gate-sub" x="62" y="48">no keys</text>
+      <rect class="gate-mid" x="226" y="10" width="108" height="52" rx="9"/>
+      <rect class="gate-pulse" x="226" y="10" width="108" height="52" rx="9" style="transform-origin:280px 36px"/>
+      <text class="gate-txt" x="280" y="33">Speaker</text>
+      <text class="gate-sub" x="280" y="48">allow · inject</text>
+      <rect class="gate-box" x="448" y="14" width="100" height="44" rx="8"/>
+      <text class="gate-txt" x="498" y="34">API / SSH</text>
+      <text class="gate-sub" x="498" y="48">scoped</text>
+      <rect class="pkt-in" x="112" y="32" width="8" height="8" rx="2"/>
+      <rect class="pkt-out" x="334" y="32" width="8" height="8" rx="2"/>
+    </svg>
+  </div>
+  <div class="demo-card">
+    <div class="demo-lbl">2 · Low-bit Pixel Key</div>
+    <div class="pixel-wrap">
+      <svg class="pixel-svg" viewBox="0 0 16 16" aria-hidden="true">
+        <path fill="#c5baff" d="M4 3h5v1h1v5H9v1H4V9H3V4h1zm1 2v3h3V5z"/>
+        <path fill="#8acaff" d="M10 6h5v2h-1v2h-1V8h-1v1h-1V8h-1z"/>
+      </svg>
+      <div class="pixel-meta"><b>VAULT_GATE // READY</b><span>keys stay in memory · timeboxed grants · one-click revoke</span></div>
+    </div>
+  </div>
+  <div class="demo-card">
+    <div class="demo-lbl">3 · 3-Line Wire Loop</div>
+    <div class="ticker">
+      <div class="tick-line"><b>01</b><span>POST /_speaker/requests</span><em>github.read [team/app]</em></div>
+      <div class="tick-line"><b>02</b><span>OWNER /admin</span><i>Allow for 1h</i></div>
+      <div class="tick-line"><b>03</b><span>GET /github/repos/team/app</span><i>200 OK · key injected</i></div>
+    </div>
+  </div>
+</div>`
+
+export const frontPage = (help: string) => {
+  const clean = help.replace(/^---\n[\s\S]*?\n---\n/, '')
+  const split = clean.indexOf('\n---\n')
+  const introMd = split === -1 ? '' : clean.slice(0, split)
+  const agentMd = split === -1 ? clean : clean.slice(split + 5)
+  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style></head><body><main class="front"><header><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><a href="/admin" class="btn primary">Owner sign-in</a></header>${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}</section>` : ''}${frontDemos}<details class="agent-doc"><summary>Agent instructions (SKILL.md · plain Markdown for curl)</summary><article class="doc">${raw(marked.parse(agentMd, { async: false }))}</article></details></main></body></html>`
+}
 
 export const signInPage = (
   nonce: string | undefined,
