@@ -833,7 +833,7 @@ const frontScene = html`<figure class="sq-stage">
     <rect class="sq-cur" x="206" y="142" width="6" height="8" fill="#f1f2fc"/>
   </svg>
   <figcaption class="sq-cap">
-    <span>If you’re a human, you probably wandered in by accident—this is where AI agents come to beg for a temporary pass to one door instead of getting the keyring.</span>
+    <span>If you’re a human, you probably wandered in by accident—this is where AI agents consult the Speaker for the creds™ for a temporary pass to one door instead of getting the keyring.</span>
     <a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener">GitHub README ↗</a>
   </figcaption>
 </figure>`
