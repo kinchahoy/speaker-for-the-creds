@@ -1,11 +1,11 @@
-// The owner's pages: Hono's html templates styled by Pico CSS (indigo) and a small stylesheet, with htmx for the live
-// Agents panel, confirmations and form posts. The panel updates via SSE and is morphed
-// (idiomorph), so open disclosures and focus stay.
+// The owner's pages: Hono's html templates with one shared stylesheet, htmx for the live
+// Agents panel, Activity search, confirmations and form posts. Agents updates via SSE and is
+// morphed (idiomorph), so open disclosures and focus stay.
 import { html, raw } from 'hono/html'
 import { marked } from 'marked'
-import { type Group, identityFields, type LogEntry, plural, type View } from './core.ts'
+import { type Group, type LogEntry, plural, type View } from './core.ts'
 import { formatScopeLabel, singletonParam } from './grants.ts'
-import type { CompiledResource, GrantSpec, ResourceKind, SetupAction } from './kinds/types.ts'
+import type { CompiledResource, GrantSpec, ResourceKind, SetupAction, Tier } from './kinds/types.ts'
 import { brokerMissing, lifetimes } from './browser.ts'
 import type { SshSetup } from './jump.ts'
 
@@ -21,111 +21,347 @@ export type Setup = {
   live: Record<string, number>
   brokerReady: boolean
   push: boolean
+  hosts: View['hosts']
+  connected: Set<string>
   error?: string
 }
+
 const css = `
-:root{color-scheme:light dark;--fg:light-dark(#373c44,#c2c7d0);accent-color:var(--pico-primary);caret-color:var(--pico-primary);--pico-spacing:.85rem;--pico-border-radius:.45rem;--pico-form-element-spacing-vertical:.55rem;--pico-form-element-spacing-horizontal:.75rem;--pico-icon-checkbox:none;--pico-icon-minus:none;--pico-icon-chevron:none;--pico-icon-search:none;--bg:light-dark(#f6f7fb,#111520);--surface:light-dark(#fff,#181d29);--surface-2:light-dark(#eef1f7,#212736);--line:light-dark(#dce1ec,#2b3345);--region:light-dark(oklch(96% .02 264),oklch(19.5% .025 264));--ok:light-dark(#1b7a46,#52d18a);--ok-btn:light-dark(#1b7a46,#1f7a49);--t1:light-dark(oklch(47% .085 225),oklch(75% .075 225));--t2:light-dark(oklch(48% .135 264),oklch(76% .11 264));--t3:light-dark(oklch(49% .115 65),oklch(79% .1 74));--warn:light-dark(oklch(42% .12 70),oklch(85% .11 78));--warn-bg:light-dark(oklch(96.5% .035 82),oklch(26% .04 72));--warn-line:light-dark(oklch(84% .08 78),oklch(42% .06 72));--bad:light-dark(#c62828,#ff7b7b);--bad-bg:light-dark(#fef2f2,oklch(25% .055 25));--bad-line:light-dark(#f5b8b8,oklch(42% .08 25))}
-html{scrollbar-gutter:stable;scrollbar-width:thin}body{min-width:320px;overflow-x:clip;background:var(--bg)}[hidden]{display:none!important}
-.masked{-webkit-text-security:disc}.dim{color:var(--pico-muted-color)}.ok{color:var(--ok)}.clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-time,code,.count{font-variant-numeric:tabular-nums}code{overflow-wrap:anywhere}p{text-wrap:pretty}h2,h3{text-wrap:balance}
-.ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
-.top{position:sticky;top:0;z-index:10;padding:env(safe-area-inset-top) 0 0;background:var(--surface);border-bottom:1px solid var(--line)}.top .in,main{max-width:1120px;margin:auto;padding-inline:20px}main{padding-top:18px;padding-bottom:calc(64px + env(safe-area-inset-bottom))}[id]{scroll-margin-top:calc(68px + env(safe-area-inset-top))}
-.bar{display:flex;align-items:center;gap:12px;min-height:52px}.bar>a{font-size:.88rem;min-height:44px;display:inline-flex;align-items:center;padding:0 4px}.bar small{margin-left:auto;display:inline-flex;align-items:center;gap:7px;font-weight:600}.bar small::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--ok)}.bar small.offline{color:var(--bad)}.bar small.offline::before{background:var(--bad)}
-.logo{display:grid;place-items:center;width:32px;height:32px;border-radius:.5rem;background:var(--pico-primary-background);color:var(--pico-primary-inverse);flex:none}
-h1{font-size:1.05rem;line-height:1.2;font-weight:800;letter-spacing:-.02em;margin:0;white-space:nowrap}h1 em,.auth-brand em{font-weight:700;font-style:normal;color:var(--pico-primary)}
-nav.tabs{display:flex;gap:2px;margin-left:10px}nav.tabs a{display:flex;align-items:center;gap:6px;min-height:52px;padding:0 14px;border-bottom:3px solid transparent;border-radius:0;color:var(--pico-muted-color);text-decoration:none;font-weight:650;white-space:nowrap}nav.tabs a:hover{color:var(--pico-color)}nav.tabs a[aria-current]{color:var(--pico-color);border-color:var(--pico-primary)}nav.tabs .count{padding:1px 7px;border-radius:999px;background:var(--pico-primary-background);color:var(--pico-primary-inverse);font-size:.76rem;font-weight:700;line-height:1.35}
-h2{display:flex;align-items:baseline;flex-wrap:wrap;gap:10px;font-size:1.2rem;font-weight:750;letter-spacing:-.02em;margin:0 0 14px}h2 small{font-size:.82rem;font-weight:650;color:var(--pico-muted-color)}h3{font-size:1.02rem;font-weight:700;margin:16px 0 10px}
-.panel{background:var(--surface);border:1px solid var(--line);border-radius:.65rem;padding:18px 20px;margin-bottom:18px}.panel.region{background:var(--region);border-color:color-mix(in oklch,var(--pico-primary) 18%,var(--line))}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,380px),1fr));gap:16px;align-items:start}
-.region article{margin:0;padding:14px 16px;background:var(--surface);border:1px solid var(--line);border-radius:.65rem;box-shadow:light-dark(0 2px 10px rgba(18,24,40,.05),none)}.region article>header,.region article>footer{margin:0 0 8px;padding:0;background:none;border:0}.region article>footer{margin:8px 0 0}
-.card-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.card-head strong{font-size:1.02rem;font-weight:700}.card-meta{display:block;margin-top:2px;font-size:.82rem;line-height:1.4;color:var(--pico-muted-color)}
-.reason{margin:8px 0;color:var(--pico-muted-color);font-size:.9rem}.reason q{quotes:"\\201C" "\\201D"}
-.context-note{display:flex;align-items:center;gap:7px;margin:6px 0;padding:6px 10px;border-radius:.45rem;background:var(--surface-2);color:var(--pico-muted-color);font-size:.82rem;line-height:1.35}.context-note .ic{width:15px;height:15px}
-.stub{margin:10px 0 0;padding:10px 0 0;border-top:1px solid var(--line)}
-.list article,.panel>article{margin:0;padding:9px 0;background:none;border:0;box-shadow:none;border-radius:0}.list article+article{border-top:1px solid var(--line)}.panel>article>header,.list article>header{margin:0;padding:0;background:none;border:0}
-.tbadge{display:inline-flex;align-items:center;padding:0 7px;min-height:20px;height:20px;border-radius:5px;border:1px solid var(--line);background:var(--surface-2);color:var(--pico-muted-color);font-size:.76rem;font-weight:600;vertical-align:middle}
-.af{margin-top:6px;display:flex;flex-direction:column;gap:3px;font-size:.88rem;line-height:1.45}
-.afr{display:flex;align-items:baseline;gap:7px}.afr .av{flex:1;min-width:0}
-.kgrid{display:grid;grid-template-columns:1fr 1fr;gap:3px 16px;width:100%}.kcell{display:grid;grid-template-columns:3.4rem 1fr;gap:0 8px;align-items:baseline;min-width:0}.kcell.span{grid-column:1 / -1}
-.lk{color:var(--pico-muted-color);font-size:.78rem;font-weight:600;user-select:none}
-.tok{display:inline;padding:1px 3px;margin:0 -3px;border:0;background:none;color:var(--pico-color);font:inherit;line-height:inherit;border-radius:4px;cursor:pointer;min-height:0;vertical-align:baseline;text-align:left}
-.tok:hover{background:var(--surface-2)}.tok.static{cursor:default}.tok.static:hover{background:none}
-.tok .sc{color:var(--pico-muted-color)}.tok.ro{color:var(--pico-muted-color)}.tok .cond{color:var(--pico-muted-color);font-size:.76rem}
-.ic-ro{width:12px;height:12px;vertical-align:-1.5px;margin-left:3px;fill:none;stroke:var(--pico-muted-color);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
-details.more-sites{display:inline}details.more-sites>summary{display:inline;min-height:0;padding:0 5px;margin-left:5px;border-radius:4px;color:var(--pico-muted-color);font-size:.78rem;font-weight:500;cursor:pointer;list-style:none}details.more-sites>summary::-webkit-details-marker,details.more-sites>summary::after{display:none;content:none}details.more-sites>summary:hover{background:var(--surface-2);color:var(--pico-color)}details.more-sites[open]>summary{display:none}
-.ibar:not(:popover-open){display:none}
-.ibar{position:fixed;inset:auto;bottom:16px;left:50%;transform:translateX(-50%);width:min(calc(100vw - 24px),680px);margin:0;padding:8px 12px;border-radius:.55rem;background:var(--surface);border:1px solid var(--line);box-shadow:light-dark(0 8px 28px rgba(18,24,40,.14),0 8px 28px rgba(0,0,0,.45));display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:.82rem;color:var(--fg)}
-.ibar code{background:none;padding:0;color:var(--pico-color);font-size:.82rem}.ibar .grow{flex:1;min-width:0}.ibar .ib{min-height:26px;min-width:26px}.ibar button:not(.ib){min-height:28px;padding:0 10px;font-size:.78rem}
-.mark,.k{--h:225;--m:light-dark(oklch(47% .085 var(--h)),oklch(75% .075 var(--h)))}.k{display:inline-grid;place-items:center;vertical-align:middle;margin-right:6px;color:var(--pico-muted-color)}.mark{display:grid;place-items:center;width:30px;height:30px;border-radius:.45rem;background:color-mix(in oklch,var(--m) 13%,transparent);color:var(--m);flex:none}.mark.tier-routine{--m:var(--t1)}.mark.tier-notable{--m:var(--t2)}.mark.tier-sensitive{--m:var(--t3)}.chips .mark{width:20px;height:20px}.chips .mark .ic{width:13px;height:13px}
-mark,.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:.76rem;font-weight:700;vertical-align:middle;line-height:1.45}mark{background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn-line)}.badge{background:var(--surface-2);color:var(--pico-muted-color);border:1px solid var(--line)}
-.warn{color:var(--bad)}p.warn{padding:10px 14px;border-radius:.5rem;background:var(--bad-bg);border:1px solid var(--bad-line);font-weight:600}
-input[type=checkbox]{appearance:auto;width:22px;height:22px;margin:0;flex:none;vertical-align:middle}select{appearance:auto;background-image:none}input[type=search]{background-image:none;padding-inline-start:var(--pico-form-element-spacing-horizontal)}
-label{font-size:.88rem;font-weight:600}label:has(input[type=checkbox]){display:flex;align-items:center;gap:10px;min-height:44px;font-weight:400;cursor:pointer}fieldset{margin:0 0 8px;padding:0;display:grid;gap:5px}legend{padding:0;margin-bottom:4px;width:100%}
-.pick-row{padding:7px 10px;border:1px solid transparent;border-radius:.45rem;font-size:.94rem}.pick-row:hover{background:var(--surface-2)}.pick-row>label{min-height:36px;padding:0;border:0;margin:0}.pick-row span{min-width:0;overflow-wrap:anywhere}.pick-row code{background:none;padding:0;font-weight:650;font-size:.9em;color:var(--pico-color)}
-.pick-row.tier-notable{background:color-mix(in oklch,var(--t2) 5%,transparent);border-color:color-mix(in oklch,var(--t2) 20%,transparent)}.pick-row.tier-notable:hover{background:color-mix(in oklch,var(--t2) 9%,transparent)}
-.pick-row.tier-sensitive{background:color-mix(in oklch,var(--t3) 7%,transparent);border-color:color-mix(in oklch,var(--t3) 26%,transparent)}.pick-row.tier-sensitive:hover{background:color-mix(in oklch,var(--t3) 11%,transparent)}
-.pick-params{margin:4px 0 2px 32px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:.84rem}.pick-param{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}
-textarea.json-cfg{font:.82rem/1.45 var(--pico-font-family-monospace)}
-button,.action-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:auto;min-height:44px;padding:0 16px;margin:0;font-size:.92rem;font-weight:650;white-space:nowrap;text-decoration:none}button.approve{background:var(--ok-btn);border-color:var(--ok-btn);color:#fff;font-weight:750}button.approve:hover{filter:brightness(.94)}button.secondary,.action-btn{background:var(--surface);color:var(--fg);border:1px solid var(--line)}button.secondary:hover,.action-btn:hover{background:var(--surface-2)}button.deny{background:transparent;color:var(--bad);border:1px solid var(--bad-line)}button.deny:hover{background:var(--bad-bg)}.stub button.deny{color:var(--fg);border-color:var(--line);font-weight:600}.stub button.deny:hover{background:var(--surface-2);border-color:color-mix(in oklch,var(--pico-color) 24%,var(--line))}form.htmx-request{opacity:.55}
-.ib{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:44px;min-height:44px;padding:0 6px;border:0;background:transparent;color:var(--pico-muted-color);font:650 .8rem var(--pico-font-family-monospace);border-radius:.4rem;text-decoration:none}.ib:hover{background:var(--surface-2);color:var(--fg)}.ib.revoke:hover,.ib.del:hover{color:var(--bad)}form:has(>.ib){display:contents}
-.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.stub button{flex:1;min-height:48px;font-size:.98rem}.stub button:first-child{flex:1.6}
-.chips,.jump-links,.on{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}.chips input[type=text]{flex:1 1 220px;max-width:260px;margin:0;min-height:44px}.chips label,.jump-links a,.on a:not(.action-btn){position:relative;display:inline-flex;gap:7px;align-items:center;min-height:44px;padding:0 12px;margin:0;border:1px solid var(--line);border-radius:.45rem;background:var(--surface);color:var(--pico-color);text-decoration:none;font-size:.86rem;font-weight:600;cursor:pointer}.chips label:has(:checked){background:var(--pico-primary-background);color:var(--pico-primary-inverse);border-color:var(--pico-primary-background)}.chips label input{position:absolute;opacity:0}.jump-links a:hover,.on a:not(.action-btn):hover{background:var(--surface-2)}.on a:not(.action-btn){border-radius:999px}
-details{margin-bottom:0}details>summary{display:flex;align-items:center;min-height:44px;padding:4px 0;color:var(--pico-primary);font-weight:650;line-height:1.35}details>summary::after{width:7px;height:7px;margin:0 4px 0 auto;border:solid currentColor;border-width:0 2px 2px 0;background:none;float:none;transform:rotate(45deg)}details[open]>summary{margin-bottom:8px}details[open]>summary::after{transform:rotate(225deg)}.panel>details{border-top:1px solid var(--line);margin-top:10px}.sub-details{border-top:1px solid var(--line);margin:8px 0 12px}
-.log-filter{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:8px}.log-filter>label{flex:1 1 220px;margin:0}.log-filter input{margin:0}.log-filter>details{flex-basis:100%}.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:0 12px}
-.kv{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px;margin:0 0 8px;font-size:.86rem}.kv dt{color:var(--pico-muted-color)}.kv dd{margin:0;font:.9em var(--pico-font-family-monospace);overflow-wrap:anywhere}
-.ah{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-height:34px}.ah .nt{display:flex;gap:8px;align-items:baseline;min-width:0}.ah .nt strong{flex:none;max-width:100%}.ah .nt>*,.ah .md{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.ah .grow{flex:1}.ah q{color:var(--pico-muted-color);quotes:"\\201C" "\\201D"}.ah .ib{margin:0 -4px}.t{color:var(--pico-muted-color);font-size:.82rem;white-space:nowrap}
-.pop>summary{min-height:28px;min-width:28px;padding:0;justify-content:center}.pop>summary::after{content:none}.pop>div{position:absolute;top:100%;right:0;z-index:5;width:min(100%,420px);padding:12px 14px;border:1px solid var(--line);border-radius:.5rem;background:var(--surface);box-shadow:var(--pico-box-shadow)}
-.gr{border-top:1px solid var(--line);font-size:.88rem}.gr.sc{--in:1.4rem}.rw{display:grid;grid-template-columns:calc(20px + var(--in,0rem)) minmax(0,13rem) minmax(0,1fr) auto auto;align-items:center;gap:0 8px;min-height:36px;padding:0;color:var(--pico-color);font-weight:400;cursor:pointer}.rw>*{min-width:0}.rw::after{content:none}.rw>.k{justify-self:end}.rw code{font-size:.84rem;padding:0;background:none}.gr[open]>.rw{margin-bottom:0}.gr-body{padding:10px 0 14px calc(28px + var(--in,0rem))}
-.nm{display:flex;gap:6px;align-items:center;min-width:0}.nm strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nm>*{flex:none}.acts{display:flex;gap:4px;align-items:center;justify-content:flex-end}.acts .action-btn,.acts button.secondary,.acts select{min-height:28px;padding:2px 8px;font-size:.78rem;margin:0;width:auto}.acts .lbl{display:none}
-.lv{font:700 .72rem var(--pico-font-family-monospace);color:var(--pico-muted-color)}.lv.w{color:var(--warn)}
-.ev>summary{display:grid;grid-template-columns:6.5rem 8rem minmax(0,1fr) 7rem 1rem;gap:0 10px;min-height:30px;padding:0;color:var(--pico-color);font-weight:400;font-size:.84rem;border-top:1px solid var(--line)}.ev>summary>*{min-width:0}.ev>summary::after{margin:0}.ev code{display:inline;padding:0;background:none}.ev .kv{padding:6px 0 6px 6.5rem}
-.keyline{display:flex;gap:8px;align-items:center;margin:0 0 12px}.keyline input{margin:0;min-height:38px;min-width:0;font:.84rem var(--pico-font-family-monospace)}.keyline button{flex:none}
-.auth-wrap{min-height:100dvh;display:grid;place-items:center;padding:20px}.auth{width:100%;max-width:420px}.auth-brand{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:16px;font-size:1.3rem;font-weight:800;letter-spacing:-.03em}.auth button{width:100%}
-dialog>article{max-width:440px}dialog>article>header,dialog>article>footer{border:0;background:none}dialog>article>header{padding-bottom:0}dialog>article>footer{padding-top:0}
-@media(pointer:fine){.keyline button{min-height:36px}.ib{min-width:28px;min-height:28px}.ib .ic{width:16px;height:16px}.rw .acts{opacity:.7}.gr:hover .acts,.gr:focus-within .acts{opacity:1}.chips label,.jump-links a,.on a:not(.action-btn){min-height:34px}}
-@media(max-width:640px){.kgrid{grid-template-columns:1fr}.rw{grid-template-columns:calc(20px + var(--in,0rem)) minmax(0,1fr) auto;min-height:44px;font-size:.94rem}.rw>.mc,.rw>.acts{display:none}.gr-body{padding-left:0}.ev>summary{display:flex;gap:8px;min-height:44px;font-size:.94rem}.ev>summary>.ag{display:none}.ev>summary>.w{flex:1 1 0}.ev .kv{padding-left:0}.ah .nt{flex:1 1 100%}.ah .md{flex:1 1 9rem}.stub button{min-height:42px}.keyline{flex-wrap:wrap}.keyline input{flex:1 1 100%}.top .in{padding-inline:10px}h1{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}nav.tabs{margin-left:0}nav.tabs a{padding:0 10px}.bar>a,.bar small:not(.offline){display:none}main{padding:14px 12px calc(56px + env(safe-area-inset-bottom))}.panel{padding:14px}.panel.region{padding:10px}.region article{padding:12px}.chips,.jump-links{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.chips>*,.jump-links>*{flex:none}.chips input[type=text]{flex:0 0 9rem}}
+:root{
+ color-scheme:light dark;
+ --bg:light-dark(#fafafe,#10121b);
+ --surface:light-dark(#fff,#191c2b);
+ --surface-2:light-dark(#f2f3fa,#222638);
+ --ink:light-dark(#202237,#f1f2fc);
+ --muted:light-dark(#565c74,#b1b7ce);
+ --line:light-dark(#d4d6e4,#35394f);
+ --strong:light-dark(#bfc2d4,#494d65);
+ --accent:light-dark(#5341be,#c5baff);
+ --tint:light-dark(#efebff,#302a50);
+ --routine-bg:light-dark(#dfedfd,#1b2b40);
+ --routine-ink:light-dark(#155789,#8acaff);
+ --warning:light-dark(#834600,#ffcf90);
+ --warm:light-dark(#fff0d9,#34271e);
+ --danger:light-dark(#a33139,#ffacaa);
+ --danger-bg:light-dark(#fef2f2,#361b1f);
+ --ok:light-dark(#1b7a46,#52d18a);
+ accent-color:var(--accent);
+}
+*{box-sizing:border-box}
+html{scrollbar-gutter:stable;scrollbar-width:thin}
+[hidden]{display:none!important}
+body{margin:auto;max-width:1110px;min-width:320px;overflow-x:clip;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,sans-serif;padding:0 26px calc(48px + env(safe-area-inset-bottom))}
+[id]{scroll-margin-top:68px}
+time,code,.count{font-variant-numeric:tabular-nums}
+code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+a{color:var(--accent)}
+small,.muted{font-size:13px;color:var(--muted)}
+.danger{color:var(--danger)}
+.ok{color:var(--ok)}
+.masked{-webkit-text-security:disc}
+form.inline{display:contents}
+form.htmx-request{opacity:.55}
+body>header,.brand{display:flex;align-items:center;gap:10px}
+body>header{position:sticky;top:0;background:var(--bg);z-index:10;height:60px;gap:26px;border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top)}
+.brand{text-decoration:none;color:inherit}
+.brand strong{letter-spacing:-.5px;font-weight:800;font-size:17px;white-space:nowrap}
+.brand em{color:var(--accent);font-style:normal}
+.logo{display:grid;place-items:center;background:#584ed4;color:#fff;width:32px;height:32px;padding:7px;border-radius:10px;flex:none}
+.logo svg,.ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+body>header nav{display:flex;align-items:stretch;align-self:stretch;gap:24px}
+body>header nav a{display:inline-flex;align-items:center;gap:6px;color:var(--muted);border-bottom:3px solid transparent;text-decoration:none;padding:3px 2px 0;font-weight:550;white-space:nowrap}
+body>header nav a:hover{color:var(--ink)}
+body>header nav a[aria-current]{color:var(--accent);border-color:currentColor}
+header a .count{padding:1px 6px;border-radius:999px;background:var(--tint);color:var(--accent);font-size:12px;font-weight:700;line-height:1.35}
+.header-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+#live-status{padding:2px 9px;border-radius:999px;background:var(--danger-bg);color:var(--danger);border:1px solid color-mix(in srgb,var(--danger) 35%,transparent);font-size:12px;font-weight:650;white-space:nowrap}
+#theme{display:grid;place-items:center;border:none;padding:9px;min-height:38px;min-width:38px;color:var(--muted);background:transparent;border-radius:7px}
+button,select,input:not([type=checkbox]):not([type=radio]),textarea,.btn{font:inherit;color:inherit;background:transparent;border:1px solid var(--strong);border-radius:7px;min-height:38px;padding:0 12px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;cursor:pointer;white-space:nowrap}
+button,summary,select{cursor:pointer}
+button:hover,summary:hover,.btn:hover{background:var(--tint)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.primary{color:var(--accent);background:var(--tint);border-color:color-mix(in srgb,var(--accent) 65%,var(--bg));font-weight:650}
+.primary:hover{border-color:var(--accent)}
+p.warn,.host-warn{padding:9px 13px;border-radius:8px;background:var(--danger-bg);color:var(--danger);border:1px solid color-mix(in srgb,var(--danger) 35%,transparent);font-size:13.5px;margin:12px 0}
+.host-warn{background:var(--warm);color:var(--warning);border-color:color-mix(in srgb,var(--warning) 35%,transparent)}
+.host-warn a{color:inherit;font-weight:650}
+.tbadge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:5px;border:1px solid var(--line);background:var(--surface-2);color:var(--muted);font-size:12px;font-weight:600;vertical-align:middle}
+.warn-pill{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--warm);color:var(--warning);font-size:12px;font-weight:600;vertical-align:middle;text-decoration:none}
+
+/* Agents: queue */
+#queue{display:grid;gap:10px;margin:14px 0}
+#queue section{background:var(--surface);border:1px solid var(--strong);border-radius:12px;padding:14px 16px;scroll-margin-top:64px;overflow-wrap:anywhere}
+#queue section>form{display:grid;grid-template-columns:34% minmax(0,1fr);column-gap:3%}
+#queue .intro{grid-row:1/3;padding-right:6%;border-right:1px solid var(--line);position:relative}
+#queue .intro:before{content:'Access request';display:block;font-size:13px;font-weight:600;color:var(--accent);margin-bottom:4px}
+#queue section[data-host] .intro:before{content:'Host registration'}
+#queue .intro>small.age{position:absolute;top:0;right:0}
+#queue h1{font-size:22px;letter-spacing:-.5px;line-height:1.18;margin:0 0 5px}
+#agents i{float:right;font-variant-numeric:tabular-nums;font-style:normal;font-size:13px;color:var(--muted)}
+#queue i{margin:0 12px 0 0}
+.identity,.held{font-size:13px;color:var(--muted)}
+.identity span{white-space:nowrap}
+.intro p{margin:12px 0;line-height:1.45}
+.intro .notice{font-size:12.5px;color:var(--warning);background:var(--warm);padding:5px 9px;border-radius:6px;margin:8px 0}
+.held{margin-top:10px}
+.held b{font-weight:600;color:var(--ink)}
+.requested{min-width:0}
+.group-hdr{font-size:12.5px;color:var(--muted);padding:6px 0 2px;border-top:1px solid var(--line)}
+.group-hdr:first-child{border-top:0;padding-top:0}
+.group-hdr b{color:var(--ink);font-weight:600}
+.requested svg.ico{flex:none;width:26px;height:26px;padding:5px;border-radius:8px;background:var(--routine-bg);color:var(--routine-ink);fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.requested svg.ico.notable{background:var(--tint);color:var(--accent)}
+.requested svg.ico.sensitive,.requested article{background:var(--warm);color:var(--warning)}
+.requested article{font-size:13px;padding:7px 12px;border-left:2px solid currentColor;border-radius:4px;margin-top:7px}
+.requested article a{color:inherit;font-weight:600}
+.permission{display:flex;align-items:flex-start;gap:4px}
+.permission+.permission{border-top:1px solid var(--line)}
+.permission>label{display:grid;place-items:center;min-height:36px;min-width:28px;cursor:pointer;flex:none}
+.permission input[type=checkbox]{width:17px;height:17px;margin:0;cursor:pointer}
+.permission:has(input[type=checkbox]:not(:checked)) b{text-decoration:line-through;color:var(--muted)}
+.row,.group{flex:1;min-width:0}
+.row,.group summary{display:flex;gap:9px;align-items:center;min-height:36px;padding:3px 0;line-height:1.25;list-style:none}
+.row>div,.group summary>div{display:grid;grid-template-columns:9.5rem 6.2rem minmax(0,1fr);align-items:center;gap:6px;flex:1;min-width:0}
+.row small:first-of-type,.group summary small:first-of-type{color:var(--ink)}
+.row small.any,.group summary small.any,.any{color:var(--warning);font-weight:550}
+.group summary::-webkit-details-marker{display:none}
+.group summary:after{content:attr(data-more);flex:none;color:var(--accent);font-size:13px;font-weight:550}
+.group[open] summary:after{content:'Hide'}
+.group[open] summary small:last-child{visibility:hidden}
+.group ul{list-style:none;margin:0 0 6px 35px;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:1px 12px;font-size:13px;line-height:1.7}
+.group.detailed ul{display:block}
+.group li small{margin-left:10px}
+#queue footer{display:flex;gap:10px;margin-top:12px;align-self:end;flex-wrap:wrap;align-items:center}
+#queue footer .err{flex:1 1 100%;margin:0}
+#queue footer select{max-width:34%}
+#queue footer .spacer{flex:1}
+#queue footer button.allow{background:var(--tint);color:var(--accent);border-color:color-mix(in srgb,var(--accent) 65%,var(--bg));font-weight:650;min-width:130px}
+#queue footer button.allow:hover{border-color:var(--accent)}
+#queue footer button:disabled{opacity:.55;cursor:default}
+
+/* Agents: roster */
+#roster{margin-top:16px}
+#roster h2{font-size:15px;margin:16px 0 6px}
+.active-list{display:grid;gap:0}
+#roster details.agent{border-top:1px solid var(--line)}
+#roster details.agent>summary{display:block;padding:8px 0;list-style:none;cursor:pointer;overflow-wrap:anywhere}
+#roster details.agent>summary::-webkit-details-marker{display:none}
+#roster details.agent>summary small{display:block}
+#roster .agent-body{padding:2px 0 12px}
+#roster .grant{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+#roster .grant-actions,#roster .agent-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#roster .agent-actions{margin-top:10px}
+#roster .agent-body button,#roster .agent-body .btn{min-height:32px;padding:0 10px;font-size:13px}
+#roster details.idle>summary{font-size:13px;color:var(--muted);padding:12px 0;cursor:pointer}
+.footnote{margin-top:14px}
+
+/* Activity */
+#activity{margin:14px 0}
+#activity .tools{display:flex;align-items:center;gap:8px;margin:8px 0}
+#activity .tools input[type=search]{min-width:0;flex:1;max-width:410px}
+#activity .count{margin-left:auto;font-size:13px;color:var(--muted)}
+#activity .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
+#activity .chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--ink);text-decoration:none;font-size:13px;min-height:28px}
+#activity .chip:hover{background:var(--tint)}
+#activity details{border-top:1px solid var(--line)}
+#activity summary{display:grid;grid-template-columns:72px 145px minmax(0,1fr) minmax(125px,auto);align-items:center;gap:10px;min-height:35px;font-size:14px;padding:3px 0;overflow-wrap:anywhere;list-style:none}
+#activity summary::-webkit-details-marker{display:none}
+#activity time{font-size:13px;color:var(--muted)}
+#activity .agent{text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#activity .agent:hover{text-decoration:underline}
+#activity .resource{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#activity .result{text-align:right;font-size:13px;color:var(--muted)}
+#activity .result.denied{color:var(--warning)}
+#activity .kv{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px;margin:0;padding:4px 12px 10px 237px;font-size:13px;color:var(--muted)}
+#activity .kv dt{font-weight:600}
+#activity .kv dd{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+
+/* Setup */
+#setup{margin:10px auto;color:var(--ink)}
+#setup .tabs{display:flex;gap:5px;overflow:auto;border-bottom:1px solid var(--line);margin-bottom:6px}
+#setup .tabs button{border:0;border-radius:8px 8px 0 0;background:transparent;color:var(--muted);padding:8px 12px;min-height:38px;white-space:nowrap}
+#setup .tabs button[aria-selected=true]{color:var(--ink);background:var(--tint);box-shadow:inset 0 -2px var(--accent)}
+#setup .head{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:6px}
+#setup .head p,#setup .intro{font-style:italic;font-size:13px;color:var(--muted);margin:6px 0;flex:1}
+#setup .card{border-top:1px solid var(--line);padding:0}
+#setup .card.new-kind{border-top:2px solid var(--strong)}
+#setup .card[open]{padding-bottom:10px}
+#setup .summary{display:flex;align-items:center;gap:9px;min-width:0;min-height:38px;padding:4px 0;line-height:1.25;cursor:pointer;list-style:none}
+#setup .summary::-webkit-details-marker{display:none}
+#setup .summary:after{content:'⌄';color:var(--accent);margin-left:4px}
+#setup details[open]>.summary:after{content:'⌃'}
+#setup .type{display:flex;align-items:center;gap:8px;flex:0 0 106px;font-size:13px;color:var(--muted)}
+#setup .kind{width:26px;height:26px;flex:none;padding:5px;background:var(--routine-bg);color:var(--routine-ink);border-radius:8px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#setup .desc{flex:1;min-width:0;display:grid;grid-template-columns:minmax(150px,28%) minmax(0,1fr);align-items:center;gap:10px;overflow-wrap:anywhere}
+#setup .rid{font-weight:400;color:var(--muted);margin-left:6px;font-size:12.5px}
+#setup .readiness{flex:none;width:7.5em;text-align:right}
+#setup .readiness.live{color:var(--accent);font-weight:600}
+#setup .readiness.warn{color:var(--warning);font-weight:600}
+#setup .card-body{padding:4px 0 6px}
+#setup label{display:block;font-size:13px;color:var(--muted);margin:9px 0 4px}
+#setup label:has(input[type=checkbox]){display:flex;align-items:center;gap:8px;cursor:pointer}
+#setup input:not([type=checkbox]),#setup select,#setup textarea{display:block;width:100%;margin-top:4px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:39px}
+#setup textarea{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical;min-height:120px}
+#setup .grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+#setup .actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:10px 0}
+#setup .actions select{width:auto;margin-top:0;min-height:36px;padding:0 10px}
+#setup .actions button,#setup .actions .btn{min-height:36px}
+#setup .keyline{display:flex;gap:8px;align-items:center;margin:8px 0}
+#setup .keyline input{margin:0;min-width:0;flex:1;font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
+#setup .keyline button{flex:none}
+#setup .device{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0}
+#setup .device b{margin-right:auto}
+#setup details.add-box{border-top:1px solid var(--line);margin-top:6px}
+#setup details.add-box>summary{padding:10px 0;font-weight:600;color:var(--accent);list-style:none}
+#setup details.add-box>summary::-webkit-details-marker{display:none}
+#setup .hint{margin:6px 0}
+
+/* Confirm dialog */
+dialog#confirm-dialog{padding:0;border:1px solid var(--strong);border-radius:12px;background:var(--surface);color:var(--ink);max-width:440px;width:calc(100% - 32px);box-shadow:0 12px 36px rgba(0,0,0,.28)}
+dialog#confirm-dialog::backdrop{background:rgba(16,18,27,.55)}
+dialog#confirm-dialog article{padding:18px 20px}
+dialog#confirm-dialog h3{margin:0 0 8px;font-size:17px}
+dialog#confirm-dialog p{margin:0 0 16px;font-size:14px;color:var(--muted)}
+dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
+
+/* Auth pages */
+.auth-wrap{min-height:90dvh;display:grid;place-items:center;padding:20px 0}
+.auth{width:100%;max-width:380px}
+.auth-brand{display:flex;align-items:center;gap:10px;margin-bottom:18px;font-size:19px;font-weight:800;letter-spacing:-.5px}
+.auth-brand em{color:var(--accent);font-style:normal}
+.auth-card{background:var(--surface);border:1px solid var(--strong);border-radius:12px;padding:20px}
+.auth-card h1{font-size:22px;margin:0 0 6px;letter-spacing:-.4px}
+.auth-card p{margin:0 0 14px;color:var(--muted);font-size:14px}
+.auth-card label{display:block;font-size:13px;color:var(--muted);margin-bottom:12px}
+.auth-card input{display:block;width:100%;margin-top:5px;min-height:42px;background:var(--bg)}
+.auth-card button{display:block;width:100%;min-height:42px;margin-top:6px}
+
+/* Front page (Markdown) */
+.front{max-width:46rem;margin:0 auto;padding:clamp(20px,5vw,48px) 0 64px}
+.front>header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;padding-bottom:18px;margin-bottom:26px;border-bottom:1px solid var(--line)}
+.front .auth-brand{margin:0}
+.doc{line-height:1.6}
+.doc h1{font-size:26px;letter-spacing:-.5px;margin:0 0 .6em}
+.doc h2{font-size:19px;margin:1.8em 0 .6em}
+.doc h3{font-size:16px;margin:1.4em 0 .4em}
+.doc pre{padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);overflow-x:auto;font-size:13px}
+.doc :not(pre)>code{padding:1px 5px;border-radius:4px;background:var(--surface-2)}
+.doc hr{border:0;border-top:1px solid var(--line);margin:2em 0}
+
+/* Browser live view */
+.browser-view{padding:18px 0}
+.browser-view h1{font-size:20px;margin:0 0 6px}
+.browser-view canvas{display:block;width:100%;aspect-ratio:16/9;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);margin-top:12px}
+
+@media(max-width:960px){
+ .row>div,.group summary>div{display:flex;flex-wrap:wrap;gap:1px 8px;align-items:baseline}
+ .permission>label{min-height:43px}
+ .group[open] summary small:last-child{display:none}
+ .group summary small:last-child{width:100%}
+}
+@media(max-width:780px){
+ body{padding:0 16px calc(48px + env(safe-area-inset-bottom));font-size:16px}
+ body>header{gap:15px;height:52px;font-size:14px}
+ body>header nav{gap:15px}
+ .brand strong{display:none}
+ .logo{height:29px;width:29px;padding:6px;border-radius:8px}
+ button,select,.btn{min-height:44px}
+ #queue{margin:10px -6px}
+ #queue section{padding:10px;border-left:3px solid var(--accent);scroll-margin-top:56px}
+ #queue section>form{display:block}
+ #queue .intro{padding:0;border:none;margin-bottom:6px}
+ #queue .intro:before{display:none}
+ #queue .intro>small.age{top:4px}
+ #queue .intro h1{padding-right:58px;font-size:20px}
+ #queue .intro p{margin:5px 0 7px;font-size:15px;line-height:1.35}
+ #queue .intro i{font-size:13px;margin:0}
+ #queue .intro .identity,#queue .intro .held{line-height:1.3}
+ #queue .intro .held{font-size:12.5px;margin-bottom:7px}
+ .held br{display:none}
+ .held b:after{content:' · '}
+ .requested{border-top:1px solid var(--line)}
+ .row,.group summary{min-height:43px;padding:3px 0}
+ #queue .permission small{font-size:13px}
+ #queue footer{gap:7px;margin-top:10px}
+ #queue footer .spacer{display:none}
+ #queue footer button,#queue footer select{padding:0 9px}
+ #queue footer button.allow{flex:1;min-width:0}
+ #queue footer select{max-width:34%}
+}
+@media(max-width:760px){
+ #activity{margin:8px 0}
+ #activity .tools{flex-wrap:wrap;gap:6px}
+ #activity .count{width:100%;margin-left:0}
+ #activity select{padding:0 6px}
+ #activity summary{grid-template-columns:64px 1fr auto;gap:1px 7px;padding:4px 0;min-height:44px}
+ #activity .resource{grid-row:2;grid-column:1/-1;white-space:normal}
+ #activity .kv{padding-left:0}
+ #activity .result{max-width:130px}
+ #activity .agent{font-size:13px}
+}
+@media(max-width:670px){
+ #setup .type{flex:0 0 50px;flex-direction:column;gap:1px;font-size:12px}
+ #setup .type svg{width:22px;height:22px;padding:3px}
+ #setup .summary{gap:6px;min-height:44px}
+ #setup .readiness{width:auto}
+ #setup .desc{display:block}
+ #setup .desc small{display:block}
+ #setup .tabs{justify-content:space-between;gap:0}
+ #setup .tabs button{font-size:13px;padding:6px 4px}
+ #setup .grid{grid-template-columns:1fr}
+ #setup .keyline{flex-wrap:wrap}
+ #setup .keyline input{flex:1 1 100%}
+}
+@media(max-width:355px){body>header,body>header nav{gap:8px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
 `
+
 export const icons: Record<string, [icon: string, hue: number, label?: string]> = {
   brand: ['key-round', 264],
-  http: ['server', 225, 'HTTP / MCP (read)'],
-  'http-rw': ['server-cog', 264, 'HTTP / MCP (read/write)'],
+  http: ['server', 225, 'Service (read)'],
+  'http-rw': ['server-cog', 264, 'Service (read/write)'],
   service: ['server', 225, 'Service (read)'],
   'service-rw': ['server-cog', 264, 'Service (read/write)'],
   secret: ['key-round', 68, 'Secret'],
-  site: ['globe', 225, 'Network site'],
+  site: ['globe', 225, 'Website'],
   folder: ['folder', 225, 'Folder (read-only)'],
   'folder-rw': ['folder-pen', 264, 'Folder (read/write)'],
   mcp: ['wrench', 225, 'In-sandbox MCP'],
   ext: ['puzzle', 225, 'Pi extension'],
-  group: ['layers', 225, 'Group'],
-  host: ['shield-check', 68, 'Sandbox host'],
-  agent: ['bot', 225],
-  ssh: ['terminal', 68, 'SSH shell'],
-  browser: ['app-window', 264, 'Browser session'],
-  info: ['info', 225],
-  edit: ['pencil', 0],
-  ro: ['pencil-off', 0, 'Read-only'],
-  log: ['scroll-text', 0],
-  del: ['trash', 0],
-  revoke: ['circle-x', 0],
-  extend: ['clock-plus', 0],
-  more: ['ellipsis', 0],
-  add: ['plus', 0],
-  check: ['refresh-cw', 0],
+  group: ['layers', 225, 'Access list'],
+  host: ['shield-check', 68, 'Bottle host'],
+  ssh: ['terminal', 68, 'SSH'],
+  browser: ['app-window', 264, 'Browser'],
 }
-const iconOf = (kind: string) => icons[kind] ?? icons.service
-const glyph = (kind: string) =>
-  html`<svg class="ic"><use href="/admin/assets/icons.svg#i-${icons[kind] ? kind : 'service'}"></use></svg>`
-const ico = (kind: string, label = kinds[kind] ?? iconOf(kind)[2] ?? kind) =>
-  html`<span class="k" role="img" aria-label="${label}" title="${label}">${glyph(kind)}</span>`
-const mark = (kind: string, tier?: string, label?: string) =>
-  html`<span class="mark ${tier ? `tier-${tier}` : ''}" style="--h:${iconOf(kind)[1]}" ${raw(label ? `role="img" aria-label="${String(html`${label}`)}" title="${String(html`${label}`)}"` : 'aria-hidden="true"')}>${glyph(kind)}</span>`
+
+const glyph = (kind: string, cls = 'ic', title?: string) =>
+  html`<svg class="${cls}" ${raw(title ? `role="img" aria-label="${String(html`${title}`)}"` : 'aria-hidden="true"')}>${title ? html`<title>${title}</title>` : ''}<use href="/admin/assets/icons.svg#i-${icons[kind] ? kind : 'service'}"></use></svg>`
+
+const themeHeadScript = `try{const t=localStorage.getItem('speaker-theme');if(t==='light'||t==='dark')document.documentElement.style.colorScheme=t}catch{}`
 
 const pageScript = `const units = [['d', 86400], ['h', 3600], ['m', 60]]
 Idiomorph.defaults.callbacks.beforeAttributeUpdated = (name) => name !== 'open'
 Idiomorph.defaults.callbacks.beforeNodeMorphed = (old, next) =>
   !old.hasAttribute?.('data-card-version') || old.dataset.cardVersion !== next.getAttribute?.('data-card-version')
+
+const systemDark = matchMedia('(prefers-color-scheme: dark)')
+const syncTheme = () => {
+  const btn = document.getElementById('theme')
+  if (!btn) return
+  let saved = null
+  try { saved = localStorage.getItem('speaker-theme') } catch {}
+  const dark = (saved === 'light' || saved === 'dark' ? saved : systemDark.matches ? 'dark' : 'light') === 'dark'
+  const sun = document.getElementById('sun'), moon = document.getElementById('moon')
+  if (sun) sun.style.display = dark ? '' : 'none'
+  if (moon) moon.style.display = dark ? 'none' : ''
+  const target = dark ? 'light' : 'dark'
+  btn.title = 'Switch to ' + target + ' mode'
+  btn.setAttribute('aria-label', btn.title)
+  btn.dataset.nextTheme = target
+}
+systemDark.addEventListener('change', syncTheme)
+
 const secretFieldsFor = (cfg, rules) => {
   if (!cfg || typeof cfg !== 'object') return ['token', 'value']
   const byKind = rules?.[cfg.kind]
@@ -143,23 +379,49 @@ const syncHeaderField = () => {
   if (root) root.hidden = document.querySelector('[name=account]')?.value.trim() !== 'root'
   syncAddSecrets(document.querySelector('form[data-add-resource]'))
 }
-const reveal = () => {
-  const target = document.getElementById(decodeURIComponent(location.hash.slice(1)))
-  for (let d = target?.closest('details'); d; d = d.parentElement.closest('details')) d.open = true
-  target?.scrollIntoView()
+
+const setupTabIds = ['setup-resources', 'groups', 'hosts', 'setup-password']
+const syncSetupTabs = () => {
+  const root = document.getElementById('setup')
+  if (!root) return
+  const h = decodeURIComponent(location.hash.slice(1))
+  const active = setupTabIds.includes(h) ? h : 'setup-resources'
+  for (const id of setupTabIds) {
+    const panel = document.getElementById(id)
+    const tab = root.querySelector('[data-setup-tab="' + id + '"]')
+    if (panel) panel.hidden = id !== active
+    if (tab) tab.setAttribute('aria-selected', String(id === active))
+  }
 }
+
+const reveal = () => {
+  syncSetupTabs()
+  const target = document.getElementById(decodeURIComponent(location.hash.slice(1)))
+  if (!target || setupTabIds.includes(target.id)) return
+  for (let d = target.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true
+  target.scrollIntoView()
+}
+
+const syncCard = (form) => {
+  const boxes = [...form.querySelectorAll('[data-perm-toggle]')]
+  for (const cb of boxes) {
+    for (const h of cb.closest('.permission').querySelectorAll('input[type=hidden][name=items]')) h.disabled = !cb.checked
+  }
+  const b = form.querySelector('button[data-sync]')
+  if (b) {
+    const n = boxes.filter((c) => c.checked).length
+    const count = n === boxes.length ? '' : n + ' of ' + boxes.length + ' '
+    const d = form.elements.duration?.value ?? ''
+    b.disabled = n === 0
+    b.textContent = n ? 'Allow ' + count + (d === 'permanent' ? 'until revoked' : 'for ' + d) : 'Select access'
+  }
+  for (const rem of form.querySelectorAll('article[data-reminder]')) {
+    const kind = rem.dataset.reminder
+    rem.hidden = !boxes.some((c) => c.checked && c.closest('.permission')?.dataset.kinds?.split(' ').includes(kind))
+  }
+}
+
 const tick = () => {
-  const items = [...document.querySelectorAll('#agents article[data-kind]')]
-  const kind = document.querySelector('[name=kind]:checked')?.value ?? ''
-  const q = document.querySelector('[name=q]')?.value.trim().toLowerCase() ?? ''
-  let shown = 0
-  document.querySelectorAll('[data-kind]').forEach((el) => {
-    const match = (!kind || el.dataset.kind.split(' ').includes(kind)) && (!q || el.textContent.toLowerCase().includes(q))
-    el.hidden = !match
-    if (match && el.matches('#agents article[data-kind]')) shown++
-  })
-  const emptyNote = document.getElementById('filter-empty')
-  if (emptyNote) emptyNote.hidden = items.length === 0 || shown > 0
   document.querySelectorAll('time[data-local]').forEach((t) => {
     const at = new Date(t.dateTime)
     const full = at.toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' })
@@ -167,30 +429,26 @@ const tick = () => {
     const [unit, size] = units.find(([, size]) => Math.abs(secs) >= size) ?? []
     const clock = at.toLocaleTimeString([], { hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' })
     const day = at.toDateString() === new Date().toDateString() ? '' : at.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' '
-    t.textContent = 'rel' in t.dataset ? (unit ? Math.trunc(Math.abs(secs) / size) + unit + (secs < 0 ? ' ago' : '') : 'now') : 'short' in t.dataset ? day + clock : full
+    t.textContent = 'rel' in t.dataset
+      ? (unit ? Math.trunc(Math.abs(secs) / size) + unit + (secs < 0 ? ' ago' : '') : secs < 0 ? 'just now' : '<1m')
+      : 'short' in t.dataset ? day + clock : full
     if ('rel' in t.dataset || 'short' in t.dataset) t.title = (t.dataset.rel ?? '') + full
   })
-  document.querySelectorAll('[data-all]').forEach((box) => {
-    const fields = [...box.closest('fieldset').querySelectorAll('[name=items]')]
-    const selected = fields.filter((field) => field.checked).length
-    box.checked = selected === fields.length
-    box.indeterminate = selected > 0 && !box.checked
-  })
-  document.querySelectorAll('button[data-sync]').forEach((b) => {
-    const d = b.form.elements.duration.value
-    b.classList.toggle('secondary', ['1d', '30d', 'permanent'].includes(d) || !!b.form.querySelector('.tier-sensitive [name=items]:checked'))
-    b.disabled = !b.form.querySelector('[name=items]:checked')
-    b.textContent = 'Approve' + (b.form.querySelector('[name=items]:not(:checked)') ? ' selected' : '') + (d === 'permanent' ? ' until revoked' : ' for ' + d)
-  })
+  document.querySelectorAll('#queue form').forEach(syncCard)
   const pending = document.getElementById('agents')?.dataset.pending
   const badge = document.getElementById('nav-count')
   if (badge && pending !== undefined) { badge.textContent = pending; badge.hidden = pending === '0' }
   if (pending !== undefined) document.title = (pending === '0' ? '' : '(' + pending + ') ') + document.title.replace(/^(\\(\\d+\\) )+/, '')
   syncHeaderField()
+  syncTheme()
 }
+
 let pendingConfirm = null
 document.addEventListener('change', (e) => {
-  if (e.target.matches('[data-all]')) e.target.closest('fieldset').querySelectorAll('input[name=items]').forEach((i) => { i.checked = e.target.checked })
+  if (e.target.matches('[data-perm-toggle],[name=duration]')) {
+    const form = e.target.closest('form')
+    if (form) syncCard(form)
+  }
   if (e.target.matches('[data-preset-picker]')) {
     const opt = e.target.selectedOptions[0], form = e.target.closest('form')
     if (opt && form) {
@@ -200,21 +458,27 @@ document.addEventListener('change', (e) => {
     }
   }
   if (e.target.matches('[name=account]')) syncHeaderField()
-  if (e.target.matches('[name=kind],[name=duration],[name=items]')) tick()
 })
 document.addEventListener('click', (e) => {
+  const themeBtn = e.target.closest('#theme')
+  if (themeBtn) {
+    const next = themeBtn.dataset.nextTheme || 'dark'
+    try { localStorage.setItem('speaker-theme', next) } catch {}
+    document.documentElement.style.colorScheme = next
+    syncTheme()
+    return
+  }
+  const tab = e.target.closest('[data-setup-tab]')
+  if (tab) {
+    history.replaceState(null, '', '#' + tab.dataset.setupTab)
+    syncSetupTabs()
+    return
+  }
   if (e.target.matches('[data-copy]')) {
     const b = e.target
     b.closest('.keyline').querySelector('input').select()
     const done = () => { const was = b.textContent; b.textContent = 'Copied'; setTimeout(() => { b.textContent = was }, 1500) }
     if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.copy).then(done, () => {})
-  }
-  if (e.target.matches('[data-clear-filter]')) {
-    const q = document.querySelector('[name=q]')
-    const all = document.querySelector('[name=kind][value=""]')
-    if (q) q.value = ''
-    if (all) all.checked = true
-    tick()
   }
   const dlg = document.getElementById('confirm-dialog')
   if (!dlg) return
@@ -234,14 +498,15 @@ document.addEventListener('htmx:confirm', (e) => {
   pendingConfirm = e.detail.issueRequest
   dlg.showModal()
 })
+
 const say = (text, bad) => {
   const live = document.getElementById('live-status')
   if (!live) return
-  live.textContent = text
-  live.classList.toggle('offline', bad)
+  live.hidden = !bad
+  if (bad) live.textContent = text
 }
 document.addEventListener('htmx:afterRequest', (e) => {
-  if (e.detail.elt?.id === 'agents' || !e.detail.xhr.status) say(e.detail.successful ? 'Live' : 'Offline', !e.detail.successful)
+  if (e.detail.elt?.id === 'agents' || !e.detail.xhr.status) say(e.detail.successful ? '' : 'Offline', !e.detail.successful)
 })
 document.addEventListener('htmx:beforeSwap', (e) => {
   const { xhr, target } = e.detail
@@ -255,12 +520,12 @@ document.addEventListener('htmx:beforeSwap', (e) => {
 })
 document.addEventListener('input', (e) => {
   if (e.target.matches('form[data-add-resource] [name=config]')) syncAddSecrets(e.target.form)
-  tick()
 })
-document.addEventListener('htmx:afterSwap', tick)
+document.addEventListener('htmx:afterSwap', () => { tick(); syncSetupTabs() })
 const b64 = (s) => Uint8Array.from(atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
-document.addEventListener('htmx:sseOpen', () => say('Live', false))
+document.addEventListener('htmx:sseOpen', () => say('', false))
 document.addEventListener('htmx:sseError', () => say('Offline', true))
+
 const syncPush = async () => {
   const btn = document.querySelector('[data-push-toggle]')
   const note = document.getElementById('push-status')
@@ -272,7 +537,8 @@ const syncPush = async () => {
   }
   const reg = await navigator.serviceWorker.register('/admin/sw.js', { scope: '/admin' }).catch(() => null)
   const sub = await reg?.pushManager.getSubscription()
-  btn.textContent = sub ? 'Disable push on this device' : 'Enable push on this device'
+  btn.textContent = sub ? 'Turn off' : 'Turn on'
+  btn.setAttribute('aria-pressed', String(Boolean(sub)))
   note.textContent = sub ? 'Enabled on this device.' : 'Off on this device.'
   const test = document.querySelector('[data-push-test]')
   if (test) test.hidden = !sub
@@ -319,7 +585,7 @@ document.addEventListener('click', async (e) => {
   }
 })
 document.addEventListener('DOMContentLoaded', () => { tick(); reveal(); syncPush() })
-document.addEventListener('htmx:afterSettle', syncPush)
+document.addEventListener('htmx:afterSettle', () => { tick(); syncPush(); syncSetupTabs() })
 addEventListener('hashchange', reveal)
 setInterval(tick, 60_000)`
 
@@ -332,53 +598,57 @@ const htmxConfig = JSON.stringify({
     { code: '.*', swap: true },
   ],
 })
-const head = (nonce = '') =>
-  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="htmx-config" content="${htmxConfig}"><title>Speaker for the creds</title><link rel="manifest" href="/admin/manifest.json"><link rel="apple-touch-icon" href="/admin/assets/icon.svg"><link rel="stylesheet" href="/admin/assets/pico.css"><style>${raw(css)}</style><script src="/admin/assets/htmx.js"></script><script src="/admin/assets/idiomorph.js"></script><script src="/admin/assets/sse.js"></script><script nonce="${nonce}">${raw(pageScript)}</script></head>`
+
+const head = (nonce = '', pending = 0) =>
+  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="htmx-config" content="${htmxConfig}"><title>${pending ? `(${pending}) ` : ''}Speaker for the creds</title><link rel="manifest" href="/admin/manifest.json"><link rel="apple-touch-icon" href="/admin/assets/icon.svg"><style>${raw(css)}</style><script nonce="${nonce}">${raw(themeHeadScript)}</script><script src="/admin/assets/htmx.js"></script><script src="/admin/assets/idiomorph.js"></script><script src="/admin/assets/sse.js"></script><script nonce="${nonce}">${raw(pageScript)}</script></head>`
+
 const sections = [
   ['agents', 'Agents', '/admin'],
   ['log', 'Activity', '/admin/log'],
   ['setup', 'Setup', '/admin/setup'],
 ] as const
 export type Section = (typeof sections)[number][0]
-const kinds: Record<string, string> = {
-  http: 'Services',
-  service: 'Services',
-  site: 'Sites',
-  secret: 'Secrets',
-  folder: 'Folders',
-  ssh: 'SSH',
-  mcp: 'MCP',
-  ext: 'Extensions',
-  browser: 'Browser sites',
-}
-const filterEmpty = html`<div id="filter-empty" class="panel" hidden><p>No items match this filter.</p><button type="button" class="secondary" data-clear-filter>Clear filter</button></div>`
-const logo = html`<span class="logo" aria-hidden="true"><svg class="ic"><use href="/admin/assets/icons.svg#i-brand"></use></svg></span>`
-const confirmDialog = html`<dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body"><article><header><h3 id="confirm-title">Confirm</h3></header><p id="confirm-body"></p><footer class="actions"><button type="button" class="secondary" data-no>Keep</button><button type="button" class="deny" id="confirm-yes" data-yes>Confirm</button></footer></article></dialog>`
+
+const logo = html`<span class="logo" aria-hidden="true">${glyph('brand')}</span>`
+const themeButton = html`<button type="button" id="theme" aria-label="Change theme"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><g id="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g><path id="moon" d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z"/></svg></button>`
+const confirmDialog = html`<dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body"><article><h3 id="confirm-title">Confirm</h3><p id="confirm-body"></p><footer><button type="button" data-no>Keep</button><button type="button" class="danger" id="confirm-yes" data-yes>Confirm</button></footer></article></dialog>`
+
 export const layout = (nonce: string | undefined, section: Section, body: Html | string, pending = 0) =>
-  html`${head(nonce)}<body hx-boost="true" hx-ext="morph,sse" sse-connect="/admin/events" hx-disabled-elt="find button"><header class="top"><div class="in"><div class="bar">${logo}<h1>Speaker for the <em>creds</em></h1><nav class="tabs" aria-label="Sections">${sections.map(
+  html`${head(nonce, pending)}<body hx-boost="true" hx-ext="morph,sse" sse-connect="/admin/events" hx-disabled-elt="find button"><header><a class="brand" href="/admin">${logo}<strong>Speaker for the <em>creds</em></strong></a><nav aria-label="Sections">${sections.map(
     ([id, label, href]) =>
       html`<a href="${href}" ${raw(id === section ? 'aria-current="page"' : '')}>${label}${id === 'agents' ? html`<span class="count" id="nav-count" ${raw(pending ? '' : 'hidden')}>${pending}</span>` : ''}</a>`,
-  )}</nav><small id="live-status">Live</small><a href="/admin">Refresh</a></div></div></header><main>${typeof body === 'string' ? raw(body) : body}</main>${confirmDialog}</body></html>`
+  )}</nav><div class="header-right"><span id="live-status" role="status" hidden></span>${themeButton}</div></header><main>${typeof body === 'string' ? raw(body) : body}</main>${confirmDialog}</body></html>`
+
 const authPage = (
+  nonce: string | undefined,
   heading: string,
   intro: string,
   fields: Html,
-  button: string,
+  buttonLabel: string,
   action: string,
   exposed: boolean,
   moved?: string,
   error?: string,
 ) =>
-  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><link rel="stylesheet" href="/admin/assets/pico.css"><style>${raw(css)}</style></head><body><main class="auth-wrap"><div class="auth"><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><section class="panel"><h2>${heading}</h2><p>${intro}</p>${exposed ? html`<p class="warn" role="note">This page uses plain HTTP, so your password crosses the network unencrypted.</p>` : ''}${moved ? html`<p class="warn" role="note">Open speaker at ${moved}, or set PUBLIC_URL to this address and restart; signing in from here will be refused.</p>` : ''}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<form method="post" action="${action}">${fields}<button>${button}</button></form></section></div></main></body></html>`
+  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style><script nonce="${nonce ?? ''}">${raw(themeHeadScript)}</script></head><body><main class="auth-wrap"><div class="auth"><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><section class="auth-card"><h1>${heading}</h1><p>${intro}</p>${exposed ? html`<p class="warn" role="note">This page uses plain HTTP, so your password crosses the network unencrypted.</p>` : ''}${moved ? html`<p class="warn" role="note">Open speaker at ${moved}, or set PUBLIC_URL to this address and restart; signing in from here will be refused.</p>` : ''}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<form method="post" action="${action}">${fields}<button class="primary">${buttonLabel}</button></form></section></div></main></body></html>`
+
 const password = (name: string, label: string, autocomplete: string) =>
   html`<label>${label}<input name="${name}" type="password" autocomplete="${autocomplete}" required></label>`
+
 /** The front page: the agent help (speaker's own skill, trusted Markdown) set as a document, with the owner's way in on top. */
 export const frontPage = (help: string) =>
-  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><link rel="stylesheet" href="/admin/assets/pico.css"><style>${raw(css)}.front{max-width:46rem;margin:0 auto;padding:clamp(20px,5vw,56px) 20px 64px}.front>header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:20px;margin-bottom:28px;border-bottom:1px solid var(--line)}.front .auth-brand{margin:0;justify-content:flex-start}.front>header{flex-wrap:wrap}.front>header a[role=button]{margin:0;padding:.45em .9em;font-size:.9rem;white-space:nowrap}.front .auth-brand{white-space:nowrap;font-size:clamp(1.05rem,4vw,1.3rem)}.doc h1{position:static;clip-path:none;width:auto;height:auto;overflow:visible;font-size:1.6rem;white-space:normal;margin:0 0 .6em}.doc{line-height:1.6}.doc h2{font-size:1.15rem;margin-top:2em}.doc h3{font-size:1rem}.doc pre{padding:12px 14px;border:1px solid var(--line);border-radius:.45rem;background:var(--surface-2);font-size:.82rem}.doc :not(pre)>code{padding:.05em .3em;font-size:.86em;overflow-wrap:anywhere}.doc hr{margin:2.4em 0}</style></head><body><main class="front"><header><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><a href="/admin" role="button" class="secondary">Owner sign-in</a></header><article class="doc">${raw(marked.parse(help.replace(/^---\n[\s\S]*?\n---\n/, ''), { async: false }))}</article></main></body></html>`
+  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style></head><body><main class="front"><header><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><a href="/admin" class="btn primary">Owner sign-in</a></header><article class="doc">${raw(marked.parse(help.replace(/^---\n[\s\S]*?\n---\n/, ''), { async: false }))}</article></main></body></html>`
 
-export const signInPage = (exposed: boolean, moved?: string, error?: string, request?: string) =>
+export const signInPage = (
+  nonce: string | undefined,
+  exposed: boolean,
+  moved?: string,
+  error?: string,
+  request?: string,
+) =>
   authPage(
-    'Sign in',
+    nonce,
+    'Admin sign-in',
     'Signing in unlocks the keys speaker stores.',
     password('password', 'Owner password', 'current-password'),
     'Sign in',
@@ -387,8 +657,16 @@ export const signInPage = (exposed: boolean, moved?: string, error?: string, req
     moved,
     error,
   )
-export const setPasswordPage = (exposed: boolean, moved?: string, error?: string, request?: string) =>
+
+export const setPasswordPage = (
+  nonce: string | undefined,
+  exposed: boolean,
+  moved?: string,
+  error?: string,
+  request?: string,
+) =>
   authPage(
+    nonce,
     'Set the owner password',
     'It protects every key speaker stores, and the owner signs in with it after each restart. Use at least 8 characters.',
     html`${password('password', 'Owner password', 'new-password')}${password('confirm', 'Repeat the password', 'new-password')}`,
@@ -398,40 +676,38 @@ export const setPasswordPage = (exposed: boolean, moved?: string, error?: string
     moved,
     error,
   )
+
 const labels: Record<string, string> = {
   permanent: 'Until revoked',
 }
 const hidden = (name: string, value: string) => html`<input name="${name}" type="hidden" value="${value}">`
 const input = (name: string, label: string, type = 'text', value = '') =>
   html`<label>${label}<input name="${name}" type="${type}" value="${value}"></label>`
-const select = (name: string, label: string, values: readonly string[], chosen = '') =>
-  html`<label>${label}<select name="${name}">${values.map((value) => html`<option value="${value}" ${raw(value === chosen ? 'selected' : '')}>${labels[value] ?? value}</option>`)}</select></label>`
-const area = (name: string, label: string, value = '', rows = 2) =>
+const area = (name: string, label: string, value = '', rows = 4) =>
   html`<label>${label}<textarea name="${name}" rows="${rows}">${value}</textarea></label>`
-// A form with one button: text, or an icon (a name in `icons`, or compact text such as +30d) named by its label.
-const button = (action: string, fields: Html | Html[] | string, label: string, confirm = '', icon = '') =>
-  html`<form method="post" action="${action}" ${raw(confirm ? `hx-confirm="${String(html`${confirm}`)}"` : '')}>${fields}${icon ? html`<button class="ib ${icons[icon] ? icon : ''}" aria-label="${label}" title="${label}">${icons[icon] ? glyph(icon) : icon}<span class="lbl">${label}</span></button>` : html`<button class="secondary">${label}</button>`}</form>`
-const linkBtn = (href: string, icon: string, label: string) =>
-  html`<a class="ib" href="${href}" aria-label="${label}" title="${label}">${glyph(icon)}<span class="lbl">${label}</span></a>`
-const idLine = (from: 'self' | 'known', values: Partial<Record<keyof typeof identityFields, string>>) =>
-  `${from === 'self' ? 'Self-reported' : 'Speaker-known'}: ${Object.entries(identityFields)
-    .filter(([field, spec]) => spec.from === from && values[field as keyof typeof identityFields])
-    .map(([field, spec]) => `${spec.say} ${values[field as keyof typeof identityFields]}`)
-    .join(' · ')}`
+const postBtn = (action: string, fields: Html | Html[] | string, label: string, confirm = '', cls = '') =>
+  html`<form class="inline" method="post" action="${action}" ${raw(confirm ? `hx-confirm="${String(html`${confirm}`)}"` : '')}>${fields}<button ${raw(cls ? `class="${cls}"` : '')}>${label}</button></form>`
+
 const time = (ms: number) => new Date(ms).toISOString().replace('T', ' ').slice(0, 16)
 const local = (ms: number, rel?: string, short?: '') =>
   html`<time datetime="${new Date(ms).toISOString()}" data-local ${raw(rel !== undefined ? `data-rel="${rel}"` : short === undefined ? '' : `data-short="${short}"`)}>${time(ms)} UTC</time>`
 const registered = (h: { source: string; registeredAt: number }) =>
   html`from ${h.source} · registered ${local(h.registeredAt)}`
-const empty = (text: string) => html`<p><small>${text}</small></p>`
+const empty = (text: string) => html`<p class="muted">${text}</p>`
+
 type Card = View['cards'][number]
+type CardItem = Card['items'][number]
 type Grant = View['grants'][number]
+
+const tierRank: Record<Tier, number> = { routine: 0, notable: 1, sensitive: 2 }
+const tierLabel: Record<Tier, string> = { routine: 'Routine', notable: 'Notable', sensitive: 'Sensitive' }
+const scopeNames: Record<string, string> = { repo: 'repository', argv: 'command', subpath: 'subfolder' }
+
 const enforcing = {
-  sent: ['applying', 'Approved, applying'],
+  sent: ['not confirmed', 'Approved, applying'],
   'host-offline': ['offline', 'Host unavailable; enforcement unconfirmed'],
-}
-const uses = (n: number, query: string) =>
-  n ? html`<a href="/admin/log?${query}">${plural(n, 'use', 'uses')}</a>` : 'unused'
+} as const
+
 const span = (ms: number) =>
   ms % 86_400_000 === 0
     ? `${ms / 86_400_000}d`
@@ -439,15 +715,81 @@ const span = (ms: number) =>
       ? `${ms / 3_600_000}h`
       : `${Math.round(ms / 60_000)}m`
 const addr = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
-const fmtVal = (v: string | string[]) => (Array.isArray(v) ? v.join(', ') : v)
+const fmtVal = (v: string | string[]) => (Array.isArray(v) ? v.join(' ') : v)
+
 export const chipLabel = (grant: GrantSpec) => {
   const target = grant.params[singletonParam[grant.resource]]
   if (typeof target !== 'string') return grant.resource
   return grant.resource === 'site' ? target.replace(/^\*\./, '') : target
 }
 
-// The Agents panel: what needs a decision, then each agent with its access beneath it, then the quiet rest. The morph
-// skips request cards, so unticked items, a chosen duration and an open Review stay.
+const itemIcon = (kind: string, action: string) =>
+  (kind === 'http' || kind === 'folder') && action === 'write' ? `${kind}-rw` : kind
+
+const resourceTitle = (item: Pick<CardItem, 'kind' | 'title' | 'grant'>) => {
+  if (item.kind === 'site') return 'Web'
+  if (item.kind === 'ext') return 'Extensions'
+  if (item.kind === 'mcp') return 'MCP'
+  if (item.kind === 'host') return 'Bottle host'
+  return item.title || item.grant.resource
+}
+
+const opLabel = (items: readonly CardItem[]) => {
+  const kind = items[0].kind
+  if (kind === 'site') return items.length > 1 ? `${items.length} sites` : 'Connect'
+  if (kind === 'browser') return 'Browser'
+  if (kind === 'ssh') return 'Run'
+  if (kind === 'secret') return 'Secret'
+  if (kind === 'host') return 'Register'
+  if (kind === 'ext' || kind === 'mcp') return 'Use'
+  return items.some((i) => i.grant.action === 'write' || !i.readOnly) ? 'Read & write' : 'Read only'
+}
+
+const itemScope = (i: CardItem): { preview: string; detail: string; unscoped: boolean } => {
+  if (i.kind === 'site') {
+    const host = String(i.grant.params.host ?? chipLabel(i.grant))
+    return { preview: host, detail: host, unscoped: host.startsWith('*.') }
+  }
+  if (i.kind === 'ext' || i.kind === 'mcp' || i.kind === 'host') {
+    const label = chipLabel(i.grant)
+    return {
+      preview: label,
+      detail: i.summary && i.summary !== label ? `${label} · ${i.summary}` : label,
+      unscoped: false,
+    }
+  }
+  if (i.kind === 'ssh') {
+    const argv = i.grant.params.argv
+    if (Array.isArray(argv)) {
+      const cmd = `Only ${argv.join(' ')}`
+      return { preview: `${i.summary} · ${cmd}`, detail: `${i.summary} · ${cmd}`, unscoped: false }
+    }
+    return { preview: `${i.summary} · Any command`, detail: `${i.summary} · Any command`, unscoped: true }
+  }
+  if (i.kind === 'browser') {
+    const dest = addr(i.summary)
+    return { preview: dest, detail: dest, unscoped: false }
+  }
+  if (i.kind === 'secret') {
+    return {
+      preview: i.grant.resource,
+      detail: i.warning ? `${i.grant.resource} · ${i.warning}` : i.grant.resource,
+      unscoped: false,
+    }
+  }
+  const unscoped = i.params.some((p) => p.value === undefined)
+  const parts = i.params.map(({ name, value }) =>
+    value === undefined ? `Any ${scopeNames[name] ?? name}` : `${scopeNames[name] ?? name}: ${fmtVal(value)}`,
+  )
+  if (!parts.length && i.summary && i.summary !== i.title) parts.push(addr(i.summary))
+  if (i.grant.max) parts.push(`${plural(i.grant.max, 'call', 'calls')} max`)
+  const base = parts.join(' · ') || 'All'
+  const detail = i.warning && !base.includes(i.warning) ? `${base} · ${i.warning}` : base
+  return { preview: base, detail, unscoped: unscoped || Boolean(i.warning) }
+}
+
+// The Agents panel: pending requests in #queue, then active and idle agents in #roster.
+// Idiomorph skips unchanged request cards via data-card-version so selections and chosen duration stay.
 export function agents(
   { hosts, agents: all, cards, grants, sessions }: View,
   groups: Record<string, Group>,
@@ -455,7 +797,6 @@ export function agents(
   compiled: Record<string, CompiledResource>,
 ) {
   const byId = new Map(all.map((a) => [a.id, a]))
-  const title = (a: View['agents'][number]) => (a.title ? html` <small>${a.title}</small>` : '')
   const twin = (a: View['agents'][number] | undefined) => {
     const earlier = a
       ? all.filter(
@@ -468,70 +809,46 @@ export function agents(
         )
       : []
     return a && earlier.length
-      ? html` <mark>same agent enrolled ${Math.round((a.createdAt - Math.max(...earlier.map((o) => o.createdAt))) / 60_000)} min earlier</mark>`
+      ? html`<div class="notice">Same agent enrolled ${Math.round((a.createdAt - Math.max(...earlier.map((o) => o.createdAt))) / 60_000)}m earlier</div>`
       : ''
-  }
-  const itemIcon = (kind: string, action: string): [icon: string, label: string] => {
-    const icon = (kind === 'http' || kind === 'folder') && action === 'write' ? `${kind}-rw` : kind
-    return [icon, iconOf(icon)[2] ?? '']
-  }
-  const scopeNames: Record<string, string> = { repo: 'repository', argv: 'command', subpath: 'subfolder' }
-  const pick = (i: Card['items'][number]) => {
-    const [icon, label] = itemIcon(i.kind, i.grant.action)
-    const tier = i.tier ?? 'routine'
-    const title = ['site', 'ext', 'mcp'].includes(i.kind) ? chipLabel(i.grant) : `${i.grant.action} ${i.grant.resource}`
-    return html`<div class="pick-row tier-${tier}"><label><input type="checkbox" name="items" value="${i.key}" ${raw(i.wider ? '' : 'checked')}>${mark(icon, tier, tier === 'sensitive' ? `${label}, sensitive` : label)}<span><strong>${title}</strong> ${i.summary && i.summary !== title ? html`<small>${i.summary}</small>` : ''}${i.warning ? html` <mark title="${i.hint ?? ''}">${i.warning}</mark>` : ''}</span></label>${
-      i.params.length || i.grant.max
-        ? html`<div class="pick-params">${i.params.map(({ name, value }) =>
-            value === undefined
-              ? html`<mark>Any ${scopeNames[name] ?? name}</mark>`
-              : html`<code>${scopeNames[name] ?? name}: ${fmtVal(value)}</code>`,
-          )}${i.grant.max ? html`<code>${plural(i.grant.max, 'call', 'calls')} max</code>` : ''}</div>`
-        : ''
-    }${i.kind === 'browser' ? html`<small class="pick-params"><a href="/admin/setup#setup-resources" hx-boost="false">Open browser session to sign in</a></small>` : ''}</div>`
   }
   const isPrivate = (resource: string) => Boolean(compiled[resource]?.isPrivate)
   const isWeb = (kind: string, reach?: string[]) => kind === 'site' || (kind === 'ext' && (reach?.length ?? 0) > 1)
-  const meta = ({ who, type, subject }: Card) =>
-    type === 'host'
-      ? html`<small class="card-meta" id="host-${subject}">${registered({ source: who.source, registeredAt: who.at as number })}</small>`
-      : html`${who.agent !== undefined ? html`<small class="card-meta">${idLine('self', { agent: who.agent })}</small>` : ''}<small class="card-meta">${idLine('known', who)}${twin(byId.get(subject))}</small>`
-  const kindOrder = ['ssh', 'secret', 'browser', 'folder', 'http', 'service', 'mcp', 'ext', 'site', 'host'] as const
-  const roIcon = html`<svg class="ic-ro" aria-label="read-only"><use href="/admin/assets/icons.svg#i-ro"></use></svg>`
-  type GridEntry = {
-    label: string
-    kind: string
-    readOnly: boolean
-    scopeLabel?: string
-    id?: string
-    title?: string
-    badge?: string
-  }
-  const kindGrid = (entries: GridEntry[]) => {
-    const byKind = new Map<string, GridEntry[]>()
-    for (const e of entries) byKind.set(e.kind, [...(byKind.get(e.kind) ?? []), e])
-    const tokHtml = (e: GridEntry) => {
-      const body = html`${e.label}${e.scopeLabel ? html` <span class="cond">${e.scopeLabel}</span>` : ''}${e.readOnly ? roIcon : ''}${e.badge ? html` <mark>${e.badge}</mark>` : ''}`
-      return e.id
-        ? html`<button type="button" class="tok${e.readOnly ? ' ro' : ''}" popovertarget="${e.id}" title="${e.title ?? e.label}">${body}</button>`
-        : html`<span class="tok static${e.readOnly ? ' ro' : ''}" title="${e.title ?? e.label}">${body}</span>`
+
+  const renderResourceRow = (items: CardItem[]) => {
+    const first = items[0]
+    const tier = items.reduce<Tier>(
+      (hi, i) => (tierRank[i.tier ?? 'routine'] > tierRank[hi] ? (i.tier ?? 'routine') : hi),
+      'routine',
+    )
+    const hasWrite = items.some((i) => i.grant.action === 'write')
+    const icon = itemIcon(first.kind, hasWrite ? 'write' : first.grant.action)
+    const name = resourceTitle(first)
+    const op = opLabel(items)
+    const kindsAttr = [...new Set(items.map((i) => i.kind))].join(' ')
+    const hiddenInputs = items.map((i) => html`<input type="hidden" name="items" value="${i.key}">`)
+    const check = html`<label><input type="checkbox" data-perm-toggle checked aria-label="Include ${name}">${hiddenInputs}</label>`
+
+    if (items.length === 1) {
+      const sc = itemScope(first)
+      return html`<div class="permission" data-kinds="${kindsAttr}">${check}<div class="row">${glyph(icon, `ico ${tier}`, tierLabel[tier])}<div><b>${name}</b><small>${op}</small><small class="${sc.unscoped ? 'any' : ''}">${sc.detail}</small></div></div></div>`
     }
-    const comma = (list: Html[]) => list.map((el, i) => (i ? html`, ${el}` : el))
-    const order = [...kindOrder, ...[...byKind.keys()].filter((k) => !(kindOrder as readonly string[]).includes(k))]
-    const cells: Html[] = []
-    for (const k of order) {
-      const list = byKind.get(k) ?? []
-      if (!list.length) continue
-      const span = k === 'site' || ((k === 'http' || k === 'service') && list.length > 1)
-      const val =
-        k === 'site' && list.length > 4
-          ? html`${comma(list.slice(0, 4).map(tokHtml))}<details class="more-sites"><summary>+${list.length - 4}</summary>, ${comma(list.slice(4).map(tokHtml))}</details>`
-          : html`${comma(list.map(tokHtml))}`
-      const lk = k === 'site' ? 'web' : k === 'http' ? 'service' : k
-      cells.push(html`<div class="kcell${span ? ' span' : ''}"><span class="lk">${lk}</span><span>${val}</span></div>`)
-    }
-    if (!cells.length) return ''
-    return html`<div class="af"><div class="afr"><div class="av"><div class="kgrid">${cells}</div></div></div></div>`
+
+    const scoped = items.map((i) => ({ item: i, ...itemScope(i) }))
+    const anyUnscoped = scoped.some((x) => x.unscoped)
+    const previewText = scoped
+      .slice(0, 3)
+      .map((x) => x.preview)
+      .join(', ')
+    const moreText = items.length > 3 ? `+${items.length - 3}` : `${items.length} items`
+    const mixed = items.some((i) => i.grant.action === 'write') || items.some((i) => i.grant.max || i.warning)
+    return html`<div class="permission" data-kinds="${kindsAttr}">${check}<details class="group${mixed ? ' detailed' : ''}"><summary data-more="${moreText}">${glyph(icon, `ico ${tier}`, tierLabel[tier])}<div><b>${name}</b><small>${op}</small><small class="${anyUnscoped ? 'any' : ''}">${previewText}</small></div></summary><ul>${scoped.map(
+      ({ item, detail, unscoped }) => {
+        const itemOp =
+          item.kind === 'site' ? '' : item.grant.action === 'write' ? 'Read & write' : item.readOnly ? 'Read only' : ''
+        return html`<li class="${unscoped ? 'any' : ''}">${detail}${itemOp && mixed ? html`<small>${itemOp}</small>` : ''}</li>`
+      },
+    )}</ul></details></div>`
   }
 
   const cardHtml = (r: Card) => {
@@ -550,9 +867,12 @@ export function agents(
           : reqWeb && heldPrivate
             ? 'Agent already holds private access.'
             : ''
+
+    // Preserve group:* boundaries; group by resource within each section using Object.groupBy.
     const loose = new Set(r.items)
-    const groupsOnCard = r.want.flatMap((want) => {
-      if (!want.startsWith('group:') || !Object.hasOwn(groups, want.slice(6))) return []
+    const sectionsOnCard: { name?: string; description?: string; items: CardItem[] }[] = []
+    for (const want of r.want) {
+      if (!want.startsWith('group:') || !Object.hasOwn(groups, want.slice(6))) continue
       const name = want.slice(6)
       const group = groups[name]
       const members = [...loose].filter((i) =>
@@ -561,98 +881,128 @@ export function agents(
         ),
       )
       for (const i of members) loose.delete(i)
-      return members.length ? [{ name, description: group.description, members }] : []
+      if (members.length) sectionsOnCard.push({ name, description: group.description, items: members })
+    }
+    if (loose.size) sectionsOnCard.push({ items: [...loose] })
+
+    const rows = sectionsOnCard.map((sec) => {
+      const byRes = Object.groupBy(sec.items, (i) => i.grant.resource)
+      return html`${sec.name ? html`<div class="group-hdr"><b>${sec.name}</b>${sec.description ? html` · ${sec.description}` : ''}</div>` : ''}${Object.values(byRes).map((list) => (list?.length ? renderResourceRow(list) : ''))}`
     })
-    const sets = html`${groupsOnCard.map(
-      (g) =>
-        html`<fieldset><legend><label><input type="checkbox" data-all ${raw(g.members.every((i) => !i.wider) ? 'checked' : '')}><strong>${g.name}</strong> <small>${g.description ?? ''}</small></label></legend>${g.members.map(pick)}</fieldset>`,
-    )}${[...loose].map(pick)}`
-    const duration =
-      r.durations.length > 1
-        ? select('duration', 'Allow access for', r.durations, r.duration)
-        : hidden('duration', r.durations[0])
-    const risky =
-      !host &&
-      (['1d', '30d', 'permanent'].includes(r.duration) || r.items.some((i) => i.tier === 'sensitive' && !i.wider))
+
+    const hasFullSsh = r.items.some((i) => i.kind === 'ssh' && !i.grant.params.argv)
+    const hasBrowser = r.items.some((i) => i.kind === 'browser')
+    const hasSecret = r.items.some((i) => i.kind === 'secret')
+
     const tpl = r.template ?? a?.template
-    return html`<article id="request-${r.id}" data-card-version="${JSON.stringify([r.reason, r.duration, r.items])}" data-kind="${[...new Set(r.items.map((i) => i.kind))].join(' ')}">
-      <header>
-        <div class="card-head"><span><strong>${a ? a.label : r.who.label}</strong>${tpl ? html` <span class="tbadge" title="Template ${tpl}">${tpl}</span>` : ''} <small title="Chosen by the agent; speaker has not verified it">self-reported</small>${a ? title(a) : ''}${r.as ? html` <small>as <code>${r.as}</code></small>` : ''}</span><small class="dim">${host ? 'wants to register' : html`${a?.sandboxHost ? `${a.sandboxHost} · ` : ''}${local(r.createdAt, 'Requested ')}`}</small></div>
-        ${meta(r)}
-      </header>
-      ${host ? '' : html`<p class="reason">${r.reason ? html`<q>${r.reason}</q>` : html`<small>No reason given</small>`}</p>`}
-      ${combo ? html`<p class="context-note">${glyph('info')}<span>${combo}</span></p>` : ''}
-      <form method="post" action="/admin/requests/${r.id}/approve">
-        ${r.items.map((i) => hidden('shown', i.key))}
-        ${sets}
-        <div class="stub">${duration}
-          <p class="warn" role="alert" data-decision-error hidden></p>
-          <div class="actions">
-            <button class="approve${risky ? ' secondary' : ''}" ${raw(host ? '' : 'data-sync')} ${raw(r.items.every((i) => i.wider) ? 'disabled' : '')}>${host ? 'Approve host' : `Approve ${r.duration === 'permanent' ? 'until revoked' : `for ${r.duration}`}`}</button>
-            <button class="deny" formaction="/admin/requests/${r.id}/deny">${host ? 'Deny host' : 'Deny'}</button>
-          </div>
-        </div>
-      </form>
-      ${r.trigger ? html`<footer><small>Triggered by <code>${r.trigger}</code></small></footer>` : ''}
-    </article>`
+    const durationControl =
+      r.durations.length > 1
+        ? html`<select name="duration" aria-label="Duration">${r.durations.map((value) => html`<option value="${value}" ${raw(value === r.duration ? 'selected' : '')}>${labels[value] ?? value}</option>`)}</select>`
+        : hidden('duration', r.durations[0])
+
+    const allowText = host
+      ? 'Approve host'
+      : `Allow ${r.duration === 'permanent' ? 'until revoked' : `for ${r.duration}`}`
+
+    return html`<section id="request-${r.id}" ${raw(host ? 'data-host' : '')} data-card-version="${JSON.stringify([r.reason, r.duration, r.items])}"><form method="post" action="/admin/requests/${r.id}/approve">
+      ${r.items.map((i) => hidden('shown', i.key))}
+      <div class="intro">
+        <small class="age"><i>${local(r.createdAt, 'Requested ')}</i></small>
+        <h1>${a ? a.label : r.who.label}${tpl ? html`<span class="tbadge" title="Template ${tpl}">${tpl}</span>` : ''}</h1>
+        <div class="identity">${
+          host
+            ? registered({ source: r.who.source, registeredAt: r.who.at as number })
+            : html`${r.who.source}${r.who.agent ? html` · <span>${r.who.agent}</span>` : ''}${a?.sandboxHost ? html` <span>[Bottle VM]</span>` : ''}${r.as ? html` · as <code>${r.as}</code>` : ''}`
+        }</div>
+        ${host ? html`<p>Wants to register as a bottle host.</p>` : r.reason ? html`<p>“${r.reason}”</p>` : html`<p class="muted">No reason given</p>`}
+        ${r.trigger ? html`<small>Triggered by <code>${r.trigger}</code></small>` : ''}
+        ${twin(a)}
+        ${combo ? html`<div class="notice">${combo}</div>` : ''}
+        ${
+          heldGrants.length
+            ? html`<div class="held"><b>Current</b>${heldGrants.map((g) => {
+                const sc = formatScopeLabel(g.grant)
+                const gName = compiled[g.grant.resource]?.title ?? chipLabel(g.grant)
+                return html`<br>${gName}${sc ? ` ${sc}` : ''} · ${g.detail.readOnly ? 'Read only' : g.grant.action} · ${g.expiresAt ? local(Date.parse(g.expiresAt), 'Expires ') : 'Until revoked'}`
+              })}</div>`
+            : ''
+        }
+      </div>
+      <div class="requested" aria-label="Requested permissions">
+        ${rows}
+        ${hasFullSsh ? html`<article data-reminder="ssh">Full SSH command access</article>` : ''}
+        ${hasBrowser ? html`<article data-reminder="browser">Signed-in browser access · <a href="/admin/setup#setup-resources" hx-boost="false">Manage session</a></article>` : ''}
+        ${hasSecret ? html`<article data-reminder="secret">Agent receives the secret value directly</article>` : ''}
+      </div>
+      <footer>
+        <p class="warn err" role="alert" data-decision-error hidden></p>
+        ${durationControl}
+        <span class="spacer"></span>
+        <button type="submit" formaction="/admin/requests/${r.id}/deny">${host ? 'Deny host' : 'Deny request'}</button>
+        <button type="submit" class="allow" ${raw(host ? '' : 'data-sync')}>${allowText}</button>
+      </footer>
+    </form></section>`
   }
 
   const end = (g: { expiresAt: string | null }) => (g.expiresAt ? Date.parse(g.expiresAt) : Number.POSITIVE_INFINITY)
-  const agentBlock = (a: View['agents'][number]) => {
+  const agentRow = (a: View['agents'][number]) => {
     const mine = grants.filter((g) => g.subject === a.id).sort((x, y) => end(x) - end(y))
     const open = sessions.filter((s) => s.agent === a.id)
-    const c = a.counts
-    const odd = [c.refused && `${c.refused} refused`, c.blocked && `${c.blocked} blocked`].filter(Boolean).join(' · ')
     const held = a.launched ?? []
-    const common = mine.length && mine.every((g) => g.expiresAt === mine[0].expiresAt) ? mine[0].expiresAt : undefined
-    const when = (g: Grant) =>
-      g.expiresAt === null ? html`<span title="no expiry">∞</span>` : local(Date.parse(g.expiresAt), 'Expires ')
-    const state = (g: Grant) => {
-      const [text, title] = enforcing[g.enforcement as keyof typeof enforcing] ?? []
-      return text ? html`<mark data-state="${g.enforcement}" title="${title}">${text}</mark>` : ''
-    }
+    const waiting = cards.filter((r) => r.subject === a.id)
+    const c = a.counts
     const extendable = (g: Grant) => g.expiresAt !== null && g.grantedMs !== undefined
-    const span1 = (g: Grant) => span(g.grantedMs ?? 0)
-    const detailOf = (g: Grant) => (g.kind === 'http' ? addr(g.detail.text) : g.detail.text)
-    const entries: GridEntry[] = [
-      ...mine.map((g) => ({
-        label: chipLabel(g.grant),
-        kind: g.kind,
-        readOnly: Boolean(g.detail.readOnly),
-        scopeLabel: formatScopeLabel(g.grant),
-        id: `grant-${g.id}`,
-        title: [g.item, detailOf(g), g.detail.warning].filter(Boolean).join(' · '),
-        badge: enforcing[g.enforcement as keyof typeof enforcing]?.[0],
-      })),
-      ...open.map((s) => ({
-        label: s.what,
-        kind: 'ssh',
-        readOnly: false,
-        id: `ssh-${s.id}`,
-        title: `Open SSH session ${s.what}`,
-        badge: 'live',
-      })),
-      ...held.map((item) => ({
-        label: item.startsWith('ext:') ? item.slice(4) : item,
-        kind: 'ext',
-        readOnly: false,
-        title: `${item} (launch template)`,
-      })),
-    ]
-    const barFor = (g: Grant) => {
-      const id = hidden('id', g.id)
-      const gone = `Revoke ${g.item} for ${g.label}? Calls using it are blocked immediately.`
-      const detail = detailOf(g)
-      return html`<div class="ibar" id="grant-${g.id}" popover data-item="${g.item}" data-expires="${g.expiresAt ?? ''}"><code>${g.item}</code>${detail ? html`<span class="dim">${detail}</span>` : ''}${state(g)}${g.detail.warning ? html`<mark title="${g.detail.hint ?? ''}">${g.detail.warning}</mark>` : ''}${g.uses ? html`<a href="/admin/log?grant=${encodeURIComponent(g.id)}">${plural(g.uses, 'use', 'uses')}</a>` : ''}<span class="grow"></span><span class="dim">${when(g)}</span>${extendable(g) ? button('/admin/grants/extend', id, `Extend ${span1(g)}`) : ''}${button('/admin/grants/revoke', id, 'Revoke', gone)}<button type="button" class="ib" popovertarget="grant-${g.id}" popovertargetaction="hide" aria-label="Close">×</button></div>`
-    }
-    const sessBar = (s: (typeof open)[number]) =>
-      html`<div class="ibar" id="ssh-${s.id}" popover><code>${s.what}</code><span class="dim">open since ${local(s.started, 'Open since ')}</span><span class="grow"></span>${button('/admin/ssh/sessions/end', hidden('id', s.id), 'End session', `End this SSH session now? ${s.what}`)}<button type="button" class="ib" popovertarget="ssh-${s.id}" popovertargetaction="hide" aria-label="Close">×</button></div>`
-    const ids = (list: Grant[]) => list.map((g) => hidden('id', g.id))
     const toExtend = mine.filter(extendable)
-    const model = a.agent.split(' · ')[0].replace(` on ${a.sandboxHost}`, '')
-    const head = html`<header class="ah"><span class="nt"><strong>${a.label}</strong>${a.template ? html`<span class="tbadge" title="Template ${a.template}">${a.template}</span>` : ''}${a.title ? html`<q>${a.title}</q>` : ''}</span><small class="md">${[a.sandboxHost, model].filter(Boolean).join(' · ')}</small>${mine.some((g) => g.enforcement !== 'enforced') ? html`<mark title="Some access is not yet confirmed in force">not confirmed</mark>` : ''}${odd ? html`<a class="warn" hx-boost="false" href="/admin/log?agent=${encodeURIComponent(a.id)}" title="${c.lastRefusal ?? ''}">${odd}</a>` : ''}${cards.filter((r) => r.subject === a.id).map((r) => html`<a href="#request-${r.id}"><mark>request waiting</mark></a>`)}<span class="grow"></span><small class="t">${a.lastUsedAt ? html`used ${local(a.lastUsedAt, 'Last used ')}` : 'unused'}${common === null ? ' · no expiry' : common ? html` · ${local(Date.parse(common), 'Expires ')} left` : ''}</small>${common !== undefined && toExtend.length && mine.length > 1 ? button('/admin/grants/extend', ids(toExtend), `Extend all grants by ${span1(toExtend[0])}`, '', `+${span1(toExtend[0])}`) : ''}<details class="pop" name="agent-menu"><summary class="ib" aria-label="Details and agent controls" title="Details and agent controls">${glyph('more')}</summary><div><p><small>${idLine('self', a)}<br>${idLine('known', { ...a, via: a.sandboxHost, key: a.tokenHash.slice(0, 8) })}<br>Id <code>${a.id}</code> · enrolled ${local(a.createdAt)}<br>${uses(a.uses, `agent=${encodeURIComponent(a.id)}`)}${a.lastUsedAt ? html`, last used ${local(a.lastUsedAt)}` : ''}<br>${plural(a.requests, 'request', 'requests')} · ${a.granted} granted · ${a.denied} denied · ${c.refused} refused · ${c.blocked} blocked</small></p><div class="actions">${mine.length > 1 ? button('/admin/grants/revoke', ids(mine), `Revoke all ${mine.length} grants`, `Revoke all ${mine.length} grants of ${a.label}? Calls using them are blocked immediately.`) : ''}${button(`/admin/agents/${a.id}/revoke`, '', 'Revoke agent', `Revoke agent ${a.label}? Its token and all its grants end immediately.`)}</div></div></details></header>`
-    return html`<article id="agent-${a.id}" data-kind="${[...new Set([...mine.map((g) => g.kind), ...open.map(() => 'ssh'), ...held.map(() => 'ext')])].join(' ')}">${head}${kindGrid(entries)}${mine.map(barFor)}${open.map(sessBar)}</article>`
+    const span1 = (g: Grant) => span(g.grantedMs ?? 0)
+    const ids = (list: Grant[]) => list.map((g) => hidden('id', g.id))
+
+    const shortest = mine.length ? end(mine[0]) : undefined
+    const shortestEl =
+      shortest === undefined
+        ? ''
+        : shortest === Number.POSITIVE_INFINITY
+          ? html`<i>Until revoked</i>`
+          : html`<i>${local(shortest, 'Expires ')}</i>`
+
+    const resNames = [
+      ...new Set([
+        ...mine.map((g) => (g.kind === 'site' ? 'Web' : (compiled[g.grant.resource]?.title ?? chipLabel(g.grant)))),
+        ...open.map(() => 'SSH'),
+        ...held.map((h) => (h.startsWith('ext:') ? h.slice(4) : h)),
+      ]),
+    ]
+
+    const hasOffline = mine.some((g) => g.enforcement === 'host-offline')
+    const hasUnconfirmed = !hasOffline && mine.some((g) => g.enforcement !== 'enforced')
+    const refused = [c.refused && `${c.refused} refused`, c.blocked && `${c.blocked} blocked`]
+      .filter(Boolean)
+      .join(' · ')
+
+    return html`<details class="agent" id="agent-${a.id}"><summary>${shortestEl}<b>${a.label}</b>${a.template ? html`<span class="tbadge">${a.template}</span>` : ''}${hasOffline ? html`<span class="warn-pill" title="Host unavailable; enforcement unconfirmed">offline</span>` : ''}${hasUnconfirmed ? html`<span class="warn-pill" title="Some access is not yet confirmed in force">not confirmed</span>` : ''}${refused ? html`<span class="warn-pill" title="${c.lastRefusal ?? ''}">${refused}</span>` : ''}${open.length ? html`<span class="warn-pill">live SSH</span>` : ''}${waiting.length ? html`<span class="warn-pill">request waiting</span>` : ''}<small>${resNames.join(' · ') || 'No active grants'}</small></summary><div class="agent-body"><small>${a.source} · ${a.agent}${a.sandboxHost ? ` [Bottle VM · ${a.sandboxHost}]` : ''}${a.title ? ` · ${a.title}` : ''} · id <code>${a.id}</code> · enrolled ${local(a.createdAt)}${a.lastUsedAt ? html` · last used ${local(a.lastUsedAt)}` : ''}</small>${mine.map(
+      (g) => {
+        const gTitle =
+          g.kind === 'site'
+            ? `Web · ${chipLabel(g.grant)}`
+            : `${compiled[g.grant.resource]?.title ?? chipLabel(g.grant)}${formatScopeLabel(g.grant) ? ` · ${formatScopeLabel(g.grant)}` : ''}`
+        const gOp =
+          g.kind === 'site'
+            ? 'Connect'
+            : g.detail.readOnly
+              ? 'Read only'
+              : g.grant.action === 'write'
+                ? 'Read & write'
+                : g.grant.action
+        const st = enforcing[g.enforcement as keyof typeof enforcing]
+        const gone = `Revoke ${g.item} for ${a.label}? New calls stop immediately. Streaming responses may finish.`
+        return html`<div class="grant"><div><b>${gTitle}</b>${st ? html`<span class="warn-pill" title="${st[1]}">${st[0]}</span>` : ''}<br><small>${gOp} · ${g.expiresAt ? html`${local(Date.parse(g.expiresAt), 'Expires ')} left` : 'Until revoked'}${g.uses ? html` · <a href="/admin/log?grant=${encodeURIComponent(g.id)}">${plural(g.uses, 'use', 'uses')}</a>` : ''}</small></div><div class="grant-actions">${extendable(g) ? postBtn('/admin/grants/extend', hidden('id', g.id), `+${span1(g)}`) : ''}${postBtn('/admin/grants/revoke', hidden('id', g.id), 'Revoke', gone)}</div></div>`
+      },
+    )}${open.map((s) => html`<div class="grant"><div><b>SSH · ${s.what}</b><span class="warn-pill">live</span><br><small>Open since ${local(s.started, 'Open since ')}</small></div><div class="grant-actions">${postBtn('/admin/ssh/sessions/end', hidden('id', s.id), 'End session', `End this SSH session now? ${s.what}`)}</div></div>`)}${
+      held.length
+        ? html`<div class="grant"><div><b>Launch extensions</b><br><small>${held.map((x) => x.replace(/^ext:/, '')).join(', ')}</small></div></div>`
+        : ''
+    }<div class="agent-actions"><a class="btn" href="/admin/log?agent=${encodeURIComponent(a.id)}">Activity</a>${toExtend.length > 1 ? postBtn('/admin/grants/extend', ids(toExtend), `Extend all +${span1(toExtend[0])}`) : ''}${mine.length > 1 ? postBtn('/admin/grants/revoke', ids(mine), 'Revoke all', `Revoke all ${mine.length} grants for ${a.label}? New calls stop immediately.`) : ''}${postBtn(`/admin/agents/${a.id}/revoke`, '', 'Revoke agent', `Revoke the token for ${a.label} and end all its grants? The agent must enroll again to request access.`, 'danger')}</div></div></details>`
   }
+
   const idle = (a: View['agents'][number]) =>
     !grants.some((g) => g.subject === a.id) &&
     !sessions.some((s) => s.agent === a.id) &&
@@ -660,47 +1010,30 @@ export function agents(
     !cards.some((r) => r.subject === a.id)
   const current = all.filter((a) => !idle(a))
   const rest = all.filter(idle)
-  const approved = hosts.filter((h) => h.grant)
-  const down = approved.filter((h) => !connected.has(h.id)).length
-  const present = new Set([
-    ...cards.flatMap((c) => c.items.map((i) => i.kind)),
-    ...grants.map((g) => g.kind),
-    ...(sessions.length ? ['ssh'] : []),
-    ...(all.some((a) => a.launched?.length) ? ['ext'] : []),
-  ])
-  const chipKinds = [...new Set([...Object.keys(kinds), ...present])].filter((k) => present.has(k))
-  const filter =
-    cards.length + current.length > 1
-      ? html`<div class="chips" role="search"><input type="text" id="filter-q" name="q" placeholder="Filter by name or item" aria-label="Search">${
-          present.size > 1
-            ? html`<label><input type="radio" name="kind" value="" checked>All</label>${chipKinds.map(
-                (k) => html`<label><input type="radio" name="kind" value="${k}">${mark(k)}${kinds[k] ?? k}</label>`,
-              )}`
-            : ''
-        }</div>${filterEmpty}`
-      : ''
+  const downHosts = hosts.filter((h) => h.grant && !connected.has(h.id))
+
   return String(
-    html`<section id="agents" hx-get="/admin/panel/agents" hx-trigger="sse:change" hx-target="#agents" hx-swap="morph:outerHTML" hx-sync="body:queue all" data-pending="${cards.length}">${filter}${cards.length ? html`<section id="needs" class="panel region"><h2>Needs attention <small class="count">${cards.length}</small></h2><div class="cards">${cards.map(cardHtml)}</div></section>` : ''}<section id="current" class="panel"><h2>Current agents ${current.length ? html`<small class="count">${current.length}</small>` : ''}</h2>${current.length ? html`<div class="list">${current.map(agentBlock)}</div>` : empty('No agent has current access.')}<p><small>Expiry and revocation block new calls; a response already streaming may finish.</small></p></section>${rest.length ? html`<details id="idle" class="panel"><summary>No current access (${rest.length})</summary><div class="list">${rest.map(agentBlock)}</div></details>` : ''}${
-      approved.length
-        ? html`<details id="hosts" class="panel"><summary>Hosts (${approved.length})${down ? html`<span class="warn">&nbsp;· ${down} not connected</span>` : ''}</summary><div>${approved.map(
-            (h) => {
-              const rm = button(
-                `/admin/hosts/${h.id}/remove`,
-                '',
-                `Remove host ${h.name}`,
-                `Remove sandbox host ${h.name}? Its agents and their grants end immediately.`,
-                'del',
-              )
-              return html`<details class="gr" name="host-row" id="host-${h.id}"><summary class="rw">${ico('host')}<span class="nm"><strong title="Id ${h.id}">${h.name}</strong></span><span class="clip mc dim">${registered(h)}</span><span class="nm">${connected.has(h.id) ? '' : html`<mark>not connected</mark>`}<span class="badge">${h.kinds.join(' ') || 'none'}</span></span><span class="acts">${rm}</span></summary><div class="gr-body"><p><small>Id <code>${h.id}</code> · ${registered(h)} · kinds: ${h.kinds.join(', ') || 'none'} · ${connected.has(h.id) ? 'Connected' : html`<span class="warn">Not connected</span>`}</small></p><div class="actions">${button(`/admin/hosts/${h.id}/remove`, '', 'Remove host', `Remove sandbox host ${h.name}? Its agents and their grants end immediately.`)}</div></div></details>`
-            },
-          )}</div></details>`
+    html`<div id="agents" hx-get="/admin/panel/agents" hx-trigger="sse:change" hx-target="#agents" hx-swap="morph:outerHTML" hx-sync="body:queue all" data-pending="${cards.length}">${
+      downHosts.length
+        ? html`<p class="host-warn">${plural(downHosts.length, 'Bottle host', 'Bottle hosts')} disconnected (${downHosts.map((h) => h.name).join(', ')}). <a href="/admin/setup#hosts">Manage bottle hosts</a></p>`
         : ''
-    }</section>`,
+    }${cards.length ? html`<div id="queue">${cards.map(cardHtml)}</div>` : ''}<div id="roster"><h2>Active · ${current.length}</h2>${current.length ? html`<div class="active-list">${current.map(agentRow)}</div>` : empty('No agent has current access.')}${
+      rest.length
+        ? html`<details class="idle"><summary>No current access · ${rest.length}</summary><div class="active-list">${rest.map(agentRow)}</div></details>`
+        : ''
+    }<p class="footnote"><small>Expiry and revocation block new calls; a response already streaming may finish.</small></p></div></div>`,
   )
 }
 
-const consequence = (text: string) => html`<p><small>${text}</small></p>`
 const commonSecretFields = ['token', 'value', 'password', 'segment', 'clientSecret', 'privateKeyPem'] as const
+const setupKindOrder = ['http', 'ssh', 'folder', 'browser', 'secret']
+const setupKindName: Record<string, string> = {
+  http: 'Service',
+  ssh: 'SSH',
+  folder: 'SFTP',
+  browser: 'Browser',
+  secret: 'Secret',
+}
 
 export function setup({
   resources,
@@ -713,94 +1046,104 @@ export function setup({
   ssh,
   live,
   brokerReady,
+  hosts,
+  connected,
   error,
 }: Setup) {
-  const row = (
-    kind: string,
-    name: Html,
-    summary: Html | string,
-    badges: Html | string,
-    acts: Html,
-    body: Html,
-    sub = false,
-    title = '',
-  ) =>
-    html`<details class="gr${sub ? ' sc' : ''}" name="setup-row"><summary class="rw">${ico(kind)}<span class="nm">${name}</span><span class="clip mc dim" title="${title}">${summary}</span><span class="nm">${badges}</span><span class="acts">${acts}</span></summary><div class="gr-body">${body}</div></details>`
-
   // A credential is masked text, not a password field, so browsers do not offer to save it as a login.
   const secretField = (name: string, hint = '', wrap = false) => {
-    const label = html`Secret <code>${name}</code>${hint ? html` <small class="dim">${hint}</small>` : ''}`
+    const label = html`Secret <code>${name}</code>${hint ? html` <small>${hint}</small>` : ''}`
     const inner = name.toLowerCase().includes('pem')
       ? html`<label>${label}<textarea name="secret.${name}" rows="3" class="masked" spellcheck="false" autocomplete="off" data-1p-ignore data-lpignore="true"></textarea></label>`
       : html`<label>${label}<input name="secret.${name}" type="text" class="masked" autocomplete="off" spellcheck="false" autocapitalize="off" data-1p-ignore data-lpignore="true"></label>`
     return wrap ? html`<div data-secret-field="${name}">${inner}</div>` : inner
   }
+
   const actionEl = (a: SetupAction) =>
     a.method === 'POST'
-      ? button(a.href, '', a.label)
-      : html`<a class="action-btn" href="${a.href}" hx-boost="false">${a.label}</a>`
+      ? postBtn(a.href, '', a.label)
+      : html`<a class="btn" href="${a.href}" hx-boost="false">${a.label}</a>`
 
   const keyLine = (line: string) =>
-    html`<div class="keyline"><input readonly value="${line}" aria-label="Line for authorized_keys" spellcheck="false" data-1p-ignore><button type="button" class="secondary" data-copy="${line}">Copy</button><button type="button" class="secondary" data-copy="echo '${line}' >> ~/.ssh/authorized_keys">Copy as command</button></div>`
+    html`<div class="keyline"><input readonly value="${line}" aria-label="Line for authorized_keys" spellcheck="false" data-1p-ignore><button type="button" data-copy="${line}">Copy</button><button type="button" data-copy="echo '${line}' >> ~/.ssh/authorized_keys">Copy as command</button></div>`
+
   const browserActions = (id: string, until: number | undefined) => {
     const path = `/admin/browser/${encodeURIComponent(id)}`
     if (until) {
-      return html`<a class="action-btn" href="${path}" hx-boost="false">View</a>${button(`${path}/close`, '', `Close ${id}`, `Close ${id}? Its login ends.`)}`
+      return html`<a class="btn primary" href="${path}" hx-boost="false">View</a>${postBtn(`${path}/close`, '', 'Close session', `Close ${id}? Its login ends.`)}`
     }
-    if (!brokerReady) return html`<small class="warn">${brokerMissing}.</small>`
-    return html`<form method="post" action="${path}/open" hx-boost="false" class="actions"><select name="life" aria-label="Lifetime for ${id}">${Object.keys(lifetimes).map((life) => html`<option>${life}</option>`)}</select><button class="secondary">Open</button></form>`
+    if (!brokerReady) return html`<small class="danger">${brokerMissing}.</small>`
+    return html`<form method="post" action="${path}/open" hx-boost="false" class="actions"><select name="life" aria-label="Lifetime for ${id}">${Object.keys(lifetimes).map((life) => html`<option>${life}</option>`)}</select><button class="primary">Open session</button></form>`
   }
 
-  const resourceRow = ([id, raw]: [string, Record<string, unknown>]) => {
-    const kind = String(raw.kind ?? '')
+  const sortedResources = Object.entries(resources).sort(([idA, a], [idB, b]) => {
+    const ka = setupKindOrder.indexOf(String(a.kind ?? ''))
+    const kb = setupKindOrder.indexOf(String(b.kind ?? ''))
+    const diff = (ka === -1 ? 99 : ka) - (kb === -1 ? 99 : kb)
+    return diff !== 0 ? diff : idA.localeCompare(idB)
+  })
+
+  const resourceRows = sortedResources.map(([id, rawCfg], idx) => {
+    const kind = String(rawCfg.kind ?? '')
+    const prevKind = idx > 0 ? String(sortedResources[idx - 1][1].kind ?? '') : kind
+    const newKind = idx > 0 && kind !== prevKind
     const kindObj = kindMap[kind]
     const comp = compiled[id]
-    const credId = typeof raw.credential === 'string' ? raw.credential : id
+    const credId = typeof rawCfg.credential === 'string' ? rawCfg.credential : id
     const sec = secretsOf(credId)
-    const secretsSchema = kindObj?.secretsSchemaFor?.(raw) ?? kindObj?.secretsSchema
+    const secretsSchema = kindObj?.secretsSchemaFor?.(rawCfg) ?? kindObj?.secretsSchema
     const secretKeys = secretsSchema ? Object.keys(secretsSchema.shape) : []
-    const keyed = kindObj?.ready ? kindObj.ready(raw, sec) : secretKeys.every((k) => Boolean(sec[k]))
-    const badges = kindObj?.setupBadges?.(raw) ?? []
-    const actions: SetupAction[] = kindObj?.setupActions?.(id, raw, sec) ?? []
-    const q = encodeURIComponent(id)
+    const keyed = kindObj?.ready ? kindObj.ready(rawCfg, sec) : secretKeys.every((k) => Boolean(sec[k]))
+    const actions: SetupAction[] = kindObj?.setupActions?.(id, rawCfg, sec) ?? []
     const target = kind === 'ssh' && ssh.targets[id]
     const until = kind === 'browser' ? live[id] : undefined
-    const operations = html`${actions.map(actionEl)}${kind === 'browser' ? browserActions(id, until) : ''}${target ? button('/admin/ssh/targets/check', hidden('alias', id), 'Re-check') : ''}`
+
+    const dest =
+      typeof rawCfg.baseUrl === 'string'
+        ? addr(rawCfg.baseUrl)
+        : Array.isArray(rawCfg.hosts)
+          ? rawCfg.hosts.join(', ')
+          : typeof rawCfg.path === 'string'
+            ? `${String(rawCfg.target ?? '')}:${rawCfg.path}`
+            : typeof rawCfg.startUrl === 'string'
+              ? addr(rawCfg.startUrl)
+              : typeof rawCfg.host === 'string'
+                ? `${String(rawCfg.account ?? '')}@${rawCfg.host}${rawCfg.port ? `:${String(rawCfg.port)}` : ''}`
+                : id
+
+    const complete =
+      kind === 'http'
+        ? Boolean(rawCfg.baseUrl || (Array.isArray(rawCfg.hosts) && rawCfg.hosts.length))
+        : kind === 'ssh'
+          ? Boolean(rawCfg.host && rawCfg.account && rawCfg.hostKey && rawCfg.from)
+          : kind === 'folder'
+            ? Boolean(rawCfg.path && rawCfg.target)
+            : kind === 'browser'
+              ? Boolean(rawCfg.startUrl && Array.isArray(rawCfg.domains) && rawCfg.domains.length)
+              : true
+
+    const statusEl = until
+      ? html`<small class="readiness live">Active ${local(until, 'Closes ')}</small>`
+      : !complete
+        ? html`<small class="readiness warn">Finish setup</small>`
+        : secretKeys.length && !keyed
+          ? html`<small class="readiness warn">Needs key</small>`
+          : html`<small class="readiness">Configured</small>`
+
+    const displayTitle = comp?.title || id
+    const showRid = displayTitle.toLowerCase() !== id.toLowerCase()
     const delConfirm = target
       ? `Delete SSH target ${id}? Its shares, sessions, and grants are removed.`
       : `Delete resource ${id}? Its stored credential (if unused elsewhere), grants, and pending requests are removed.`
-    const deleteButton = (icon?: 'del') =>
-      target
-        ? button('/admin/ssh/targets/delete', hidden('alias', id), `Delete ${id}`, delConfirm, icon)
-        : button('/admin/resources/delete', hidden('id', id), `Delete ${id}`, delConfirm, icon)
-    const summaryText =
-      typeof raw.baseUrl === 'string'
-        ? addr(raw.baseUrl)
-        : Array.isArray(raw.hosts)
-          ? raw.hosts.join(', ')
-          : typeof raw.path === 'string'
-            ? `${String(raw.target ?? '')}:${raw.path}`
-            : typeof raw.startUrl === 'string'
-              ? addr(raw.startUrl)
-              : typeof raw.host === 'string'
-                ? `${String(raw.account ?? '')}@${raw.host}`
-                : ''
-    const titleLabel = comp?.title && comp.title !== id ? comp.title : ''
-    const form = html`<form method="post" action="/admin/resources/save">${hidden('id', id)}<label>JSON config<textarea name="config" rows="8" class="json-cfg">${JSON.stringify(raw, null, 2)}</textarea></label>${secretKeys.map((k) => secretField(k, sec[k] ? '(set; blank keeps current)' : '(not set)'))}${consequence('Saving ends any grant that now reaches further or is no longer allowed.')}<button>Save resource</button></form>`
-    return row(
-      kind,
-      html`<strong title="${titleLabel || id}">${id}</strong><span class="badge">${kind}</span>${raw.mcp ? html`<span class="badge">MCP</span>` : ''}`,
-      html`${titleLabel ? html`${titleLabel} ` : ''}${summaryText ? html`<code>${summaryText}</code>` : ''}`,
-      html`${badges.map((b) => html`<span class="lv ${b.warn ? 'w' : ''}">${b.letter} ${b.value}</span>`)}${secretKeys.length && !keyed ? html`<mark>no key</mark>` : ''}${until ? html`<small class="ok">Open · ${local(until, 'Closes ')}</small>` : ''}`,
-      html`${linkBtn(`/admin/log?resource=${q}`, 'log', `Activity of ${id}`)}${deleteButton('del')}`,
-      html`${target ? html`${keyLine(target.line)}<p><small>Host key <code>${target.fingerprint}</code></small></p>` : ''}<div class="actions">${operations}</div>${form}`,
-      false,
-      titleLabel || summaryText,
-    )
-  }
-  const resourceRows = Object.entries(resources)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(resourceRow)
+
+    const deleteBtn = target
+      ? postBtn('/admin/ssh/targets/delete', hidden('alias', id), 'Delete', delConfirm, 'danger')
+      : postBtn('/admin/resources/delete', hidden('id', id), 'Delete', delConfirm, 'danger')
+
+    const ops = html`${actions.map(actionEl)}${kind === 'browser' ? browserActions(id, until) : ''}${target ? postBtn('/admin/ssh/targets/check', hidden('alias', id), 'Re-check') : ''}<a class="btn" href="/admin/log?resource=${encodeURIComponent(id)}">Activity</a>${deleteBtn}`
+
+    return html`<details class="card${newKind ? ' new-kind' : ''}"><summary class="summary"><span class="type">${glyph(kind, 'kind')}${setupKindName[kind] ?? kind}</span><span class="desc"><span><b>${displayTitle}</b>${showRid ? html`<code class="rid">${id}</code>` : ''}</span><small>${dest}</small></span>${statusEl}</summary><div class="card-body">${target ? html`${keyLine(target.line)}<p class="hint"><small>Host key <code>${target.fingerprint}</code></small></p>` : ''}<div class="actions">${ops}</div><form method="post" action="/admin/resources/save">${hidden('id', id)}<label>JSON config<textarea name="config" rows="8">${JSON.stringify(rawCfg, null, 2)}</textarea></label>${secretKeys.map((k) => secretField(k, sec[k] ? '· leave blank to keep current' : '· not set'))}<p class="hint"><small>Saving ends any grant that now reaches further or is no longer allowed.</small></p><div class="actions"><button class="primary">Save</button></div></form></div></details>`
+  })
 
   const secretRules = Object.fromEntries(
     Object.entries(kindMap).flatMap(([k, kind]) =>
@@ -818,34 +1161,69 @@ export function setup({
     ]),
   ]
   const blanks = Object.entries(kindMap).flatMap(([k, kind]) => (kind.blank ? [[k, kind.blank] as const] : []))
-  const addResourceForm = html`<form method="post" action="/admin/resources/save" data-add-resource data-secret-rules="${JSON.stringify(secretRules)}"><label>Preset or template<select data-preset-picker><option value="">Choose a preset or blank kind…</option><optgroup label="Presets">${Object.entries(
+  const addResourceForm = html`<form method="post" action="/admin/resources/save" data-add-resource data-secret-rules="${JSON.stringify(secretRules)}"><div class="grid"><label>Preset or template<select data-preset-picker><option value="">Choose a preset or template…</option><optgroup label="Presets">${Object.entries(
     presets,
   ).map(
     ([pid, pcfg]) =>
       html`<option value="${pid}" data-config="${JSON.stringify(pcfg, null, 2)}">${pid} — ${String(pcfg.title ?? pcfg.kind ?? '')}</option>`,
-  )}</optgroup><optgroup label="Blank templates">${blanks.map(
+  )}</optgroup><optgroup label="Templates">${blanks.map(
     ([k, tcfg]) =>
       html`<option value="" data-config="${JSON.stringify(tcfg, null, 2)}">Blank ${k} (${kindMap[k]?.title ?? k})</option>`,
-  )}</optgroup></select></label>${input('id', 'Resource id')}<label>JSON config<textarea name="config" rows="8" class="json-cfg">${JSON.stringify(kindMap.http?.blank, null, 2)}</textarea></label>${allSecretFields.map((f) => secretField(f, '(blank skips / keeps current)', true))}${consequence('Saving validates the config and updates available resources immediately.')}<button>Save resource</button></form>`
+  )}</optgroup></select></label>${input('id', 'Resource ID')}</div><label>JSON config<textarea name="config" rows="8">${JSON.stringify(kindMap.http?.blank, null, 2)}</textarea></label>${allSecretFields.map((f) => secretField(f, '· stored separately', true))}<p class="hint"><small>Saving validates the config and updates available resources immediately.</small></p><div class="actions"><button class="primary">Save</button></div></form>`
 
-  const targetForm = html`<form method="post" action="/admin/ssh/targets/add">${input('alias', 'Name (agents ask for <name>.run)')}${input('host', 'Host name or address')}${input('account', 'Account (a limited login, not root)')}<label data-root hidden><input type="checkbox" name="confirmRoot"> I understand: root has no limits</label><details class="sub-details"><summary>Advanced</summary>${input('port', 'SSH port', 'number', '22')}${input('from', 'Addresses speaker connects from (blank: detected)')}</details><button>Add target and pin its host key</button></form>`
+  const targetForm = html`<form method="post" action="/admin/ssh/targets/add"><div class="grid">${input('alias', 'Name (agents ask for <name>.run)')}${input('host', 'Host name or address')}</div><div class="grid">${input('account', 'Account (a limited login, not root)')}${input('port', 'SSH port', 'number', '22')}</div><label data-root hidden><input type="checkbox" name="confirmRoot"> I understand: root has no limits</label>${input('from', 'Addresses speaker connects from (blank: detected)')}<div class="actions"><button class="primary">Add target and pin host key</button></div></form>`
+
   const fmtGroupItem = (item: Group['items'][number]) => (typeof item === 'string' ? item : JSON.stringify(item))
   const groupForm = (id: string, group: Group) =>
-    html`<form method="post" action="/admin/groups/save">${input('id', 'Group id', 'text', id)}${input('description', 'Description (one line, optional)', 'text', group.description)}${area('items', 'Items, one per line (shorthand or JSON)', group.items.map(fmtGroupItem).join('\n'), 5)}<button>Save group</button></form>`
+    html`<form method="post" action="/admin/groups/save"><div class="grid">${input('id', 'List name', 'text', id)}${input('description', 'Description (optional)', 'text', group.description)}</div>${area('items', 'Permissions · one per line (shorthand or JSON)', group.items.map(fmtGroupItem).join('\n'), 5)}<div class="actions"><button class="primary">Save</button></div></form>`
+
   const groupRows = Object.entries(groups).map(([id, group]) => {
-    const delConfirm = `Delete group ${id}? Agents can no longer request it. Existing grants stay.`
-    return row(
-      'group',
-      html`<strong>${id}</strong>`,
-      group.description ?? group.items.map(fmtGroupItem).join(', '),
-      html`<span class="badge">${plural(group.items.length, 'item', 'items')}</span>`,
-      button('/admin/groups/delete', hidden('id', id), `Delete ${id}`, delConfirm, 'del'),
-      html`${groupForm(id, group)}${button('/admin/groups/delete', hidden('id', id), 'Delete group', delConfirm)}`,
-    )
+    const delConfirm = `Delete access list ${id}? Agents can no longer request it. Existing grants stay.`
+    return html`<details class="card"><summary class="summary"><span class="desc"><b>${id}</b><small>${group.description ?? group.items.map(fmtGroupItem).join(', ')}</small></span><small class="readiness">${plural(group.items.length, 'item', 'items')}</small></summary><div class="card-body">${groupForm(id, group)}<div class="actions">${postBtn('/admin/groups/delete', hidden('id', id), 'Delete', delConfirm, 'danger')}</div></div></details>`
   })
 
-  const jumpNav = html`<nav class="jump-links" aria-label="Setup sections"><a href="#setup-resources">Resources</a><a href="#groups">Groups</a><a href="/admin#hosts" hx-boost="false">Hosts</a><a href="#setup-password">Owner security</a></nav>`
-  return html`${jumpNav}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<section class="panel" id="setup-resources"><h2>Resources <small>${plural(resourceRows.length, 'configured', 'configured')}</small></h2>${resourceRows.length ? html`<div>${resourceRows}</div>` : empty('No resources configured. Add one from a preset or JSON template below.')}<details><summary>Add resource</summary>${addResourceForm}</details>${ssh.note ? html`<p role="status"><mark>${ssh.note}</mark></p>` : ''}<details><summary>Add SSH target with host key probe</summary>${ssh.publicKey ? keyLine(`from="<speaker's address>",restrict ${ssh.publicKey}`) : ''}${targetForm}</details></section><section class="panel" id="groups"><h2 title="A group is what an agent may ask for; a bottle template names the group to request at launch. Changes apply to new requests; requests already pending keep their items.">Groups</h2>${groupRows.length ? html`<div>${groupRows}</div>` : empty('No groups. A group collects items so an agent can request them with one approval.')}<details><summary>Add group</summary>${groupForm('', { items: [] })}</details><p><small>Deleting a group does not end existing grants.</small></p></section><section class="panel" id="setup-password"><h2>Owner security</h2>${push ? html`<p class="actions"><button type="button" class="secondary" data-push-toggle>Enable push on this device</button><button type="button" class="secondary" data-push-test hidden>Send test push</button><small id="push-status"></small></p>` : ''}<details><summary>Change owner password</summary><form method="post" action="/admin/password">${password('current', 'Current password', 'current-password')}${password('password', 'New password', 'new-password')}${password('confirm', 'Repeat the new password', 'new-password')}<button>Change password</button></form></details></section>`
+  const hostRows = hosts.map((h) => {
+    const online = connected.has(h.id)
+    const delConfirm = `Revoke bottle host ${h.name} and disconnect its agents?`
+    return html`<details class="card" id="host-${h.id}"><summary class="summary"><span class="desc"><b>${h.name}</b><small>${h.source} · ${h.kinds.join(', ') || 'no kinds'}</small></span><small class="readiness${online ? '' : ' warn'}">${online ? 'Connected' : 'Not connected'}</small></summary><div class="card-body"><p class="hint"><small>Id <code>${h.id}</code> · ${registered(h)} · kinds: ${h.kinds.join(', ') || 'none'}</small></p><div class="actions">${postBtn(`/admin/hosts/${h.id}/remove`, '', 'Revoke host', delConfirm, 'danger')}</div></div></details>`
+  })
+
+  const tabs = [
+    ['setup-resources', 'Resources'],
+    ['groups', 'Access lists'],
+    ['hosts', 'Bottle hosts'],
+    ['setup-password', 'Account'],
+  ] as const
+
+  return html`<div id="setup">
+    ${error ? html`<p class="warn" role="alert">${error}</p>` : ''}
+    <div class="tabs" role="tablist" aria-label="Setup sections">${tabs.map(
+      ([id, label], i) =>
+        html`<button type="button" role="tab" id="tab-${id}" aria-controls="${id}" aria-selected="${i === 0 ? 'true' : 'false'}" data-setup-tab="${id}">${label}</button>`,
+    )}</div>
+    <section class="panel" id="setup-resources" role="tabpanel" aria-labelledby="tab-setup-resources">
+      <div class="head"><p>Configure the resources agents can request</p></div>
+      ${ssh.note ? html`<p class="host-warn" role="status">${ssh.note}</p>` : ''}
+      ${resourceRows.length ? html`<div>${resourceRows}</div>` : empty('No resources configured. Add one from a preset or template below.')}
+      <details class="add-box"><summary>＋ Add resource</summary>${addResourceForm}</details>
+      <details class="add-box"><summary>＋ Add SSH target with host key probe</summary>${ssh.publicKey ? keyLine(`from="<speaker's address>",restrict ${ssh.publicKey}`) : ''}${targetForm}</details>
+    </section>
+    <section class="panel" id="groups" role="tabpanel" aria-labelledby="tab-groups" hidden>
+      <div class="head"><p>Bundle permissions agents often request together</p></div>
+      ${groupRows.length ? html`<div>${groupRows}</div>` : empty('No access lists yet.')}
+      <details class="add-box"><summary>＋ Add access list</summary>${groupForm('', { items: [] })}</details>
+      <p class="hint"><small>Deleting an access list leaves active grants in place.</small></p>
+    </section>
+    <section class="panel" id="hosts" role="tabpanel" aria-labelledby="tab-hosts" hidden>
+      <div class="head"><p>Manage the machines that run agents in disposable VMs</p></div>
+      ${hostRows.length ? html`<div>${hostRows}</div>` : empty('No approved bottle hosts. Pending host registrations appear in Agents.')}
+    </section>
+    <section class="panel" id="setup-password" role="tabpanel" aria-labelledby="tab-setup-password" hidden>
+      <p class="intro">Configure admin controls</p>
+      <details class="card"><summary class="summary"><b>Password</b></summary><div class="card-body"><form method="post" action="/admin/password"><div class="grid">${password('current', 'Current password', 'current-password')}${password('password', 'New password', 'new-password')}</div>${password('confirm', 'Repeat new password', 'new-password')}<div class="actions"><button class="primary">Update password</button></div></form></div></details>
+      ${push ? html`<div class="card device"><b>Approval alerts</b><button type="button" data-push-toggle aria-pressed="false">Turn on</button><button type="button" data-push-test hidden>Send test</button><small id="push-status"></small></div>` : ''}
+    </section>
+  </div>`
 }
 
 const s = (value: unknown) => String(value ?? '')
@@ -854,75 +1232,106 @@ const itemKind = (item: string) =>
   /^(site|ext|secret|folder|ssh|mcp|browser):/.exec(item)?.[1] ?? (/\.(read|write|full)/.test(item) ? 'http' : '')
 const tokens: Record<string, string> = {
   request_created: 'request',
+  request_decided: 'decision',
   grant_created: 'grant +',
   grant_revoked: 'grant −',
 }
 const what = (e: LogEntry) => {
   const items = [e.item, ...arr(e.items), ...arr(e.granted)].filter(Boolean).map(s)
-  const kind =
-    e.event === 'proxy'
-      ? e.mcp
-        ? 'mcp'
-        : 'http'
-      : e.event === 'ssh_file'
-        ? 'folder'
-        : e.event.startsWith('ssh')
-          ? 'ssh'
-          : itemKind(items[0] ?? '')
   const same = new Set(items.map(itemKind)).size === 1
-  const text =
-    e.event === 'proxy'
-      ? `${s(e.resource ?? e.service)}${e.mcp ? ` · ${s(e.mcp)}` : ''} ${s(e.method)} ${s(e.path)}`
-      : [
-          tokens[e.event] ?? e.event.replaceAll('_', ' '),
-          e.resource ?? e.share ?? e.target,
-          e.op,
-          e.path,
-          e.command ?? (e.event === 'ssh_session' ? 'sftp' : ''),
-          ...items.map((i) => (same ? i.replace(/^(site|ext|secret|folder|ssh|mcp|browser):/, '') : i)),
-          e.why,
-          e.reason,
-        ]
-          .filter(Boolean)
-          .map(s)
-          .join(' ')
-  return { kind, text }
-}
-const result = (e: LogEntry): Html | string => {
   if (e.event === 'proxy')
-    return html`<span class="${Number(e.status) >= 400 ? 'warn' : 'ok'}">${s(e.status)}</span> <small>${s(e.latencyMs)}ms</small>`
-  if (e.event === 'upstream_failed') return html`<mark title="Upstream unreachable">unreachable</mark>`
-  if (e.event === 'request_unavailable' || e.event.endsWith('_refused')) return html`<span class="warn">denied</span>`
-  if (e.event.endsWith('_failed')) return html`<span class="warn">failed</span>`
-  if (e.event === 'grant_expired') return 'expired'
-  return e.event === 'request_created' ? html`<small>waiting</small>` : ''
+    return `${s(e.resource ?? e.service)}${e.mcp ? ` · ${s(e.mcp)}` : ''} · ${s(e.method)} ${s(e.path)}`
+  return [
+    tokens[e.event] ?? e.event.replaceAll('_', ' '),
+    e.resource ?? e.share ?? e.target ?? e.site ?? e.secret,
+    e.op,
+    e.path,
+    e.command ?? (e.event === 'ssh_session' ? 'sftp' : ''),
+    ...items.map((i) => (same ? i.replace(/^(site|ext|secret|folder|ssh|mcp|browser):/, '') : i)),
+    e.why,
+    e.reason,
+  ]
+    .filter(Boolean)
+    .map(s)
+    .join(' · ')
 }
+const outcome = (e: LogEntry): { text: string; denied?: boolean } => {
+  if (e.event === 'proxy') return { text: `${s(e.status)} · ${s(e.latencyMs)} ms`, denied: Number(e.status) >= 400 }
+  if (e.event === 'upstream_failed') return { text: 'Unreachable', denied: true }
+  if (e.event === 'request_decided') {
+    const granted = arr(e.granted).length
+    const denied = arr(e.denied).length
+    if (!granted && denied) return { text: 'Denied', denied: true }
+    if (granted && denied) return { text: `Approved ${granted}/${granted + denied}` }
+    return { text: 'Approved' }
+  }
+  if (e.event === 'request_unavailable' || e.event.endsWith('_refused')) return { text: 'Denied', denied: true }
+  if (e.event.endsWith('_failed')) return { text: 'Failed', denied: true }
+  if (e.event === 'grant_expired') return { text: 'Expired' }
+  if (e.event === 'grant_revoked') return { text: 'Revoked' }
+  if (e.event === 'request_created') return { text: 'Waiting' }
+  if (e.event === 'ssh_command' || e.event === 'ssh_file' || e.event === 'browser_command') return { text: 'Allowed' }
+  return { text: '' }
+}
+
+const structuredKeys = ['agent', 'resource', 'grant', 'target', 'share'] as const
+
+const countText = (shown: number, total: number, callCount: number) =>
+  `${total > shown ? `${shown} of ${total} events` : plural(total, 'event', 'events')} · ${plural(callCount, 'call', 'calls')}`
+
+export function logList(
+  entries: LogEntry[],
+  total: number,
+  callCount: number,
+  query: Record<string, string | undefined>,
+  choices: Record<string, [string, string][]>,
+  oob = false,
+) {
+  const names = Object.fromEntries(Object.entries(choices).map(([n, o]) => [n, new Map(o)]))
+  const activeStructured = structuredKeys.filter((k) => query[k] || (k === 'resource' && query.service))
+  const buildHref = (override: Record<string, string | undefined>) => {
+    const params = new URLSearchParams()
+    for (const [k, v] of Object.entries({ ...query, ...override })) if (v) params.set(k, v)
+    const qs = params.toString()
+    return qs ? `/admin/log?${qs}` : '/admin/log'
+  }
+  const rows = entries.map((e) => {
+    const summaryText = what(e)
+    const out = outcome(e)
+    const agentId = typeof e.agent === 'string' ? e.agent : ''
+    const agentLabel = s(e.label) || (agentId ? (names.agent?.get(agentId) ?? agentId.slice(0, 8)) : '')
+    return html`<details><summary>${local(Date.parse(e.time), undefined, '')}${
+      agentId
+        ? html`<a class="agent" href="${buildHref({ agent: agentId })}">${agentLabel}</a>`
+        : html`<span class="agent muted">${agentLabel}</span>`
+    }<span class="resource" title="${summaryText}">${summaryText}</span><span class="result${out.denied ? ' denied' : ''}">${out.text}</span></summary><dl class="kv">${Object.entries(e).map(([k, v]) => html`<dt>${k}</dt><dd>${typeof v === 'string' ? v : JSON.stringify(v)}</dd>`)}</dl></details>`
+  })
+  return html`${oob ? html`<small id="log-count" class="count" aria-live="polite" hx-swap-oob="outerHTML">${countText(entries.length, total, callCount)}</small>` : ''}<div id="log-list">${
+    activeStructured.length
+      ? html`<div class="chips">${activeStructured.map((k) => {
+          const val = k === 'resource' ? (query.resource ?? query.service ?? '') : (query[k] ?? '')
+          const label = names[k]?.get(val) ?? val
+          const drop = k === 'resource' ? { resource: undefined, service: undefined } : { [k]: undefined }
+          return html`<a class="chip" href="${buildHref(drop)}" aria-label="Remove ${k} filter">${k[0].toUpperCase() + k.slice(1)}: ${label} ×</a>`
+        })}<a class="chip" href="/admin/log">Clear all</a></div>`
+      : ''
+  }${entries.length ? html`<div class="list">${rows}</div>` : empty('No matching activity.')}</div>`
+}
+
 export function log(
   entries: LogEntry[],
   total: number,
+  callCount: number,
   query: Record<string, string | undefined>,
   choices: Record<string, [string, string][]>,
 ) {
-  const names = Object.fromEntries(Object.entries(choices).map(([n, o]) => [n, new Map(o)]))
-  const choose = (name: string, options: [string, string][]) => {
-    const v = query[name]
-    const all = v && !names[name].has(v) ? [...options, [v, `${v} (not current)`]] : options
-    return html`<label>${name[0].toUpperCase() + name.slice(1)}<select name="${name}"><option value="">Any</option>${all.map(([value, text]) => html`<option value="${value}" ${raw(v === value ? 'selected' : '')}>${text}</option>`)}</select></label>`
-  }
-  const on = ['q', ...Object.keys(choices)].filter((n) => query[n])
-  const href = (drop = '') =>
-    `/admin/log?${new URLSearchParams(on.filter((o) => o !== drop).map((o) => [o, query[o] ?? '']))}`
-  const rows = entries.map((e) => {
-    const { kind, text } = what(e)
-    return html`<details class="ev"><summary>${local(Date.parse(e.time), undefined, '')}<span class="clip ag">${s(e.label)}</span><span class="clip w" title="${text}">${kind ? ico(kind) : ''}<code>${text}</code></span><span class="clip">${result(e)}</span></summary><dl class="kv">${Object.entries(e).map(([k, v]) => html`<dt>${k}</dt><dd>${typeof v === 'string' ? v : JSON.stringify(v)}</dd>`)}</dl></details>`
-  })
-  return html`<section class="panel"><h2>Activity <small class="count">${total > entries.length ? `${entries.length} of ${total}` : total}</small></h2><form method="get" action="/admin/log" class="log-filter"><label><input type="search" name="q" value="${query.q ?? ''}" placeholder="Search" aria-label="Search"></label><button>Apply</button><details><summary>Filters${on.length - (query.q ? 1 : 0) ? ` (${on.length - (query.q ? 1 : 0)} active)` : ''}</summary><div class="filters">${Object.entries(choices).map(([name, options]) => choose(name, options))}</div></details></form>${on.length ? html`<p class="on">${on.map((n) => html`<a href="${href(n)}" aria-label="Remove ${n} filter">${n === 'q' ? 'Search' : n[0].toUpperCase() + n.slice(1)}: ${n === 'q' ? query.q : (names[n].get(query[n] ?? '') ?? query[n])} ×</a>`)}<a class="action-btn" href="/admin/log">Clear filters</a></p>` : ''}${
-    entries.length
-      ? html`<div class="log">${rows}</div>`
-      : on.length
-        ? empty('No events match these filters.')
-        : empty('No events yet. Calls and decisions appear here as they happen.')
-  }</section>`
+  const type = query.type ?? ''
+  return html`<div id="activity"><form method="get" action="/admin/log" class="tools" hx-get="/admin/log" hx-trigger="input changed delay:250ms, change" hx-target="#log-list" hx-swap="outerHTML" hx-push-url="true">${structuredKeys.map(
+    (k) => {
+      const v = k === 'resource' ? (query.resource ?? query.service) : query[k]
+      return v ? hidden(k, v) : ''
+    },
+  )}<input type="search" name="q" value="${query.q ?? ''}" placeholder="Search activity" aria-label="Search activity"><select name="type" aria-label="Filter activity"><option value="" ${raw(type === '' ? 'selected' : '')}>All activity</option><option value="decisions" ${raw(type === 'decisions' ? 'selected' : '')}>Decisions</option><option value="calls" ${raw(type === 'calls' ? 'selected' : '')}>Calls</option><option value="request_created" ${raw(type === 'request_created' ? 'selected' : '')}>Requests</option></select><small id="log-count" class="count" aria-live="polite">${countText(entries.length, total, callCount)}</small></form>${logList(entries, total, callCount, query, choices)}</div>`
 }
 
 // The live view of one open browser site: frames drawn on a canvas, the owner's mouse and keys sent back (browser.ts relays
@@ -950,5 +1359,6 @@ canvas.onkeydown = (e) => {
 }
 // A pasted password (from a password manager) is typed in, one character at a time.
 document.onpaste = (e) => { for (const c of e.clipboardData.getData('text')) char(c) }`
+
 export const browserPage = (nonce: string | undefined, site: string, until: number) =>
-  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${site} · Speaker for the creds</title><link rel="stylesheet" href="/admin/assets/pico.css"><style>${raw(css)}canvas{display:block;width:100%;aspect-ratio:16/9;border:1px solid var(--line);border-radius:.45rem;background:var(--surface-2)}</style></head><body><main><h2>${site} <small id="status">Connecting</small></h2><p>Click into the page and sign in; paste works for passwords. Agents holding <code>${site}.use</code> use this session until it closes ${local(until, 'Closes ')}. <a href="/admin/setup#setup-resources">Back to Setup</a></p><canvas width="1280" height="720" tabindex="0" aria-label="Live view of ${site}"></canvas><script nonce="${nonce ?? ''}">${raw(viewScript)}</script></main></body></html>`
+  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${site} · Speaker for the creds</title><style>${raw(css)}</style><script nonce="${nonce ?? ''}">${raw(themeHeadScript)}</script></head><body><main class="browser-view"><h1>${site} <small id="status">Connecting</small></h1><p>Click into the page and sign in; paste works for passwords. Agents holding <code>${site}.use</code> use this session until it closes ${local(until, 'Closes ')}. <a href="/admin/setup#setup-resources">Back to Setup</a></p><canvas width="1280" height="720" tabindex="0" aria-label="Live view of ${site}"></canvas><script nonce="${nonce ?? ''}">${raw(viewScript)}</script></main></body></html>`

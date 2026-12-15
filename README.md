@@ -40,25 +40,27 @@ Known limit: speaker bounds *when* and *where* an agent may act, not *what* it d
 
 _AI-drafted_
 
-Speaker ships with a built-in `demo` HTTP resource (no real keys; reads are open, writes need approval). From the repository root, with [mise](https://mise.jdx.dev):
+Try Speaker in **2 minutes** with your own Claude Code, Codex, or LLM key (OpenRouter, Anthropic, OpenAI)—or in **~10 minutes** run the full stack locally on any 16 GB+ MacBook (or Linux box) with totally local inferencing ([Getting started](#getting-started)).
+
+Speaker ships with a built-in `demo` HTTP resource (no real keys; reads are open, writes need approval). Start it with Docker or [mise](https://mise.jdx.dev):
 
 ```sh
-mise trust && mise install
-mise run init speaker      # choose a password
-mise run speaker           # keeps running: use a second terminal
+docker compose -f speaker/compose.yaml up -d
+# or build locally: docker compose -f speaker/compose.yaml up -d --build
+# or without Docker: mise trust && mise install && mise run init speaker && mise run speaker
 ```
 
-Open the `PUBLIC_URL` init printed, add `/admin`, and sign in. Then act as an agent from the same machine:
+Open http://localhost:3000/admin and set the owner password. Then act as an agent from the same machine:
 
 ```sh
-export SPEAKER_URL=http://localhost:3000   # the address init printed
+export SPEAKER_URL=http://localhost:3000
 curl -s $SPEAKER_URL/_speaker/enroll.sh | sh -s -- "try the demo" "curl on this machine"
 H=@"${XDG_STATE_HOME:-$HOME/.local/state}/speaker/header"
 curl -s -H "$H" $SPEAKER_URL/demo/check            # open read: "credential":"accepted"
 curl -s -H "$H" -H 'Speaker-Reason: try a demo write' -H 'Speaker-Wait: 60' --max-time 70 -d '{}' $SPEAKER_URL/demo/note
 ```
 
-The write pauses and a card appears in `/admin`. Approve it and the call finishes; revoke the grant and the next write fails again. Any agent with `curl` does the same after reading `$SPEAKER_URL/`.
+The write pauses and a card appears in `/admin`. Approve it and the call finishes; revoke the grant and the next write fails again. Once you add an `openrouter`, `anthropic`, or `openai` key in `/admin` Setup, standard SDKs and tools (such as Claude Code) work directly by pointing their base URL at `$SPEAKER_URL/<service>` with the enrolled speaker token as the API key (both `Authorization: Bearer` and `x-api-key` are accepted). Any agent with `curl` can also bootstrap itself after reading `$SPEAKER_URL/`.
 
 ## Status
 
@@ -108,11 +110,11 @@ Open http://localhost:3000/admin and choose the owner password. Speaker keeps ev
 
 - **Hosted:** no local server. Answer `none` in step 4, then add the `openrouter` preset and your key in `/admin` Setup, and launch with `-m kimi`.
 
-**4. Bottle.** It checks the machine, writes `~/.bottle/config.json`, builds the VM image and introduces itself to speaker:
+**4. Bottle.** It checks the machine, writes `~/.bottle/config.json`, loads the VM image and introduces itself to speaker:
 
 ```sh
 mise run init bottle --speaker-url http://127.0.0.1:3000 --model-endpoint 127.0.0.1:9931   # 8080 for llama-server, none for hosted
-mise run bottle build          # the VM image and the Pi agent: about 10 GB of disk, a few minutes
+mise run bottle pull           # pulls prebuilt VM image & Pi tree from GHCR (or `mise run bottle build` to build locally)
 mise run bottle register       # prints a link: approve this machine in /admin
 ```
 

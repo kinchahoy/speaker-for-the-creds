@@ -4,8 +4,8 @@
 # Settings go in speaker/.env (see .env.example); services, groups and secrets are set up in /admin.
 # Built from the repository root (the pnpm workspace): docker build -f speaker/Dockerfile .
 FROM node:26-slim AS dependencies
-# The newest release of everything by default; LOCKED=1 installs the tested set in pnpm-lock.yaml.
-ARG LOCKED=0
+# Tested set in pnpm-lock.yaml by default; set LOCKED=0 to install the newest releases.
+ARG LOCKED=1
 WORKDIR /app
 RUN npm install -g pnpm@latest
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
@@ -34,13 +34,15 @@ for arg do
 done
 exec /usr/lib/chromium/chromium "$@"
 EOF
-# The broker as `browser`, speaker as `node`. The broker token is made here when .env sets none.
+# The broker as `browser` (unless BROWSER_BROKER=0), speaker as `node`. The broker token is made here when .env sets none.
 COPY --chmod=755 <<'EOF' /usr/local/bin/speaker-start
 #!/bin/sh
 set -e
-export BROWSER_BROKER_TOKEN="${BROWSER_BROKER_TOKEN:-$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')}"
-export BROWSER_BROKER_URL="http://127.0.0.1:$BROWSER_BROKER_PORT"
-HOME=/tmp setpriv --reuid=browser --regid=browser --init-groups node browser-broker.ts &
+if [ "${BROWSER_BROKER:-1}" != "0" ]; then
+  export BROWSER_BROKER_TOKEN="${BROWSER_BROKER_TOKEN:-$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')}"
+  export BROWSER_BROKER_URL="http://127.0.0.1:$BROWSER_BROKER_PORT"
+  HOME=/tmp setpriv --reuid=browser --regid=browser --init-groups node browser-broker.ts &
+fi
 HOME=/home/node exec setpriv --reuid=node --regid=node --init-groups node server.ts
 EOF
 COPY --from=dependencies /app/node_modules /app/node_modules

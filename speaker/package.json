@@ -7,7 +7,6 @@
     "@hono/node-server": "catalog:",
     "@modelcontextprotocol/client": "latest",
     "@peculiar/x509": "latest",
-    "@picocss/pico": "latest",
     "agent-browser": "latest",
     "hono": "catalog:",
     "hono-rate-limiter": "latest",

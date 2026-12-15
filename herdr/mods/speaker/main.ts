@@ -1,8 +1,8 @@
-// Speaker's approvals in Herdr. Docked copy: a sidebar section (layout block content {mod:"speaker", props:{part:"side"}}, see
-// herdr/layouts/main-speaker.json) with the waiting count and one row per bottle agent. Clicking it, "speaker.open" (alt-s) or the palette
-// opens the inbox, a floating window (props().overlay): sign-in, Needs attention, Current agents with their grants, Recently finished,
-// Connections (shared state "speaker.settings"), New agent. Web deep links use speaker's public URL (from sign-in); the browser UI
-// refuses other addresses. The token lives in memory, and on macOS in the Keychain / on Windows in a DPAPI blob under appHome().
+// Speaker's approvals and bottle agents in Herdr.
+// Docked copy (props: { part: "side" }): persistent sidebar with waiting approval cards, running bottle agents, and a 1-line health footer.
+// Floating popup (props().overlay): single-purpose window for one task at a time — "approve", "new", or "config".
+// Web deep links use speaker's public URL (from sign-in); the browser UI refuses other addresses.
+// The token lives in memory, and on macOS in the Keychain / on Windows in a DPAPI blob under appHome().
 // Bind a key: "alt-s": "speaker.open".
 import { View, div, svg } from "gpui-kit";
 import type { Element as AnyElement, Context as ViewContext } from "gpui-kit";
@@ -19,16 +19,43 @@ const { checking, setBadge } = herdr as typeof herdr & {
 };
 
 type Color = `#${string}`;
+type PopupMode = "approve" | "new" | "config";
 type Settings = { url?: string; bottle?: string; machine?: string };
+type PendingItem = {
+  key?: string;
+  item: string;
+  kind?: string;
+  grant?: { resource: string; action: string; params?: Record<string, unknown> };
+  title?: string;
+  label?: string;
+  summary?: string;
+  scopeLabel?: string;
+  tier?: "routine" | "notable" | "sensitive";
+  wider?: boolean;
+  readOnly?: boolean;
+  warning?: string;
+  hint?: string;
+  risk?: string;
+};
 type PendingCard = {
   id: string;
-  who: { label: string };
-  items: { item: string }[];
+  subject?: string;
+  type?: string;
+  who: { label: string; agent?: string; via?: string; source?: string; key?: string; at?: number };
+  items: PendingItem[];
   reason?: string;
+  template?: string;
+  duration?: string;
+  durations?: string[];
   createdAt: number;
 };
 type ActiveGrant = {
+  id?: string;
   subject: string;
+  item?: string;
+  label?: string;
+  scopeLabel?: string;
+  readOnly?: boolean;
   expiresAt: string | null;
 };
 type BottleAgent = {
@@ -58,11 +85,20 @@ type LocalModelState = {
   lockReason?: string;
   models: { id: string; label: string; status: string }[];
 };
+type GroupedRow = {
+  icon: string;
+  tier: "routine" | "notable" | "sensitive";
+  res: string;
+  op: string;
+  scope: string;
+  any: boolean;
+};
+
 const settings = () => shared("speaker.settings") as Settings | undefined;
-const dismissedIds = () => new Set((shared("speaker.dismissedFailures") as string[] | undefined) ?? []);
 const shortModel = (id?: string) => (id ? (id.split("/").pop() ?? id) : "");
 const endpointOf = (id: string) => (id.includes("/") ? id.split("/")[0]! : "other");
-const seen = new Set<string>(); // shared by the docked and inbox copies so a request is toasted once
+const alpha = (hex: Color, aa: string): Color => (hex.length === 7 ? `${hex}${aa}` : hex) as Color;
+const seen = new Set<string>(); // shared by the docked and popup copies so a request is toasted once
 let token: string | undefined; // the owner API bearer token; gone when the speaker URL changes or speaker answers 401 (kept in the OS vault, see below)
 let publicUrl: string | undefined; // speaker's PUBLIC_URL, from the same sign-in
 
@@ -117,11 +153,11 @@ const forget = () => {
 
 async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
   const url = `${settings()!.url}/admin/api${path}`;
-  const what = `speaker ${body ? "POST" : "GET"} ${url} ->`;
+  const what = `speaker ${body !== undefined ? "POST" : "GET"} ${url} ->`;
   const response = await fetch(url, {
-    method: body ? "POST" : "GET",
+    method: body !== undefined ? "POST" : "GET",
     headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
   }).catch((error: Error) => {
     log(`${what} ${error.message}`);
     throw error;
@@ -143,7 +179,8 @@ async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
   }
   return (response.status === 204 ? null : response.json()) as Promise<T>;
 }
-// Runs a program; a failure throws its stderr (or stdout) so the inbox shows it.
+
+// Runs a program; a failure throws its stderr (or stdout) so the UI shows it.
 // bottle runs on the machine named in Settings (a Herdr machine from `hc machine ls`), or here when it is empty.
 const machine = () => settings()?.machine || undefined;
 const onMachine = () => (machine() ? ["--on", machine()!] : []); // for hc run
@@ -157,12 +194,17 @@ const must = async (command: string, args: string[], on?: string) => {
   if (r.code !== 0) throw new Error(r.stderr.trim() || r.stdout.trim() || `${command} exited ${r.code}`);
   return r;
 };
-// A window with a key: opening it again replaces the open one in place.
-const openInbox = (extra: Record<string, unknown>) => openOverlay({ mod: "speaker", kind: "window", key: "speaker", width: 520, height: 640, props: extra });
+
+// A single-purpose window with a key: opening it again replaces the open one in place.
+const openPopup = (mode: PopupMode, extra: Record<string, unknown> = {}) => {
+  const height = mode === "new" ? 520 : mode === "config" ? 470 : 450;
+  openOverlay({ mod: "speaker", kind: "window", key: "speaker", width: 480, height, props: { mode, ...extra } });
+};
+
 const closed = ["closing", "archived", "failed-archive"]; // bottle agents that are over
 const span = (ms: number) =>
   ms < 60_000
-    ? "<1m"
+    ? `${Math.max(1, Math.floor(ms / 1000))}s`
     : ms < 3_600_000
       ? `${Math.floor(ms / 60_000)}m`
       : ms < 48 * 3_600_000
@@ -172,35 +214,91 @@ const since = (when: number | string) => {
   const t = typeof when === "string" ? Date.parse(when) : when; // epoch ms or ISO
   return Number.isFinite(t) ? span(Math.max(0, Date.now() - t)) : "";
 };
+const until = (when: string | null) => {
+  if (!when) return "";
+  const t = Date.parse(when);
+  return Number.isFinite(t) ? span(Math.max(0, t - Date.now())) : "";
+};
 const ago = (when: number | string) => (since(when) ? `${since(when)} ago` : "");
-const plain = (text: string) =>
-  text
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[#*`]/g, "")
-    .replace(/\s+/g, " ")
-    .trim(); // one line of Markdown, as text
+
 // bottle run -d can outlast exec's 30 s limit, so it runs in a bottle-space terminal (removed on success; on failure it waits for Enter).
 const startScript = 'bottle "$@" || { echo; echo "bottle run failed; press Enter to close"; read -r _; }';
 
-const toggle = (set: Set<string>, key: string, cx: ViewContext) => {
-  set[set.has(key) ? "delete" : "add"](key);
-  cx.notify();
+const tierRank = { routine: 0, notable: 1, sensitive: 2 } as const;
+const maxTier = (items: PendingItem[]): "routine" | "notable" | "sensitive" =>
+  items.reduce<"routine" | "notable" | "sensitive">(
+    (best, i) => ((tierRank[i.tier ?? "routine"] ?? 0) > tierRank[best] ? (i.tier ?? "routine") : best),
+    "routine",
+  );
+
+const iconFor = (kind?: string) => {
+  if (kind === "ssh") return "mods/workspace-chrome/terminal.svg";
+  if (kind === "site") return "mods/speaker/globe.svg";
+  if (kind === "browser") return "mods/speaker/browser.svg";
+  if (kind === "folder") return "mods/workspace-chrome/folder.svg";
+  return "mods/workspace-chrome/server.svg";
 };
 
+const groupRequestItems = (items: PendingItem[]): GroupedRow[] => {
+  const sites = items.filter((i) => i.kind === "site");
+  const rows: GroupedRow[] = [];
+  for (const i of items) {
+    if (i.kind === "site" && sites.length > 1) continue;
+    const res = i.title || i.grant?.resource || i.label || i.item;
+    const op =
+      i.kind === "ssh"
+        ? "Run"
+        : i.kind === "browser"
+          ? "Browser"
+          : i.kind === "site"
+            ? "1 site"
+            : i.readOnly === true
+              ? "Read only"
+              : i.readOnly === false
+                ? "Read & write"
+                : i.grant?.action || i.kind || "Access";
+    const scope = i.scopeLabel || i.summary || i.label || i.item;
+    const any = Boolean(i.wider || /\ball\b|\*/i.test(i.scopeLabel ?? ""));
+    rows.push({ icon: iconFor(i.kind), tier: i.tier ?? "routine", res, op, scope, any });
+  }
+  if (sites.length > 1) {
+    const names = sites.map((s) => s.scopeLabel || s.label || s.title || s.item);
+    const preview = names.length > 2 ? `${names.slice(0, 2).join(", ")}, +${names.length - 2}` : names.join(", ");
+    rows.push({ icon: iconFor("site"), tier: maxTier(sites), res: "Web", op: `${sites.length} sites`, scope: preview, any: false });
+  }
+  return rows;
+};
+
+const wantsSummary = (r: PendingCard) => {
+  const sites = r.items.filter((i) => i.kind === "site");
+  const names: string[] = [];
+  for (const i of r.items) {
+    if (i.kind === "site" && sites.length > 1) continue;
+    const n = i.title || i.grant?.resource || i.label || i.item;
+    if (!names.includes(n)) names.push(n);
+  }
+  if (sites.length > 1) names.push("Web");
+  return names.join(", ") || "access";
+};
+
+const stop = (_e: unknown, cx: ViewContext) => cx.stop_propagation();
+
 export default class Speaker extends View {
-  inbox: boolean;
+  popup: boolean;
+  overlayId: string | undefined;
+  mode: PopupMode;
+  reqId: string | undefined;
+  durPick: Record<string, string>;
+  deciding: boolean;
   pending: PendingCard[];
   grants: ActiveGrant[];
   agents: BottleAgent[];
-  finished: BottleAgent[];
-  archives: string;
   templates: BottleTemplate[];
   models: BottleModel[];
   localModel: LocalModelState | undefined;
-  highlight: Set<string>;
-  shown: Set<string>;
+  loadingTemplates: boolean;
   wasActive: boolean;
-  view: string | undefined;
+  lastRev: number;
   h: ReturnType<ViewContext["focus_handle"]>;
   password: ReturnType<typeof InputState.new>;
   urlInput: ReturnType<typeof InputState.new>;
@@ -210,7 +308,6 @@ export default class Speaker extends View {
   folders: ReturnType<typeof InputState.new>;
   sse: { aborted: boolean; abort(): void } | undefined;
   error: string | undefined;
-  note: string | undefined;
   startNote: string | undefined;
   speakerAt: number | undefined;
   speakerErr: string | undefined;
@@ -220,70 +317,94 @@ export default class Speaker extends View {
   signingIn: boolean;
   revealed: boolean;
   launching: boolean;
-  top: PendingCard | undefined;
   tpl: string | undefined;
   endpoint: string | undefined;
   model: string | undefined;
-  menu: string | undefined;
-  confirm: string | undefined;
+  confirmAttachId: string | undefined;
+  confirmStopId: string | undefined;
+  hoveredAgent: string | undefined;
+  sidebarMsg: string | undefined;
   badge: number | undefined;
 
   init(_props: unknown, cx: ViewContext) {
-    this.inbox = Boolean(props()?.overlay); // any overlay copy (the window, mod.open) is the inbox; the docked copy is the sidebar section
-    log(`${this.inbox ? "inbox" : "side"} start: speaker ${settings()?.url}, bottle ${settings()?.bottle}, machine ${machine()}`);
+    this.overlayId = props()?.overlay as string | undefined;
+    this.popup = Boolean(this.overlayId);
+    this.mode = (props()?.mode as PopupMode | undefined) ?? "approve";
+    this.reqId = props()?.reqId as string | undefined;
+    this.durPick = {};
+    this.deciding = false;
+    log(`${this.popup ? `popup:${this.mode}` : "side"} start: speaker ${settings()?.url}, bottle ${settings()?.bottle}, machine ${machine()}`);
     this.pending = [];
     this.grants = [];
-    this.agents = []; // bottle's open agents
-    this.finished = []; // its last few closed ones
+    this.agents = [];
     this.templates = [];
     this.models = [];
-    this.highlight = new Set(); // request ids whose cards are marked (from an agent's "waiting for approval")
-    this.shown = new Set(settings()?.url ? [] : ["conn"]); // open disclosures
+    this.loadingTemplates = false;
     this.wasActive = true;
-    if (this.inbox) {
-      this.view = props().view;
+    this.lastRev = (shared("speaker.rev") as number | undefined) ?? 0;
+
+    if (this.popup) {
       this.h = cx.focus_handle();
-      setShared("speaker.inbox", true); // the docked copy stops polling while the inbox does
+      setShared("speaker.inbox", this.overlayId);
+      setShared("speaker.activeReq", this.mode === "approve" ? (this.reqId ?? null) : null);
       const field = (placeholder: string, value = "") => InputState.new({ placeholder, value });
       this.password = InputState.new({ placeholder: "Owner password" });
       this.password.set_masked(true);
       this.password.on("submit", (_e, cx) => this.signIn(cx));
-      this.urlInput = field("https://speaker.example.com", settings()?.url);
-      this.bottleInput = field("http://127.0.0.1:7001 (optional)", settings()?.bottle);
-      this.machineInput = field("nuc10i5 (from hc machine ls; empty = local)", settings()?.machine);
+      this.urlInput = field("https://speaker.example.org", settings()?.url);
+      this.bottleInput = field("http://127.0.0.1:7001", settings()?.bottle);
+      this.machineInput = field("remote-box", settings()?.machine);
       for (const input of [this.urlInput, this.bottleInput, this.machineInput]) input.on("submit", (_e, cx) => this.save(cx));
-      this.prompt = TextareaState.new({ placeholder: "Optional task for the agent", rows: 3 });
-      this.folders = field("docs, proj:rw");
-      this.loadTemplates(cx);
+      this.prompt = TextareaState.new({ placeholder: "What should this agent work on?", rows: 3 });
+      this.folders = field("docs, project:rw");
+      if (this.mode === "new") this.loadTemplates(cx);
     } else {
-      setShared("speaker.inbox", false); // clears a flag left by a closed Herdr
+      setShared("speaker.inbox", false);
+      setShared("speaker.activeReq", null);
       cx.spawn(async () => {
-        for (;;) openInbox((await nextCommand()) === "new" ? { view: "new" } : {});
+        for (;;) {
+          const cmd = await nextCommand();
+          if (cmd === "new") openPopup("new");
+          else if (cmd === "signin" || !settings()?.url || !token) openPopup("config");
+          else if (this.pending.length > 0) openPopup("approve", { reqId: this.pending[0]!.id });
+          else openPopup("config");
+        }
       });
     }
+
     cx.spawn(async (cx) => {
       await loadToken();
-      if (this.inbox) (!settings()?.url ? this.urlInput : token ? this.h : this.password).focus();
+      if (this.popup) {
+        if (this.mode === "approve" && (!settings()?.url || !token)) this.mode = "config";
+        if (this.mode === "config") (!settings()?.url ? this.urlInput : token ? this.h : this.password).focus();
+        else this.h.focus();
+      }
       this.act(cx, async () => {});
       this.watchEvents(cx);
     });
     cx.timer.every(30_000, (cx) => this.refresh(cx));
   }
 
-  // Only the docked copy when Herdr is showing and no inbox is open, or the inbox itself, asks speaker and bottle.
+  async close() {
+    this.sse?.abort();
+    if (this.popup && shared("speaker.inbox") === this.overlayId) {
+      setShared("speaker.inbox", false);
+      setShared("speaker.activeReq", null);
+      setShared("speaker.rev", Date.now());
+    }
+  }
+
   active() {
-    return this.inbox || ((window() as { visible?: boolean } | undefined)?.visible && !shared("speaker.inbox"));
+    return this.popup || ((window() as { visible?: boolean } | undefined)?.visible && !shared("speaker.inbox"));
   }
 
   refresh(cx: ViewContext) {
     if (this.active()) this.act(cx, async () => {});
   }
 
-  // Subscribes to speaker's SSE stream (/admin/api/events) so approvals and toasts arrive immediately.
   watchEvents(cx: ViewContext) {
     this.sse?.abort();
     if (!token || !settings()?.url) return;
-    // Herdr's runtime has no AbortController: a stop flag that the read loop checks.
     const ac = {
       aborted: false,
       abort() {
@@ -332,7 +453,6 @@ export default class Speaker extends View {
     });
   }
 
-  // Runs an action, then reloads speaker and bottle independently (a failure keeps that side's last data, shown stale).
   act(cx: ViewContext, action: (cx: ViewContext) => Promise<unknown>) {
     cx.spawn(async (cx) => {
       try {
@@ -342,17 +462,19 @@ export default class Speaker extends View {
         this.error = (error as Error).message;
       }
       await Promise.all([this.loadSpeaker(), this.loadAgents()]);
-      if (this.inbox) for (const r of this.pending) seen.add(r.id);
-      else
+      if (this.popup) {
+        for (const r of this.pending) seen.add(r.id);
+      } else {
         for (const r of this.pending.filter((r) => !seen.has(r.id))) {
           seen.add(r.id);
           notify({
             title: `${r.who.label} asks for access`,
-            body: r.items.map((i) => i.item).join(", "),
+            body: wantsSummary(r),
             level: "warning",
             action: { name: "speaker.open" },
           });
         }
+      }
       cx.notify();
     });
   }
@@ -361,71 +483,80 @@ export default class Speaker extends View {
     if (!token || !settings()?.url) return;
     try {
       this.pending = (await api<{ pending: PendingCard[] }>("/pending")).pending;
-      if (this.inbox) this.grants = (await api<{ grants: ActiveGrant[] }>("/active")).grants;
+      if (this.popup && this.mode === "approve") this.grants = (await api<{ grants: ActiveGrant[] }>("/active")).grants;
       [this.speakerAt, this.speakerErr] = [Date.now(), undefined];
     } catch (error) {
       this.speakerErr = (error as Error).message;
     }
   }
 
-  // One bottle call at a time: they can be slow SSH round trips, and overlapping refreshes would stack up.
   loading?: Promise<void>;
   loadAgents() {
     return (this.loading ??= this.fetchAgents().finally(() => (this.loading = undefined)));
   }
 
   async fetchAgents() {
-    // A local bottle needs no URL; one on another machine without a URL is asked through its own CLI there.
     const bottle = settings()?.bottle || (machine() ? "bottle ls --json" : "http://127.0.0.1:7001");
     let answered = false;
     try {
-      let state: { agents: BottleAgent[]; finished: BottleAgent[]; archives: string; hasModelSwitcher?: boolean };
+      let state: { agents: BottleAgent[]; hasModelSwitcher?: boolean };
       if (bottle.startsWith("http")) {
         const response = await fetch(`${bottle}/api/state`);
         answered = true;
         log(`bottle ${bottle} -> ${response.status}`);
         if (!response.ok) throw new Error(`bottle answered ${response.status}`);
         state = (await response.json()) as typeof state;
-      } else state = JSON.parse((await must("bottle", ["ls", "--json"], machine())).stdout);
+      } else {
+        state = JSON.parse((await must("bottle", ["ls", "--json"], machine())).stdout);
+      }
       this.agents = state.agents.filter((a) => !closed.includes(a.state));
-      this.finished = state.finished;
-      this.archives = state.archives;
-      if (this.inbox && state.hasModelSwitcher) {
+      if (state.hasModelSwitcher) {
         try {
           if (bottle.startsWith("http")) {
             const res = await fetch(`${bottle}/api/local-model`);
             this.localModel = res.ok ? ((await res.json()) as LocalModelState) : undefined;
-          } else this.localModel = JSON.parse((await must("bottle", ["model", "--json"], machine())).stdout) as LocalModelState;
+          } else {
+            this.localModel = JSON.parse((await must("bottle", ["model", "--json"], machine())).stdout) as LocalModelState;
+          }
         } catch {
           this.localModel = undefined;
         }
-      } else if (!state.hasModelSwitcher) this.localModel = undefined;
+      } else {
+        this.localModel = undefined;
+      }
       [this.bottleAt, this.bottleErr, this.bottleIdle] = [Date.now(), undefined, false];
     } catch (error) {
       const message = (error as Error).message;
       log(`bottle ${bottle} -> ${message}`);
-      // Idle is normal (bottle stops itself): the default local URL refusing the connection, or bottle's own CLI saying "it is not running".
       this.bottleIdle = bottle.startsWith("http") ? !answered && !settings()?.bottle : message.includes("it is not running");
       if (this.bottleIdle) {
         this.agents = [];
         this.bottleErr = undefined;
         return;
       }
-      // A set URL wins over the machine, so say how to get back to the machine's own command.
       this.bottleErr = bottle.startsWith("http") && machine() ? `${message} (clear Bottle URL to ask through ${machine()})` : message;
     }
   }
 
   loadTemplates(cx: ViewContext) {
     this.startNote = undefined;
+    this.loadingTemplates = true;
+    cx.notify();
     cx.spawn(async (cx) => {
       try {
         ({ templates: this.templates, models: this.models } = JSON.parse((await must("bottle", ["templates", "--json"], machine())).stdout));
       } catch (error) {
         this.startNote = `bottle templates: ${(error as Error).message}`;
+      } finally {
+        this.loadingTemplates = false;
       }
       cx.notify();
     });
+  }
+
+  toast(msg: string) {
+    setShared("speaker.toast", msg);
+    this.sidebarMsg = msg;
   }
 
   signIn(cx: ViewContext) {
@@ -439,9 +570,10 @@ export default class Speaker extends View {
         }));
         void vault("save", settings()!.url, `${settings()!.url} ${publicUrl} ${token}`);
         this.password.set_value("");
-        this.reveal(false); // act re-renders afterwards
+        this.reveal(false);
         this.h.focus();
         this.watchEvents(cx);
+        setShared("speaker.rev", Date.now());
       } finally {
         this.signingIn = false;
       }
@@ -454,32 +586,60 @@ export default class Speaker extends View {
   }
 
   save(cx: ViewContext) {
-    this.act(cx, async (cx) => {
+    this.act(cx, async () => {
       const clean = (input: ReturnType<typeof InputState.new>) => input.value().trim().replace(/\/$/, "");
       const next = { url: clean(this.urlInput), bottle: clean(this.bottleInput), machine: clean(this.machineInput) };
       if (!next.url) throw new Error("Speaker URL is required");
       if (next.url !== settings()?.url) {
         this.sse?.abort();
-        forget(); // before the new URL is saved: it clears the old URL's stored token
+        forget();
         this.pending = [];
         this.grants = [];
         this.speakerAt = this.speakerErr = undefined;
       }
       if (next.bottle !== settings()?.bottle || next.machine !== settings()?.machine) {
         this.agents = [];
-        this.finished = [];
         this.localModel = undefined;
         this.bottleAt = this.bottleErr = undefined;
       }
       setShared("speaker.settings", next);
-      this.loadTemplates(cx);
+      setShared("speaker.rev", Date.now());
+      if (token) closeOverlay(props().overlay);
     });
   }
 
-  // Focuses the agent's terminal (named like bottle's CLI does), starting it first if needed.
-  openAgent(cx: ViewContext, id: string) {
+  decide(cx: ViewContext, r: PendingCard, allow: boolean, duration: string) {
+    if (this.deciding) return;
+    this.deciding = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        if (allow) await api(`/requests/${r.id}/approve`, { duration });
+        else await api(`/requests/${r.id}/deny`, {});
+        this.error = undefined;
+        this.toast(`${allow ? `Allowed ${duration}` : "Denied"}: ${r.who.label}`);
+        await this.loadSpeaker();
+        setShared("speaker.rev", Date.now());
+        if (this.pending.length > 0) {
+          this.reqId = this.pending[0]!.id;
+          setShared("speaker.activeReq", this.reqId);
+        } else {
+          setShared("speaker.activeReq", null);
+          closeOverlay(props().overlay);
+        }
+      } catch (error) {
+        this.error = (error as Error).message;
+      } finally {
+        this.deciding = false;
+      }
+      cx.notify();
+    });
+  }
+
+  attachAgent(cx: ViewContext, a: BottleAgent) {
+    this.confirmAttachId = undefined;
     this.act(cx, async () => {
-      const find = () => terminals().find((t) => t.name === `pi-${id}`);
+      const find = () => terminals().find((t) => t.name === `pi-${a.id}`);
       if (!find()) {
         await must("hc", [
           "run",
@@ -487,37 +647,38 @@ export default class Speaker extends View {
           "--bg",
           "--no-parent",
           "--name",
-          `pi-${id}`,
+          `pi-${a.id}`,
           "--label",
           "herdr.space=bottle",
           "--label",
-          `herdr.tab=${id}`,
+          `herdr.tab=${a.id}`,
           "--",
           "bottle",
           "attach",
-          id,
+          a.id,
         ]);
-        for (let i = 0; i < 10 && !find(); i++) await exec("sleep", ["0.3"], { on: machine() }); // Windows has no sleep; the bottle machine does
+        for (let i = 0; i < 10 && !find(); i++) await exec("sleep", ["0.3"], { on: machine() });
       }
-      if (!find()) throw new Error(`terminal pi-${id} did not appear`);
-      run("pane.focus", { terminal: find().address });
-      closeOverlay(props().overlay);
+      const term = find();
+      if (!term) throw new Error(`terminal pi-${a.id} did not appear`);
+      run("pane.focus", { terminal: term.address });
+      this.toast(`Attached ${this.nameOf(a)}`);
     });
   }
 
-  // bottle names each archive by its folder under `archives`, the archive root as the bottle machine sees it.
-  openArchive(a: BottleAgent) {
-    const folder = `${this.archives}/${a.outputDir}`;
-    if (machine()) run("space.new", { machine: machine(), folder, name: a.name });
-    else run("tab.new", { folder, name: a.name });
-    closeOverlay(props().overlay);
+  stopAgent(cx: ViewContext, a: BottleAgent) {
+    this.confirmStopId = undefined;
+    this.act(cx, async () => {
+      await must("bottle", ["stop", a.id], machine());
+      this.toast(`Stopped & archived ${this.nameOf(a)}`);
+    });
   }
 
   start(cx: ViewContext, template: string, model: string) {
     if (this.launching) return;
     this.launching = true;
     cx.notify();
-    this.act(cx, async () => {
+    cx.spawn(async (cx) => {
       try {
         const name = `start-${template}`;
         const prompt = this.prompt.value().trim();
@@ -553,94 +714,170 @@ export default class Speaker extends View {
           ...folders,
           ...(prompt ? ["--", prompt] : []),
         ]);
+        const find = () => terminals().find((t) => t.name === name);
+        for (let i = 0; i < 6 && !find(); i++) await exec("sleep", ["0.25"], { on: machine() });
+        const tab = find();
+        if (tab) run("pane.focus", { terminal: tab.address });
         this.prompt.set_value("");
         this.folders.set_value("");
-        this.view = undefined;
-        this.note = `Launch accepted: ${template} on ${model}; tab ${name} in the bottle space shows progress.`;
+        this.toast(`Launched ${template} on ${shortModel(model)}`);
+        setShared("speaker.rev", Date.now());
+        closeOverlay(props().overlay);
+      } catch (error) {
+        this.error = (error as Error).message;
       } finally {
         this.launching = false;
       }
+      cx.notify();
     });
   }
 
-  review(cx: ViewContext, request: PendingCard) {
-    if (publicUrl) cx.open_url(`${publicUrl.replace(/\/$/, "")}/admin?request=${request.id}#request-${request.id}`);
+  openWeb(cx: ViewContext, suffix = "") {
+    const base = (publicUrl || settings()?.url)?.replace(/\/$/, "");
+    if (base) cx.open_url(`${base}/admin${suffix}`);
+  }
+
+  currentRequest(): { idx: number; card: PendingCard | undefined } {
+    if (!this.pending.length) return { idx: 0, card: undefined };
+    const found = this.reqId ? this.pending.findIndex((r) => r.id === this.reqId) : 0;
+    const idx = found >= 0 ? found : 0;
+    return { idx, card: this.pending[idx] };
+  }
+
+  stepRequest(delta: number, cx: ViewContext) {
+    if (this.pending.length < 2) return;
+    const { idx } = this.currentRequest();
+    const next = (idx + delta + this.pending.length) % this.pending.length;
+    this.reqId = this.pending[next]!.id;
+    setShared("speaker.activeReq", this.reqId);
+    cx.notify();
   }
 
   key(e: { key: string; keystroke: string }, cx: ViewContext) {
     if (e.key === "escape") {
-      if (this.view) {
-        this.view = undefined;
-        cx.notify();
-      } else closeOverlay(props().overlay);
+      closeOverlay(props().overlay);
       return;
     }
-    if (this.view || !this.h.is_focused() || e.keystroke !== e.key) return;
-    if (e.key === "n") {
-      this.view = "new";
-      cx.notify();
-    } else if (this.top && e.key === "r") this.review(cx, this.top);
+    if (this.mode !== "approve" || !this.h.is_focused() || e.keystroke !== e.key) return;
+    const { card } = this.currentRequest();
+    if (!card) return;
+    const dur = this.durPick[card.id] ?? card.duration ?? card.durations?.[0] ?? "1h";
+    if (e.key === "a") this.decide(cx, card, true, dur);
+    else if (e.key === "d") this.decide(cx, card, false, dur);
+    else if (e.key === "w") this.openWeb(cx, `?request=${card.id}#request-${card.id}`);
+    else if (e.key === "left") this.stepRequest(-1, cx);
+    else if (e.key === "right") this.stepRequest(1, cx);
   }
 
-  // The template's name; the short id tells open agents with equal names apart.
   nameOf(a: BottleAgent) {
     return this.agents.filter((x) => x.name === a.name).length > 1 ? `${a.name} (${a.id.slice(0, 6)})` : a.name;
   }
 
-  // "wants <first item> · 4m" while a request waits, else the state and the agent's age (bottle reports no last-activity time).
-  status(a: BottleAgent) {
-    const req = this.pending.find((r) => a.pendingRequests.some((p) => p.id === r.id));
-    return a.pendingRequests.length
-      ? `wants ${req?.items[0]?.item ?? "approval"}${req ? ` · ${since(req.createdAt)}` : ""}`
-      : `${a.state} · ${since(a.startedAt)}`;
+  healthSummary(t: Record<string, Color>) {
+    const ready = Boolean(settings()?.url);
+    const speakerOk = ready && Boolean(token) && !this.speakerErr;
+    const speakerColor = this.speakerErr ? t.blocked : speakerOk ? t.done : t.dim;
+    const speakerText = !ready ? "not configured" : !token ? "signed out" : this.speakerErr ? `unreachable (${this.speakerErr})` : "connected";
+
+    const vmOk = !this.bottleErr;
+    const vmColor = this.bottleErr ? t.blocked : this.bottleAt || this.bottleIdle ? t.done : t.dim;
+    const vmText = this.bottleErr
+      ? `unreachable (${this.bottleErr})`
+      : this.agents.length
+        ? `${this.agents.length} agent${this.agents.length === 1 ? "" : "s"}`
+        : this.bottleIdle
+          ? "idle"
+          : "ready";
+
+    const lm = this.localModel;
+    const lmLoading = Boolean(lm?.models.some((m) => m.status === "loading"));
+    const lmSpin = Boolean(lm?.inferencing || lmLoading);
+    const lmColor = !lm ? t.dim : !lm.up ? t.blocked : lmSpin ? t.working : lm.active ? t.done : t.dim;
+    const lmLabel = lm?.active ? shortModel(lm.active) : "LLM";
+    const lmState = !lm ? "not configured" : !lm.up ? "unreachable" : lmLoading ? "loading" : lm.inferencing ? "inferencing" : lm.active ? "idle" : "unloaded";
+
+    const tip = `Speaker: ${speakerText} · VM host: ${vmText}${lm ? ` · Inference: ${lmLabel} (${lmState})` : ""} — click for details`;
+    return { speakerColor, speakerText, vmOk, vmColor, vmText, lm, lmSpin, lmColor, lmLabel, lmState, tip };
   }
 
   render(cx: ViewContext) {
     const t = theme() as Record<string, Color>;
     const ready = Boolean(settings()?.url);
-    if (!this.inbox) return this.side(t, cx, ready);
-    const button = (id: string, label: string, primary: boolean, onClick?: (_e: unknown, cx: ViewContext) => void, hint?: string | false) =>
+    if (!this.popup) return this.renderSide(t, cx, ready);
+    return this.renderPopup(t, cx, ready);
+  }
+
+  renderPopup(t: Record<string, Color>, cx: ViewContext, ready: boolean) {
+    const btn = (
+      id: string,
+      label: string,
+      variant: "primary" | "default" | "ghost",
+      onClick?: (_e: unknown, cx: ViewContext) => void,
+      hint?: string | false,
+    ) =>
       Button.new(id)
         .flex()
         .items_center()
-        .gap(6)
+        .gap(5)
         .h(28)
-        .px(12)
-        .rounded(7)
+        .px(11)
+        .rounded(6)
         .border_1()
-        .border_color(primary ? t.solid : t.input)
-        .bg(primary ? t.solid : t.raised)
-        .text_color(primary ? t.solid_foreground : t.foreground)
+        .border_color(variant === "primary" ? t.solid : variant === "ghost" ? alpha(t.border, "00") : t.input)
+        .bg(variant === "primary" ? t.solid : variant === "ghost" ? alpha(t.background, "00") : t.raised)
+        .text_color(variant === "primary" ? t.solid_foreground : variant === "ghost" ? t.muted : t.foreground)
         .text_size(12)
+        .when(variant === "primary", (el) => el.font_semibold())
         .child(label)
         .when(Boolean(hint), (el) =>
           el.child(
             div()
               .opacity(0.55)
+              .text_size(11)
               .child(hint as string),
           ),
         )
         .disabled(!onClick)
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_mouse_down("left", stop)
         .when(Boolean(onClick), (el) =>
           el
             .cursor_pointer()
-            .hover((s) => s.opacity(0.88))
+            .hover((s) => (variant === "ghost" ? s.bg(t.hover).text_color(t.foreground) : s.opacity(0.88)))
             .on_click(onClick!),
         )
         .when(!onClick, (el) => el.opacity(0.45));
-    const web = (anchor: string) => (publicUrl ? (_e: unknown, cx: ViewContext) => cx.open_url(`${publicUrl!.replace(/\/$/, "")}/admin${anchor}`) : undefined);
-    const heading = (text: string | AnyElement) => div().pt(12).pb(2).text_size(11.5).font_medium().text_color(t.dim).child(text);
-    const note = (text: string, color = t.dim) => div().text_size(11.5).text_color(color).child(text);
-    const field = (state: ReturnType<typeof InputState.new>) => Input.new(state).h(34).px(10).rounded(8).border_1().border_color(t.input).bg(t.background);
-    const labeled = (label: string, input: AnyElement) => v_flex().gap(4).child(note(label, t.muted)).child(input);
-    const withButton = (state: ReturnType<typeof InputState.new>, ...btns: AnyElement[]) =>
-      h_flex()
-        .gap(8)
+
+    const iconBtn = (id: string, iconPath: string, title: string, onClick: (_e: unknown, cx: ViewContext) => void) =>
+      div()
+        .id(id)
+        .size(24)
+        .flex_none()
+        .flex()
         .items_center()
-        .child(div().flex_1().child(field(state)))
-        .children(btns);
-    // A row of choices, [value, label, usable?]; the chosen one is lit.
+        .justify_center()
+        .rounded(6)
+        .text_color(t.muted)
+        .cursor_pointer()
+        .tooltip(title)
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_mouse_down("left", stop)
+        .on_click(onClick)
+        .child(svg(iconPath).size(14));
+
+    const note = (text: string, color = t.dim) => div().text_size(11.5).text_color(color).child(text);
+    const field = (state: ReturnType<typeof InputState.new>) => Input.new(state).h(32).px(9).rounded(7).border_1().border_color(t.input).bg(t.surface);
+    const labeled = (label: string, hint: string | undefined, input: AnyElement) =>
+      v_flex()
+        .gap(4)
+        .child(
+          h_flex()
+            .gap(4)
+            .items_center()
+            .child(div().text_size(11.5).font_medium().text_color(t.muted).child(label))
+            .when(Boolean(hint), (el) => el.child(div().text_size(11).text_color(t.dim).child(hint!))),
+        )
+        .child(input);
+
     const chips = (id: string, items: [string, string, boolean?][], current: string | undefined, pick: (v: string, cx: ViewContext) => void) =>
       h_flex()
         .gap(5)
@@ -650,14 +887,15 @@ export default class Speaker extends View {
             const on = current === value;
             return div()
               .id(`${id}-${value}`)
-              .px(8)
-              .py(3)
+              .px(9)
+              .py(4)
               .rounded(6)
               .border_1()
               .border_color(on ? t.accent : t.border)
               .text_size(11.5)
               .bg(on ? t.selected : t.surface)
               .text_color(on ? t.foreground : t.muted)
+              .when(on, (el) => el.font_semibold())
               .when(usable, (el) =>
                 el
                   .cursor_pointer()
@@ -668,230 +906,10 @@ export default class Speaker extends View {
               .child(label);
           }),
         );
-    const disclosure = (key: string, title: string, body: () => AnyElement) => {
-      const on = this.shown.has(key);
-      return v_flex()
-        .gap(6)
-        .child(
-          heading(
-            h_flex()
-              .gap(4)
-              .items_center()
-              .child(svg(`mods/workspace-chrome/chevron-${on ? "down" : "right"}.svg`).size(11))
-              .child(title),
-          )
-            .id(`disc-${key}`)
-            .cursor_pointer()
-            .on_click((_e, cx) => toggle(this.shown, key, cx)),
-        )
-        .when(on, (el) => el.child(body()));
-    };
-    const trouble = (name: string, err: string | undefined, at: number | undefined) =>
-      err && note(`${name} unreachable${at ? `, stale (${ago(at)})` : ""}: ${err}`, t.blocked);
-    const nameOf = (a: BottleAgent) => this.nameOf(a);
-    const tplBadge = (tplId: string) =>
-      div()
-        .px(6)
-        .h(18)
-        .flex()
-        .items_center()
-        .rounded(5)
-        .border_1()
-        .border_color(t.border)
-        .bg(t.background)
-        .text_size(11)
-        .font_medium()
-        .text_color(t.muted)
-        .child(tplId);
-    const card = (r: PendingCard, first: boolean) =>
+
+    const frame = (title: string, rightHead: AnyElement[], body: AnyElement) =>
       v_flex()
-        .gap(6)
-        .p(11)
-        .rounded(9)
-        .border_1()
-        .border_color(this.highlight.has(r.id) ? t.accent : t.border)
-        .bg(t.surface)
-        .child(
-          h_flex()
-            .justify_between()
-            .items_center()
-            .child(div().truncate().font_semibold().child(r.who.label))
-            .child(div().text_color(t.dim).text_size(11.5).flex_none().child(ago(r.createdAt))),
-        )
-        .child(note(r.reason || "No reason given"))
-        .child(button(`review-${r.id}`, "Review in browser", true, (_e, cx) => this.review(cx, r), first && "r"));
-    const grantsOf = (subject?: string) => (subject ? this.grants.filter((g) => g.subject === subject) : []);
-    const agent = (a: BottleAgent) => {
-      const waits = a.pendingRequests.length > 0;
-      const mine = grantsOf(a.speakerAgentId);
-      const line = plain(a.title ?? a.summary ?? "");
-      const metaStatus = [this.status(a), mine.length && `${mine.length} accesses`].filter(Boolean).join(" · ");
-      return v_flex()
-        .gap(4)
-        .py(7)
-        .border_b(1)
-        .border_color(t.border)
-        .child(
-          h_flex()
-            .gap(8)
-            .items_center()
-            .child(
-              h_flex()
-                .flex_1()
-                .min_w(0)
-                .gap(6)
-                .items_center()
-                .child(div().truncate().font_semibold().child(nameOf(a)))
-                .when(Boolean(a.template), (el) => el.child(tplBadge(a.template!))),
-            )
-            .child(
-              div()
-                .id(`state-${a.id}`)
-                .flex_none()
-                .text_size(12)
-                .text_color(waits ? t.blocked : t.muted)
-                .cursor_pointer()
-                .on_click((_e, cx) => {
-                  this.highlight = new Set(a.pendingRequests.map((p) => p.id));
-                  cx.notify();
-                })
-                .child(metaStatus),
-            )
-            .child(button(`join-${a.id}`, "Join", false, (_e, cx) => this.openAgent(cx, a.id)))
-            .child(
-              button(`more-${a.id}`, "...", false, (_e, cx) => {
-                this.menu = this.menu === a.id ? undefined : a.id;
-                this.confirm = undefined;
-                cx.notify();
-              }),
-            ),
-        )
-        .when(Boolean(line), (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(line.slice(0, 120))))
-        .when(Boolean(a.speakerAgentId), (el) => el.child(button(`browser-${a.id}`, "Open in browser", false, web(`#agent-${a.speakerAgentId}`))))
-        .when(this.menu === a.id, (el) =>
-          el.child(
-            v_flex()
-              .gap(4)
-              .p(8)
-              .rounded(7)
-              .bg(t.surface)
-              .child(
-                h_flex()
-                  .gap(6)
-                  .flex_wrap()
-                  .child(
-                    this.confirm === a.id
-                      ? h_flex()
-                          .gap(4)
-                          .child(
-                            button(`stop-${a.id}`, "Close and archive", false, (_e, cx) => {
-                              this.confirm = this.menu = undefined;
-                              this.act(cx, () => must("bottle", ["stop", a.id], machine()));
-                            }),
-                          )
-                          .child(
-                            button(`keep-${a.id}`, "Keep", false, (_e, cx) => {
-                              this.confirm = undefined;
-                              cx.notify();
-                            }),
-                          )
-                      : button(`ask-${a.id}`, "Stop and archive", false, (_e, cx) => {
-                          this.confirm = a.id;
-                          cx.notify();
-                        }),
-                  )
-                  .when(Boolean(a.speakerAgentId), (el) =>
-                    el
-                      .child(button(`web-${a.id}`, "Open in web", false, web(`#agent-${a.speakerAgentId}`)))
-                      .when(mine.length > 0, (el) => el.child(button(`ra-${a.id}`, "Revoke all (web)", false, web(`#agent-${a.speakerAgentId}`)))),
-                  ),
-              )
-              .child(note(`${a.model.split("/").pop()} · started ${ago(a.startedAt)}`))
-              .when(Boolean(a.launchGrants?.length), (el) => el.child(note(`given at launch: ${a.launchGrants!.join(", ")}`))),
-          ),
-        );
-    };
-    const dismissed = dismissedIds();
-    const dismissFailure = (id: string, cx: ViewContext) => {
-      setShared("speaker.dismissedFailures", [...dismissedIds(), id].slice(-50));
-      cx.notify();
-    };
-    const failures = this.finished.filter((a) => a.state === "failed-archive" && !dismissed.has(a.id));
-    const failureRow = (a: BottleAgent) =>
-      h_flex()
-        .gap(8)
-        .px(10)
-        .py(7)
-        .rounded(8)
-        .border_1()
-        .border_color(t.border)
-        .bg(t.surface)
-        .items_center()
-        .child(
-          v_flex()
-            .flex_1()
-            .min_w(0)
-            .gap(1)
-            .child(
-              div()
-                .truncate()
-                .text_size(12)
-                .font_medium()
-                .text_color(t.blocked)
-                .child(`Archive failed · ${nameOf(a)}`),
-            )
-            .child(note([shortModel(a.model), a.closedAt && ago(a.closedAt)].filter(Boolean).join(" · "))),
-        )
-        .child(button(`fa-open-${a.id}`, "Open", false, () => this.openArchive(a)))
-        .child(button(`fa-dim-${a.id}`, "Dismiss", false, (_e, cx) => dismissFailure(a.id, cx)));
-    const finishedRow = (a: BottleAgent) =>
-      h_flex()
-        .gap(8)
-        .items_center()
-        .py(6)
-        .border_b(1)
-        .border_color(t.border)
-        .child(
-          v_flex()
-            .flex_1()
-            .min_w(0)
-            .gap(2)
-            .child(div().truncate().font_medium().child(nameOf(a)))
-            .child(
-              h_flex()
-                .gap(6)
-                .items_center()
-                .min_w(0)
-                .child(div().truncate().text_size(11.5).text_color(t.dim).child(shortModel(a.model)))
-                .child(
-                  div()
-                    .flex_none()
-                    .text_size(11.5)
-                    .text_color(a.state === "archived" ? t.muted : t.blocked)
-                    .child(a.state === "archived" ? "Archived" : "Archive failed"),
-                )
-                .when(Boolean(a.closedAt), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(ago(a.closedAt!)))),
-            ),
-        )
-        .child(button(`oa-${a.id}`, "Open", false, () => this.openArchive(a)));
-    const editConnections = () =>
-      v_flex()
-        .gap(8)
-        .child(labeled("Speaker URL", field(this.urlInput)))
-        .child(labeled("Bottle machine", field(this.machineInput)))
-        .child(labeled("Bottle URL (optional)", field(this.bottleInput)))
-        .child(
-          h_flex()
-            .gap(8)
-            .pt(2)
-            .child(button("save", "Save", true, (_e, cx) => this.save(cx)))
-            .child(note("Changing Speaker URL signs out.")),
-        );
-    // The header is the drag area of the window: its buttons and the body stop the press.
-    const stop = (_e: unknown, cx: ViewContext) => cx.stop_propagation();
-    const frame = (title: string, btns: AnyElement[], body: AnyElement) =>
-      v_flex()
-        .id("inbox")
+        .id("popup")
         .size_full()
         .bg(t.popover)
         .text_color(t.foreground)
@@ -900,48 +918,216 @@ export default class Speaker extends View {
         .on_key_down((e, cx) => this.key(e, cx))
         .child(
           h_flex()
-            .h(44)
+            .h(42)
             .flex_none()
-            .px(16)
+            .px(14)
             .justify_between()
             .items_center()
+            .bg(t.chrome)
             .border_b(1)
             .border_color(t.border)
-            .child(div().text_size(15).font_semibold().child(title))
+            .child(div().text_size(14).font_semibold().child(title))
             .child(
               h_flex()
-                .gap(6)
+                .gap(4)
                 .items_center()
-                .children(btns)
-                .child(
-                  div()
-                    .id("close")
-                    .size(26)
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(7)
-                    .text_color(t.dim)
-                    .cursor_pointer()
-                    .tooltip("Close (Esc)")
-                    .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                    .on_mouse_down("left", stop)
-                    .on_click(() => closeOverlay(props().overlay))
-                    .child(svg("mods/workspace-chrome/x.svg").size(15)),
-                ),
+                .children(rightHead)
+                .child(iconBtn("close", "mods/workspace-chrome/x.svg", "Close (Esc)", () => closeOverlay(props().overlay))),
             ),
         )
-        .child(body.flex_1().min_h(0).on_mouse_down("left", stop));
-    const shell = () =>
-      v_flex()
-        .id("inbox-body")
-        .p(16)
-        .gap(8)
-        .overflow_y_scrollbar()
-        .when(Boolean(this.error), (el) => el.child(note(this.error!, t.blocked)));
+        .child(
+          v_flex()
+            .id("popup-body")
+            .flex_1()
+            .min_h(0)
+            .p(14)
+            .gap(11)
+            .overflow_y_scrollbar()
+            .on_mouse_down("left", stop)
+            .when(Boolean(this.error), (el) => el.child(note(this.error!, t.blocked)))
+            .child(body),
+        );
 
-    if (this.view === "new") {
+    if (this.mode === "approve") {
+      const { idx, card } = this.currentRequest();
+      if (!card) {
+        return frame(
+          "Access request",
+          [],
+          v_flex()
+            .gap(10)
+            .child(note(this.speakerAt ? "No pending access requests." : "Loading pending requests…", t.muted))
+            .child(
+              h_flex()
+                .justify_end()
+                .child(btn("done", "Close", "default", () => closeOverlay(props().overlay))),
+            ),
+        );
+      }
+      const durations = card.durations?.length ? card.durations : ["30m", "1h", "2h", "1d"];
+      const dur = this.durPick[card.id] ?? card.duration ?? durations[0]!;
+      const rows = groupRequestItems(card.items);
+      const matched = this.agents.find((a) => a.speakerAgentId === card.subject || a.pendingRequests.some((p) => p.id === card.id));
+      const identity = [
+        card.who.source,
+        card.who.agent ? `${card.who.agent}${card.who.via ? ` [${card.who.via}]` : ""}` : card.who.via,
+        matched ? shortModel(matched.model) : undefined,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const held = card.subject ? this.grants.filter((g) => g.subject === card.subject) : [];
+      const heldSummary = held
+        .slice(0, 2)
+        .map((g) => [g.label || g.item, g.scopeLabel, g.readOnly ? "Read only" : undefined, until(g.expiresAt)].filter(Boolean).join(" · "))
+        .join("; ");
+      const reminder =
+        card.items.find((i) => i.warning)?.warning ||
+        card.items.find((i) => i.risk)?.risk ||
+        (card.items.some((i) => i.kind === "browser") ? "Signed-in browser access" : undefined);
+
+      const pager =
+        this.pending.length > 1
+          ? [
+              div()
+                .text_size(11.5)
+                .text_color(t.muted)
+                .mr(4)
+                .child(`${idx + 1} of ${this.pending.length}`),
+              iconBtn("prev-req", "mods/workspace-chrome/chevron-left.svg", "Previous (←)", (_e, cx) => this.stepRequest(-1, cx)),
+              iconBtn("next-req", "mods/workspace-chrome/chevron-right.svg", "Next (→)", (_e, cx) => this.stepRequest(1, cx)),
+            ]
+          : [];
+
+      const badgeColors = (tier: GroupedRow["tier"]) =>
+        tier === "sensitive"
+          ? { bg: alpha(t.blocked, "22"), fg: t.blocked }
+          : tier === "notable"
+            ? { bg: t.selected, fg: t.accent }
+            : { bg: alpha(t.working, "22"), fg: t.working };
+
+      return frame(
+        "Access request",
+        pager,
+        v_flex()
+          .gap(11)
+          .child(
+            v_flex()
+              .gap(2)
+              .child(
+                h_flex()
+                  .justify_between()
+                  .items_baseline()
+                  .gap(8)
+                  .child(div().text_size(17).font_semibold().truncate().child(card.who.label))
+                  .child(div().text_size(12).text_color(t.dim).flex_none().child(ago(card.createdAt))),
+              )
+              .when(Boolean(identity), (el) => el.child(div().text_size(12).text_color(t.muted).truncate().child(identity))),
+          )
+          .child(
+            div()
+              .text_size(13)
+              .text_color(card.reason ? t.foreground : t.dim)
+              .child(card.reason ? `“${card.reason}”` : "No reason given"),
+          )
+          .when(held.length > 0, (el) =>
+            el.child(
+              h_flex()
+                .gap(4)
+                .text_size(12)
+                .text_color(t.muted)
+                .child(div().font_semibold().text_color(t.foreground).child("Current"))
+                .child(
+                  div()
+                    .truncate()
+                    .child(`· ${heldSummary}${held.length > 2 ? ` +${held.length - 2}` : ""}`),
+                ),
+            ),
+          )
+          .child(
+            v_flex()
+              .border_t(1)
+              .border_b(1)
+              .border_color(t.border)
+              .children(
+                rows.map((row, i) => {
+                  const c = badgeColors(row.tier);
+                  return h_flex()
+                    .gap(9)
+                    .py(7)
+                    .items_center()
+                    .when(i > 0, (el) => el.border_t(1).border_color(t.border))
+                    .child(div().size(24).flex_none().flex().items_center().justify_center().rounded(7).bg(c.bg).text_color(c.fg).child(svg(row.icon).size(14)))
+                    .child(div().w(108).flex_none().truncate().font_semibold().text_size(12.5).child(row.res))
+                    .child(div().w(74).flex_none().truncate().text_size(12).text_color(t.foreground).child(row.op))
+                    .child(
+                      div()
+                        .flex_1()
+                        .min_w(0)
+                        .truncate()
+                        .text_size(12)
+                        .text_color(row.any ? t.blocked : t.muted)
+                        .when(row.any, (el) => el.font_semibold())
+                        .child(row.scope),
+                    );
+                }),
+              ),
+          )
+          .when(Boolean(reminder), (el) =>
+            el.child(
+              div().px(10).py(6).rounded(4).border_l(2).border_color(t.blocked).bg(alpha(t.blocked, "1c")).text_size(12).text_color(t.blocked).child(reminder!),
+            ),
+          )
+          .child(
+            h_flex()
+              .gap(6)
+              .items_center()
+              .flex_wrap()
+              .child(
+                h_flex()
+                  .gap(3)
+                  .children(
+                    durations.map((d) => {
+                      const on = dur === d;
+                      return div()
+                        .id(`dur-${card.id}-${d}`)
+                        .px(8)
+                        .py(4)
+                        .rounded(5)
+                        .border_1()
+                        .border_color(on ? t.accent : t.border)
+                        .bg(on ? t.selected : t.surface)
+                        .text_color(on ? t.foreground : t.muted)
+                        .text_size(11.5)
+                        .when(on, (el) => el.font_semibold())
+                        .cursor_pointer()
+                        .hover((s) => s.bg(t.hover))
+                        .on_click((_e, cx) => {
+                          this.durPick[card.id] = d;
+                          cx.notify();
+                        })
+                        .child(d);
+                    }),
+                  ),
+              )
+              .child(div().flex_1())
+              .when(Boolean(publicUrl || settings()?.url), (el) =>
+                el.child(btn("req-web", "Web", "ghost", (_e, cx) => this.openWeb(cx, `?request=${card.id}#request-${card.id}`), "w")),
+              )
+              .child(btn("req-deny", "Deny", "default", this.deciding ? undefined : (_e, cx) => this.decide(cx, card, false, dur), "d"))
+              .child(
+                btn(
+                  "req-allow",
+                  dur === "permanent" ? "Allow permanently" : `Allow for ${dur}`,
+                  "primary",
+                  this.deciding ? undefined : (_e, cx) => this.decide(cx, card, true, dur),
+                  "a",
+                ),
+              ),
+          ),
+      );
+    }
+
+    if (this.mode === "new") {
       const tpl = this.templates.find((x) => x.id === this.tpl) ?? this.templates[0];
       const alias = (m: BottleModel) => m.alias ?? m.id;
       const lockedLocal = this.localModel?.lockReason && this.localModel.active ? `local/${this.localModel.active}` : undefined;
@@ -956,324 +1142,552 @@ export default class Speaker extends View {
         endpointModels.find(allowed) ??
         endpointModels[0];
       const go = tpl && model && allowed(model) ? (_e: unknown, cx: ViewContext) => this.start(cx, tpl.id, alias(model)) : undefined;
-      const back = (_e: unknown, cx: ViewContext) => {
-        this.view = undefined;
-        cx.notify();
-      };
+      const localBusy = Boolean(this.localModel?.inferencing || this.localModel?.lockReason);
+
       return frame(
-        `New agent${machine() ? ` · ${machine()}` : ""}`,
-        [button("back", "Back", false, back)],
-        shell()
+        `New bottle agent${machine() ? ` · ${machine()}` : ""}`,
+        [],
+        v_flex()
+          .gap(11)
+          .when(this.loadingTemplates && !this.templates.length, (el) =>
+            el.child(
+              h_flex()
+                .gap(6)
+                .items_center()
+                .text_color(t.muted)
+                .child(svg("mods/workspace-chrome/spinner.svg").size(12).spin(900).text_color(t.working))
+                .child("Loading templates…"),
+            ),
+          )
           .when(Boolean(this.startNote), (el) =>
-            el.child(note(this.startNote!, t.blocked)).child(
-              h_flex().child(
-                button("retry", "Retry", false, (_e, cx) => {
-                  this.loadTemplates(cx);
-                  cx.notify();
-                }),
-              ),
-            ),
+            el.child(note(this.startNote!, t.blocked)).child(h_flex().child(btn("retry", "Retry", "default", (_e, cx) => this.loadTemplates(cx)))),
           )
-          .child(
-            labeled(
-              "Template",
-              chips(
-                "tpl",
-                this.templates.map((x) => [x.id, x.id]),
-                tpl?.id,
-                (id, cx) => {
-                  this.tpl = id;
-                  this.endpoint = undefined;
-                  this.model = undefined;
-                  cx.notify();
-                },
-              ),
-            ),
-          )
-          .when(Boolean(tpl), (el) =>
-            el.child(note(tpl!.label, t.muted)).when(Boolean(tpl!.extensions?.length), (el) => el.child(note(`Extensions: ${tpl!.extensions!.join(", ")}`))),
-          )
-          .when(endpoints.length > 1, (el) =>
-            el.child(
-              labeled(
-                "Endpoint",
-                chips(
-                  "ep",
-                  endpoints.map((ep) => {
-                    const list = this.models.filter((m) => endpointOf(m.id) === ep);
-                    const up = list.some((m) => m.up);
-                    const lbl = !up ? `${ep} · down` : ep === "local" && lockedLocal ? `${ep} · ${this.localModel?.active}` : ep;
-                    return [ep, lbl, true];
-                  }),
-                  endpoint,
-                  (ep, cx) => {
-                    this.endpoint = ep;
-                    const list = this.models.filter((m) => endpointOf(m.id) === ep);
-                    const pick =
-                      list.find((m) => lockedLocal && m.id === lockedLocal) ??
-                      list.find((m) => alias(m) === tpl?.model && allowed(m)) ??
-                      list.find(allowed) ??
-                      list[0];
-                    this.model = pick ? alias(pick) : undefined;
-                    cx.notify();
-                  },
+          .when(this.templates.length > 0, (el) =>
+            el
+              .child(
+                v_flex()
+                  .gap(4)
+                  .child(
+                    labeled(
+                      "Template",
+                      undefined,
+                      chips(
+                        "tpl",
+                        this.templates.map((x) => [x.id, x.id]),
+                        tpl?.id,
+                        (id, cx) => {
+                          this.tpl = id;
+                          this.endpoint = undefined;
+                          this.model = undefined;
+                          cx.notify();
+                        },
+                      ),
+                    ),
+                  )
+                  .when(Boolean(tpl), (box) =>
+                    box
+                      .child(note(tpl!.label, t.dim))
+                      .when(Boolean(tpl!.extensions?.length), (b) => b.child(note(`Extensions: ${tpl!.extensions!.join(", ")}`, t.dim))),
+                  ),
+              )
+              .when(endpoints.length > 1, (box) =>
+                box.child(
+                  labeled(
+                    "Endpoint",
+                    undefined,
+                    chips(
+                      "ep",
+                      endpoints.map((ep) => {
+                        const list = this.models.filter((m) => endpointOf(m.id) === ep);
+                        const up = list.some((m) => m.up);
+                        const lbl = !up ? `${ep} · down` : ep === "local" && lockedLocal ? `${ep} · ${this.localModel?.active}` : ep;
+                        return [ep, lbl, true];
+                      }),
+                      endpoint,
+                      (ep, cx) => {
+                        this.endpoint = ep;
+                        const list = this.models.filter((m) => endpointOf(m.id) === ep);
+                        const pick =
+                          list.find((m) => lockedLocal && m.id === lockedLocal) ??
+                          list.find((m) => alias(m) === tpl?.model && allowed(m)) ??
+                          list.find(allowed) ??
+                          list[0];
+                        this.model = pick ? alias(pick) : undefined;
+                        cx.notify();
+                      },
+                    ),
+                  ),
                 ),
+              )
+              .child(
+                v_flex()
+                  .gap(4)
+                  .child(
+                    labeled(
+                      "Model",
+                      localBusy ? "· local server busy" : undefined,
+                      chips(
+                        "mdl",
+                        endpointModels.map((m) => {
+                          const ok = allowed(m);
+                          const short = m.alias ?? shortModel(m.id);
+                          const lbl = !m.up ? `${short} · down` : !ok ? `${short} · locked` : short;
+                          return [alias(m), lbl, ok];
+                        }),
+                        model && alias(model),
+                        (m, cx) => {
+                          this.model = m;
+                          cx.notify();
+                        },
+                      ),
+                    ),
+                  )
+                  .when(Boolean(model), (box) =>
+                    box.child(
+                      note(
+                        `${model!.label}${!model!.up ? " · server down" : !allowed(model!) ? ` · locked to ${this.localModel?.active} (${this.localModel?.lockReason})` : ""}`,
+                        allowed(model!) ? t.dim : t.blocked,
+                      ),
+                    ),
+                  ),
               ),
-            ),
           )
-          .child(
-            labeled(
-              "Model",
-              chips(
-                "mdl",
-                endpointModels.map((m) => {
-                  const ok = allowed(m);
-                  const short = m.alias ?? shortModel(m.id);
-                  const lbl = !m.up ? `${short} · down` : !ok ? `${short} · locked` : short;
-                  return [alias(m), lbl, ok];
-                }),
-                model && alias(model),
-                (m, cx) => {
-                  this.model = m;
-                  cx.notify();
-                },
-              ),
-            ),
-          )
-          .when(Boolean(model), (el) =>
-            el.child(
-              note(
-                `${model!.label}${!model!.up ? " · server down" : !allowed(model!) ? ` · locked to ${this.localModel?.active} (${this.localModel?.lockReason})` : ""}`,
-                allowed(model!) ? t.dim : t.blocked,
-              ),
-            ),
-          )
-          .child(labeled("Task", Textarea.new(this.prompt).h(70).px(10).rounded(8).border_1().border_color(t.input).bg(t.background)))
-          .child(labeled("Extra folders", field(this.folders)))
-          .child(note("Optional speaker shares (read-only unless :rw)."))
+          .child(labeled("Task", undefined, Textarea.new(this.prompt).h(70).px(9).rounded(7).border_1().border_color(t.input).bg(t.surface)))
+          .child(labeled("Extra folders", "(optional, read-only unless :rw)", field(this.folders)))
           .child(
             h_flex()
-              .pt(6)
-              .child(button("start", this.launching ? "Starting…" : "Start agent", true, this.launching ? undefined : go)),
+              .justify_end()
+              .gap(8)
+              .pt(2)
+              .child(btn("cancel-new", "Cancel", "default", () => closeOverlay(props().overlay)))
+              .child(btn("start", this.launching ? "Starting…" : "Start agent", "primary", this.launching ? undefined : go)),
           ),
       );
     }
 
-    const pending = [...this.pending].sort((a, b) => Number(this.highlight.has(b.id)) - Number(this.highlight.has(a.id)));
-    this.top = token ? pending[0] : undefined;
-    const attention = token ? pending.length + failures.length : 0;
+    // mode === "config"
+    const health = this.healthSummary(t);
     const signedOut = ready && !token;
+    const healthRow = (dotColor: Color, spin: boolean, title: string, detail: string) =>
+      h_flex()
+        .gap(6)
+        .items_center()
+        .text_size(12)
+        .text_color(t.muted)
+        .child(spin ? svg("mods/workspace-chrome/spinner.svg").size(10).spin(900).text_color(dotColor) : div().size(7).rounded(99).bg(dotColor).flex_none())
+        .child(div().font_semibold().text_color(t.foreground).child(title))
+        .child(div().truncate().child(`· ${detail}`));
+
     return frame(
-      "Bottled agents",
-      [
-        button("new", "New agent", true, (_e, cx) => {
-          this.view = "new";
-          cx.notify();
-        }),
-        ...(publicUrl ? [button("web", "Web", false, web(""))] : []),
-      ],
-      shell()
-        .children(
-          [trouble("Speaker", token ? this.speakerErr : undefined, this.speakerAt), trouble("Bottle", this.bottleErr, this.bottleAt)].filter(
-            Boolean,
-          ) as AnyElement[],
-        )
-        .when(Boolean(this.note), (el) => el.child(note(this.note!, t.muted)))
-        .when(signedOut, (el) =>
-          el.child(heading("Sign in to see requests")).child(
-            withButton(
-              this.password,
-              button("reveal", this.revealed ? "Hide" : "Show", false, (_e, cx) => {
-                this.reveal(!this.revealed);
-                cx.notify();
-              }),
-              button("signin", this.signingIn ? "Signing in…" : "Sign in", true, this.signingIn ? undefined : (_e, cx) => this.signIn(cx)),
-            ),
-          ),
-        )
-        .when(Boolean(token) && (attention > 0 || (!this.agents.length && !this.localModel)), (el) =>
-          el
-            .child(attention ? heading(`Needs attention (${attention})`) : note("Nothing needs attention."))
-            .children(pending.map((r, i) => card(r, i === 0)))
-            .children(failures.map(failureRow)),
-        )
-        .when(ready && this.agents.length > 0, (el) => el.child(heading(`Current agents (${this.agents.length})`)).children(this.agents.map(agent)))
-        .when(ready && Boolean(this.localModel), (el) => {
-          const lm = this.localModel!;
-          const loading = lm.models.some((m) => m.status === "loading");
-          const active = Boolean(lm.inferencing || loading);
-          const color = !lm.up ? t.blocked : active ? t.working : lm.active ? t.done : t.dim;
-          const stateText = !lm.up ? "Model server unavailable" : loading ? "loading" : lm.inferencing ? "inferencing" : lm.active ? "idle" : "no model";
-          const serverRow = h_flex()
-            .gap(8)
+      "Speaker connections",
+      [],
+      v_flex()
+        .gap(11)
+        .child(
+          v_flex()
+            .gap(5)
             .px(10)
-            .py(7)
-            .rounded(8)
+            .py(8)
+            .rounded(7)
             .border_1()
             .border_color(t.border)
             .bg(t.surface)
-            .items_center()
-            .child(
-              h_flex()
-                .gap(6)
-                .items_center()
-                .flex_1()
-                .min_w(0)
-                .child(svg("mods/workspace-chrome/server.svg").size(13).text_color(t.muted).flex_none())
-                .child(
-                  div()
-                    .truncate()
-                    .text_size(12)
-                    .font_medium()
-                    .child(lm.upstream ?? "local"),
+            .child(healthRow(health.speakerColor, false, "Speaker", health.speakerText))
+            .child(healthRow(health.vmColor, false, machine() ? `VM host · ${machine()}` : "VM host", health.vmText))
+            .when(Boolean(health.lm), (el) =>
+              el.child(
+                healthRow(
+                  health.lmColor,
+                  health.lmSpin,
+                  health.lm!.upstream ? `Inference · ${health.lm!.upstream}` : "Inference",
+                  `${health.lmLabel} (${health.lmState})`,
                 ),
+              ),
             )
-            .child(
+            .when(Boolean(health.lm?.lockReason), (el) => el.child(note(`Locked · ${health.lm!.lockReason}`, t.dim))),
+        )
+        .when(signedOut, (el) =>
+          el.child(
+            labeled(
+              "Sign in",
+              undefined,
               h_flex()
                 .gap(6)
                 .items_center()
-                .flex_none()
-                .when(Boolean(lm.active), (box) => box.child(div().text_size(11.5).text_color(t.foreground).child(lm.active!)))
-                .child(active ? svg("mods/workspace-chrome/spinner.svg").size(11).spin(900).text_color(color) : div().size(7).rounded(99).bg(color))
+                .child(div().flex_1().child(field(this.password)))
                 .child(
-                  div()
-                    .text_size(11.5)
-                    .text_color(active || !lm.up ? color : t.muted)
-                    .child(stateText),
-                ),
-            );
-          return el
-            .child(heading("Local servers"))
-            .child(serverRow)
-            .when(Boolean(lm.lockReason), (box) => box.child(note(`Locked · ${lm.lockReason}`, t.dim)));
-        })
-        .when(ready && this.finished.length > 0, (el) =>
-          el.child(disclosure("finished", `Recently finished (${this.finished.length})`, () => v_flex().children(this.finished.map(finishedRow)))),
+                  btn("reveal", this.revealed ? "Hide" : "Show", "default", (_e, cx) => {
+                    this.reveal(!this.revealed);
+                    cx.notify();
+                  }),
+                )
+                .child(btn("signin", this.signingIn ? "Signing in…" : "Sign in", "primary", this.signingIn ? undefined : (_e, cx) => this.signIn(cx))),
+            ),
+          ),
         )
-        .child(disclosure("conn", "Connections", editConnections)),
+        .child(labeled("Speaker URL", undefined, field(this.urlInput)))
+        .child(labeled("Bottle machine", "(from hc machine ls; empty = local)", field(this.machineInput)))
+        .child(labeled("Bottle URL", "(optional override)", field(this.bottleInput)))
+        .child(
+          h_flex()
+            .justify_end()
+            .gap(8)
+            .pt(2)
+            .child(btn("cancel-cfg", "Cancel", "default", () => closeOverlay(props().overlay)))
+            .child(btn("save", "Save", "primary", (_e, cx) => this.save(cx))),
+        ),
     );
   }
 
-  // The docked section, styled like sheet-side's Agents list: a heading with the waiting count, one row per bottle agent.
-  side(t: Record<string, Color>, cx: ViewContext, ready: boolean) {
+  renderSide(t: Record<string, Color>, cx: ViewContext, ready: boolean) {
     const on = Boolean(this.active());
-    if (on && !this.wasActive) this.refresh(cx); // Herdr shown again or the inbox closed
+    const rev = (shared("speaker.rev") as number | undefined) ?? 0;
+    if ((on && !this.wasActive) || rev !== this.lastRev) {
+      this.lastRev = rev;
+      this.refresh(cx);
+    }
     this.wasActive = on;
+
     const waiting = token ? this.pending.length : 0;
     if (waiting !== this.badge) setBadge?.(waiting ? String(waiting) : null);
     this.badge = waiting;
-    const notice = !ready ? "Set up Speaker" : !token ? "Sign in to see approvals" : this.speakerErr && "Speaker unreachable";
-    const empty = this.bottleErr ? "bottle unreachable" : this.bottleIdle ? "bottle idle" : this.bottleAt && !this.agents.length && "No bottle agents";
-    const open = () => openInbox({});
+
+    const activeReq = shared("speaker.activeReq") as string | null | undefined;
+    const toastMsg = (shared("speaker.toast") as string | undefined) || this.sidebarMsg;
+    const liveTerms = terminals();
+    const attachedTerm = (id: string) => liveTerms.find((term) => term.name === `pi-${id}`);
+    const notice = !ready ? "Set up Speaker" : !token ? "Sign in to Speaker" : this.speakerErr ? "Speaker unreachable" : undefined;
+    const health = this.healthSummary(t);
+
+    const iconBtn = (id: string, content: AnyElement | string, title: string, onClick: (_e: unknown, cx: ViewContext) => void, size = 22) =>
+      div()
+        .id(id)
+        .size(size)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(6)
+        .text_color(t.muted)
+        .cursor_pointer()
+        .tooltip(title)
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_mouse_down("left", stop)
+        .on_click(onClick)
+        .child(content);
+
+    const smBtn = (id: string, label: string, variant: "primary" | "danger" | "ghost", onClick: (_e: unknown, cx: ViewContext) => void) =>
+      Button.new(id)
+        .flex()
+        .items_center()
+        .h(22)
+        .px(8)
+        .rounded(5)
+        .border_1()
+        .border_color(variant === "primary" ? t.solid : variant === "danger" ? alpha(t.blocked, "66") : alpha(t.border, "00"))
+        .bg(variant === "primary" ? t.solid : alpha(t.background, "00"))
+        .text_color(variant === "primary" ? t.solid_foreground : variant === "danger" ? t.blocked : t.muted)
+        .text_size(11)
+        .cursor_pointer()
+        .hover((s) => (variant === "ghost" ? s.bg(t.hover).text_color(t.foreground) : s.opacity(0.88)))
+        .on_mouse_down("left", stop)
+        .on_click(onClick)
+        .child(label);
+
     return v_flex()
       .size_full()
       .min_h(0)
-      .text_size(13)
+      .text_size(12.5)
       .child(
+        // Sidebar header
         h_flex()
-          .id("speaker-head")
           .h(30)
           .flex_none()
           .mx(8)
           .mt(6)
-          .px(8)
-          .gap(6)
+          .px(4)
+          .gap(4)
           .items_center()
           .justify_between()
-          .cursor_pointer()
-          .text_size(11.5)
-          .font_medium()
-          .text_color(t.dim)
-          .hover((s) => s.text_color(t.foreground))
-          .on_click(open)
           .child(
             h_flex()
-              .gap(6)
+              .gap(5)
               .items_center()
-              .child("Bottled agents")
-              .when(waiting > 0, (el) => el.child(div().text_color(t.blocked).child(`${waiting} waiting`))),
+              .child(svg("mods/speaker/key-round.svg").size(13).text_color(t.accent).flex_none())
+              .child(div().text_size(11.5).font_semibold().text_color(t.muted).child("SPEAKER"))
+              .when(Boolean(publicUrl || settings()?.url), (el) =>
+                el.child(iconBtn("side-web", div().text_size(11.5).child("↗"), "Open Speaker web", (_e, cx) => this.openWeb(cx), 18)),
+              )
+              .when(waiting > 0, (el) =>
+                el.child(
+                  div()
+                    .px(6)
+                    .py(1)
+                    .rounded(99)
+                    .border_1()
+                    .border_color(alpha(t.blocked, "66"))
+                    .bg(alpha(t.blocked, "20"))
+                    .text_size(11)
+                    .font_semibold()
+                    .text_color(t.blocked)
+                    .child(String(waiting)),
+                ),
+              ),
           )
-          .when(ready, (el) =>
-            el.child(
-              h_flex()
-                .id("speaker-new")
-                .size(26)
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .rounded(7)
-                .tooltip("New agent")
-                .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .on_click(() => openInbox({ view: "new" }))
-                .child(svg("mods/workspace-chrome/plus.svg").size(15)),
-            ),
+          .child(
+            h_flex()
+              .gap(2)
+              .items_center()
+              .child(iconBtn("side-new", svg("mods/workspace-chrome/plus.svg").size(14), "New bottle agent", () => openPopup("new")))
+              .child(iconBtn("side-cfg", svg("mods/workspace-chrome/settings.svg").size(13), "Connections & sign-in", () => openPopup("config"))),
           ),
       )
       .child(
+        // Scrollable waiting cards + running bottle agents
         v_flex()
-          .id("speaker-agents")
+          .id("speaker-list")
           .flex_1()
           .min_h(0)
           .px(8)
+          .gap(2)
           .overflow_y_scrollbar()
           .mode("hover")
-          .children(
-            this.agents.map((a) => {
-              const waits = a.pendingRequests.length > 0;
-              return h_flex()
-                .id(`speaker-${a.id}`)
-                .h(30)
-                .px(8)
-                .gap(7)
-                .rounded(7)
-                .flex_none()
-                .items_center()
-                .cursor_pointer()
-                .hover((s) => s.bg(t.hover))
-                .on_click(open)
-                .child(div().flex_1().min_w(0).truncate().child(this.nameOf(a)))
-                .child(
-                  div()
-                    .max_w(130)
-                    .truncate()
-                    .text_size(11.5)
-                    .text_color(waits ? t.blocked : t.dim)
-                    .child(this.status(a)),
-                );
-            }),
-          )
-          .when(Boolean(notice), (el) =>
-            el.child(
-              h_flex()
-                .id("speaker-notice")
-                .h(30)
-                .px(8)
-                .gap(4)
-                .flex_none()
-                .items_center()
-                .rounded(7)
-                .cursor_pointer()
-                .text_color(t.blocked)
-                .hover((s) => s.bg(t.hover))
-                .on_click(open)
-                .child(
-                  div()
-                    .flex_1()
-                    .min_w(0)
-                    .truncate()
-                    .child(notice as string),
-                )
-                .child(svg("mods/workspace-chrome/chevron-right.svg").size(11)),
+          .when(token !== undefined && this.pending.length > 0, (el) =>
+            el.children(
+              this.pending.map((r) => {
+                const isActive = activeReq === r.id;
+                return h_flex()
+                  .id(`wait-${r.id}`)
+                  .my(2)
+                  .rounded(8)
+                  .overflow_hidden()
+                  .border_1()
+                  .border_color(isActive ? t.accent : alpha(t.blocked, "55"))
+                  .bg(alpha(t.blocked, "1c"))
+                  .cursor_pointer()
+                  .hover((s) => s.bg(alpha(t.blocked, "29")))
+                  .on_click(() => openPopup("approve", { reqId: r.id }))
+                  .child(div().w(3).flex_none().bg(t.blocked))
+                  .child(
+                    v_flex()
+                      .flex_1()
+                      .min_w(0)
+                      .px(8)
+                      .py(6)
+                      .gap(2)
+                      .child(
+                        h_flex()
+                          .justify_between()
+                          .items_center()
+                          .gap(6)
+                          .child(div().flex_1().min_w(0).truncate().font_semibold().text_size(12.5).text_color(t.foreground).child(r.who.label))
+                          .child(
+                            div()
+                              .flex_none()
+                              .text_size(11)
+                              .font_semibold()
+                              .text_color(t.blocked)
+                              .child(`${since(r.createdAt)} ›`),
+                          ),
+                      )
+                      .child(
+                        div()
+                          .truncate()
+                          .text_size(11.5)
+                          .text_color(t.blocked)
+                          .child(`Wants ${wantsSummary(r)}`),
+                      ),
+                  );
+              }),
             ),
           )
-          .when(Boolean(empty), (el) =>
+          .children(
+            this.agents.flatMap((a) => {
+              const term = attachedTerm(a.id);
+              const attached = Boolean(term);
+              const waits = a.pendingRequests.length > 0;
+              const dotColor = a.state === "running" ? t.working : attached ? t.done : t.dim;
+              const stateLabel = waits ? "waiting" : attached ? a.state : "detached";
+              const rows: AnyElement[] = [
+                h_flex()
+                  .id(`agent-${a.id}`)
+                  .h(28)
+                  .px(7)
+                  .gap(7)
+                  .rounded(7)
+                  .flex_none()
+                  .items_center()
+                  .cursor_pointer()
+                  .hover((s) => s.bg(t.hover))
+                  .on_hover((hovered, cx) => {
+                    this.hoveredAgent = hovered ? a.id : this.hoveredAgent === a.id ? undefined : this.hoveredAgent;
+                    cx.notify();
+                  })
+                  .on_click((_e, cx) => {
+                    this.confirmStopId = undefined;
+                    if (term) {
+                      this.confirmAttachId = undefined;
+                      run("pane.focus", { terminal: term.address });
+                    } else {
+                      this.confirmAttachId = this.confirmAttachId === a.id ? undefined : a.id;
+                    }
+                    cx.notify();
+                  })
+                  .child(div().size(7).rounded(99).bg(dotColor).flex_none())
+                  .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(this.nameOf(a)))
+                  .child(
+                    div()
+                      .flex_none()
+                      .text_size(11)
+                      .text_color(waits ? t.blocked : t.dim)
+                      .child(`${stateLabel} · ${since(a.startedAt)}`),
+                  )
+                  .when(this.hoveredAgent === a.id || this.confirmStopId === a.id, (el) =>
+                    el.child(
+                      iconBtn(
+                        `ask-stop-${a.id}`,
+                        svg("mods/workspace-chrome/x.svg").size(12),
+                        "Stop agent",
+                        (_e, cx) => {
+                          this.confirmAttachId = undefined;
+                          this.confirmStopId = this.confirmStopId === a.id ? undefined : a.id;
+                          cx.notify();
+                        },
+                        18,
+                      ),
+                    ),
+                  ),
+              ];
+              if (this.confirmAttachId === a.id) {
+                rows.push(
+                  h_flex()
+                    .id(`confirm-attach-${a.id}`)
+                    .pl(18)
+                    .pr(7)
+                    .py(5)
+                    .mb(2)
+                    .rounded(7)
+                    .bg(t.surface)
+                    .items_center()
+                    .justify_between()
+                    .gap(6)
+                    .child(div().text_size(11.5).text_color(t.muted).child("Attach terminal?"))
+                    .child(
+                      h_flex()
+                        .gap(4)
+                        .child(smBtn(`do-attach-${a.id}`, "Attach", "primary", (_e, cx) => this.attachAgent(cx, a)))
+                        .child(
+                          smBtn(`cancel-attach-${a.id}`, "Cancel", "ghost", (_e, cx) => {
+                            this.confirmAttachId = undefined;
+                            cx.notify();
+                          }),
+                        ),
+                    ),
+                );
+              }
+              if (this.confirmStopId === a.id) {
+                rows.push(
+                  h_flex()
+                    .id(`confirm-stop-${a.id}`)
+                    .pl(18)
+                    .pr(7)
+                    .py(5)
+                    .mb(2)
+                    .rounded(7)
+                    .bg(t.surface)
+                    .items_center()
+                    .justify_between()
+                    .gap(6)
+                    .child(div().text_size(11.5).text_color(t.muted).child("Stop & archive?"))
+                    .child(
+                      h_flex()
+                        .gap(4)
+                        .child(smBtn(`do-stop-${a.id}`, "Stop", "danger", (_e, cx) => this.stopAgent(cx, a)))
+                        .child(
+                          smBtn(`cancel-stop-${a.id}`, "Keep", "ghost", (_e, cx) => {
+                            this.confirmStopId = undefined;
+                            cx.notify();
+                          }),
+                        ),
+                    ),
+                );
+              }
+              return rows;
+            }),
+          )
+          .when(Boolean(toastMsg), (el) =>
             el.child(
               div()
+                .id("side-toast")
+                .my(4)
                 .px(8)
-                .text_size(12)
-                .text_color(this.bottleErr ? t.blocked : t.dim)
-                .child(empty as string),
+                .py(5)
+                .rounded(7)
+                .bg(t.selected)
+                .text_size(11.5)
+                .text_color(t.accent)
+                .cursor_pointer()
+                .on_click((_e, cx) => {
+                  this.sidebarMsg = undefined;
+                  setShared("speaker.toast", undefined);
+                  cx.notify();
+                })
+                .child(toastMsg!),
+            ),
+          ),
+      )
+      .when(Boolean(notice), (el) =>
+        el.child(
+          h_flex()
+            .id("speaker-notice")
+            .h(28)
+            .mx(8)
+            .px(8)
+            .gap(4)
+            .flex_none()
+            .items_center()
+            .rounded(7)
+            .cursor_pointer()
+            .text_size(12)
+            .text_color(t.blocked)
+            .hover((s) => s.bg(t.hover))
+            .on_click(() => openPopup("config"))
+            .child(div().flex_1().min_w(0).truncate().child(notice!))
+            .child(svg("mods/workspace-chrome/chevron-right.svg").size(11)),
+        ),
+      )
+      .child(
+        // 1-line health footer
+        h_flex()
+          .id("speaker-health")
+          .flex_none()
+          .mt(4)
+          .px(10)
+          .py(7)
+          .gap(10)
+          .items_center()
+          .border_t(1)
+          .border_color(t.border)
+          .text_size(11)
+          .text_color(t.dim)
+          .cursor_pointer()
+          .tooltip(health.tip)
+          .hover((s) => s.bg(t.hover).text_color(t.muted))
+          .on_click(() => openPopup("config"))
+          .child(h_flex().gap(4).items_center().child(div().size(6).rounded(99).bg(health.speakerColor)).child("Speaker"))
+          .child(h_flex().gap(4).items_center().child(div().size(6).rounded(99).bg(health.vmColor)).child("VM host"))
+          .when(Boolean(health.lm), (el) =>
+            el.child(
+              h_flex()
+                .gap(4)
+                .items_center()
+                .min_w(0)
+                .child(
+                  health.lmSpin
+                    ? svg("mods/workspace-chrome/spinner.svg").size(9).spin(900).text_color(health.lmColor)
+                    : div().size(6).rounded(99).bg(health.lmColor),
+                )
+                .child(div().truncate().child(health.lmLabel)),
             ),
           ),
       );

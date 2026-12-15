@@ -407,6 +407,14 @@ program
   .argument("[args...]")
   .action((args: string[]) => runHere(join(import.meta.dirname, "..", "guest/build.sh"), args));
 
+program
+  .command("pull")
+  .helpGroup("Host operations:")
+  .description("Pull prebuilt guest image and Pi tree from GHCR into microsandbox and piRoot (faster than `build`)")
+  .allowUnknownOption()
+  .argument("[args...]")
+  .action((args: string[]) => runHere(join(import.meta.dirname, "..", "guest/build.sh"), ["pull", ...args]));
+
 try {
   await program.parseAsync();
 } catch (error) {

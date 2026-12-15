@@ -89,7 +89,8 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
   const revokedReply = (c: Context<Env>) => agentError(c, 403, 'denied', say('revoked'), { next: say('revoked_next') })
 
   const auth: MiddlewareHandler<Env> = async (c, next) => {
-    const token = /^Bearer +(\S+) *$/i.exec(c.req.header('authorization') ?? '')?.[1]
+    const token =
+      /^Bearer +(\S+) *$/i.exec(c.req.header('authorization') ?? '')?.[1] ?? c.req.header('x-api-key')?.trim()
     if (!token) return unauthorized(c, 'enroll', say('no_token'), { next: say('no_token_next', { enrollNext }) })
     const digest = hash(token)
     const host = [...core.hosts.values()].find((item) => same(item.tokenHash, digest))
@@ -270,6 +271,16 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       next()
   const hostBody = hostSchema.pick({ name: true, kinds: true, tokenHash: true })
   const requestBody = requestSchema.extend({ agentId: idSchema.optional(), template: idSchema.optional() })
+  const enrollGuard: MiddlewareHandler<Env> = async (c, next) => {
+    const expected = core.config.ENROLL_TOKEN
+    if (!expected) return await next()
+    const provided =
+      c.req.header('speaker-enroll-token')?.trim() ??
+      /^Bearer +(\S+) *$/i.exec(c.req.header('authorization') ?? '')?.[1]
+    if (!provided || !same(hash(provided), hash(expected)))
+      return agentError(c, 401, 'denied', 'Enrollment requires a valid Speaker-Enroll-Token header')
+    await next()
+  }
   const enrollmentLimit = rateLimiter<Env>({
     windowMs: 15 * 60_000,
     limit: 20,
@@ -296,18 +307,19 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         ? c.html(frontPage(withAddress(c, core.skill)))
         : c.text(withAddress(c, core.skill), 200, markdown),
     )
-    .post('/_speaker/agents', locked, enrollmentLimit, async (c) => {
+    .post('/_speaker/agents', locked, enrollGuard, enrollmentLimit, async (c) => {
       const { tokenHash, want, reason, duration, sshKey, ...identity } = enrollSchema.parse(await c.req.json())
       if (core.agentByToken(tokenHash)) throw invalid(say('already_enrolled'))
       const source = core.sourceOf(c)
       const agent = newAgent(c, { ...identity, tokenHash, ...(sshKey ? { sshKey } : {}) })
       if (want.length) resolveGrants(want, agent)
       core.agents.set(agent.id, agent)
+      void core.persistState()
       core.audit('agent_enrolled', { agent: agent.id, source })
       const result = want.length ? await ask(c, agent, { want, reason: reason ?? '', duration, sshKey }) : undefined
       return c.json({ id: agent.id, ...(result ? { request: result } : { next: catalogHint }) }, 201)
     })
-    .post('/_speaker/hosts', locked, enrollmentLimit, json<z.input<typeof hostBody>>(), async (c) => {
+    .post('/_speaker/hosts', locked, enrollGuard, enrollmentLimit, json<z.input<typeof hostBody>>(), async (c) => {
       const input = hostBody.parse(await c.req.json())
       const host: Host = {
         id: core.rid(),
@@ -569,7 +581,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         if (
           hopAndOverrideHeaders.has(lower) ||
           connectionHeaders.includes(lower) ||
-          /^(authorization|cookie|host|content-length|transfer-encoding|x-forwarded-.*|x-auth-request-.*|x-speaker-.*|speaker-.*)$/.test(
+          /^(authorization|x-api-key|cookie|host|content-length|transfer-encoding|x-forwarded-.*|x-auth-request-.*|x-speaker-.*|speaker-.*)$/.test(
             lower,
           )
         )

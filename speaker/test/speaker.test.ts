@@ -105,7 +105,9 @@ test('owner setup, enrollment, scoped HTTP approval, and revocation', async (t) 
   const restart = await start(t, { dir: f.dir })
   assert.equal(await error(await restart.call('/notes/work/note')), 'locked')
   await restart.signIn()
-  assert.equal((await restart.grants()).length, 0)
+  const after = await restart.grants()
+  assert.equal(after.length, 1, 'live non-revoked grants persist across restart')
+  assert.ok(!after.some((g) => g.grant.resource === 'notes'), 'revoked grants stay revoked')
 })
 
 async function sandbox(f: Fixture) {
@@ -369,7 +371,7 @@ test('a browser site: the owner signs in through the live view, then a granted a
   const page = await f.call('/admin/browser/shop', { headers: { cookie: f.cookie() } })
   assert.match(await page.text(), /<canvas/)
   const setupPage = await (await f.call('/admin/setup', { headers: { cookie: f.cookie() } })).text()
-  assert.match(setupPage, /id="setup-resources"[\s\S]*shop[\s\S]*Open ·/)
+  assert.match(setupPage, /id="setup-resources"[\s\S]*shop[\s\S]*Active /)
 
   // The live view: only from the public origin, with the owner's cookie.
   const view = (origin: string) =>

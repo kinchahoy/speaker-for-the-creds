@@ -211,7 +211,21 @@ export function readConfig(environment: NodeJS.ProcessEnv = process.env) {
       PUBLIC_URL: urlSchema,
       PROXY_PORT: z.coerce.number().int().min(1).max(65535).optional(),
       SSH_PORT: z.coerce.number().int().min(1).max(65535),
-      TRUSTED_PROXY: z.union([z.ipv4(), z.ipv6(), z.hostname()]).optional(),
+      ENROLL_TOKEN: z.string().min(16).optional(),
+      TRUSTED_PROXY: z
+        .string()
+        .min(1)
+        .refine(
+          (value) =>
+            value === 'fly' ||
+            value
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .every((entry) => z.union([z.ipv4(), z.ipv6(), z.hostname()]).safeParse(entry).success),
+          'TRUSTED_PROXY must be "fly" or a comma-separated list of IPs/hostnames',
+        )
+        .optional(),
       BROWSER_BROKER_URL: z.url().optional(),
       BROWSER_BROKER_TOKEN: z.string().min(32).optional(),
     })
@@ -453,31 +467,51 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     (
       c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined
     )?.incoming?.socket?.remoteAddress?.replace(/^::ffff:/, '')
+  const flyProxy = config.TRUSTED_PROXY === 'fly'
+  const proxyEntries =
+    config.TRUSTED_PROXY && !flyProxy
+      ? config.TRUSTED_PROXY.split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : []
   let proxyAddresses = new Set<string>()
-  const resolveProxy = async (name = config.TRUSTED_PROXY) => {
-    if (!name) return
-    try {
-      proxyAddresses = new Set(isIP(name) ? [name] : (await lookup(name, { all: true })).map(({ address }) => address))
-    } catch (error) {
-      audit('trusted_proxy_unresolved', { name, error: (error as NodeJS.ErrnoException).code ?? String(error) })
+  const resolveProxy = async () => {
+    if (!proxyEntries.length) return
+    const next = new Set<string>()
+    for (const name of proxyEntries) {
+      try {
+        if (isIP(name)) next.add(name)
+        else for (const { address } of await lookup(name, { all: true })) next.add(address)
+      } catch (error) {
+        audit('trusted_proxy_unresolved', { name, error: (error as NodeJS.ErrnoException).code ?? String(error) })
+      }
     }
+    if (next.size) proxyAddresses = next
   }
   await resolveProxy()
-  const proxyTimer =
-    config.TRUSTED_PROXY && !isIP(config.TRUSTED_PROXY) ? setInterval(resolveProxy, 30_000).unref() : undefined
+  const proxyTimer = proxyEntries.some((name) => !isIP(name)) ? setInterval(resolveProxy, 30_000).unref() : undefined
   const trusted = (peer: string | undefined) =>
-    peer === undefined ? config.TRUSTED_PROXY === undefined : proxyAddresses.has(peer)
+    flyProxy ? true : peer === undefined ? config.TRUSTED_PROXY === undefined : proxyAddresses.has(peer)
+  const ipSchema = z.union([z.ipv4(), z.ipv6()])
   const sourceOf = (c: Context) => {
     const peer = peerOf(c)
     if (peer === undefined) return 'unknown'
     if (!trusted(peer)) return peer
+    if (flyProxy) {
+      const flyIp = c.req
+        .header('fly-client-ip')
+        ?.trim()
+        .replace(/^::ffff:/, '')
+      const parsed = ipSchema.safeParse(flyIp).data
+      if (parsed) return parsed
+    }
     const last = c.req
       .header('x-forwarded-for')
       ?.split(',')
       .at(-1)
       ?.trim()
       .replace(/^::ffff:/, '')
-    return z.union([z.ipv4(), z.ipv6()]).safeParse(last).data ?? peer
+    return ipSchema.safeParse(last).data ?? peer
   }
   const baseOf = (c: Context) => {
     const url = new URL(c.req.url)
@@ -721,6 +755,40 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   const emit = createEmitter(features)
   hostLink.askAll()
 
+  const stateFile = file('state.json')
+  const persistState = () => {
+    const snapshot = {
+      agents: [...agents.values()],
+      approvals: [...engine.approvals.values()].filter(
+        (a) => a.subjectType === 'agent' && a.kind !== 'browser' && engine.live(a),
+      ),
+    }
+    try {
+      writeFile.sync(stateFile, JSON.stringify(snapshot, null, 2), { mode: 0o600 })
+    } catch {
+      // Ignore if DATA_DIR was removed during teardown
+    }
+  }
+  try {
+    const savedState = (await json(stateFile)) as { agents?: Agent[]; approvals?: Approval[] } | undefined
+    if (savedState) {
+      for (const agent of savedState.agents ?? []) agents.set(agent.id, agent)
+      for (const approval of savedState.approvals ?? []) {
+        if (
+          approval.subjectType === 'agent' &&
+          approval.kind !== 'browser' &&
+          agents.get(approval.subject)?.status === 'enrolled' &&
+          compiled.has(approval.grant.resource) &&
+          engine.live(approval)
+        )
+          engine.approvals.set(approval.id, approval)
+      }
+    }
+  } catch (error) {
+    audit('state_load_failed', { why: String(error) })
+  }
+  ownerListeners.add(() => void persistState())
+
   const createOwnerStore = (password: string) =>
     engine.serial(async () => {
       if (vault.state !== 'unset') throw new HTTPException(409, { message: 'The owner password is already set' })
@@ -773,6 +841,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     agentById,
     agentByToken,
     resolveAgent,
+    persistState,
     engine,
     hostLink,
     sessions,
@@ -814,6 +883,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       clearInterval(ownerTimer)
       if (proxyTimer) clearInterval(proxyTimer)
       unwatchFile(configFile, reload)
+      persistState()
       await Promise.all(emit('stop'))
     },
   }

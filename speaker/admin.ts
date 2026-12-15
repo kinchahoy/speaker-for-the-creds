@@ -21,7 +21,18 @@ import { formatScopeLabel } from './grants.ts'
 import { mountOAuthCallback } from './kinds/http-auth/oauth2.ts'
 import type { GrantInput } from './kinds/types.ts'
 import { WrongPassword } from './store.ts'
-import { agents, browserPage, chipLabel, icons, layout, log, setPasswordPage, setup, signInPage } from './ui.ts'
+import {
+  agents,
+  browserPage,
+  chipLabel,
+  icons,
+  layout,
+  log,
+  logList,
+  setPasswordPage,
+  setup,
+  signInPage,
+} from './ui.ts'
 
 const textLines = (text = '') =>
   text
@@ -129,7 +140,6 @@ self.addEventListener('notificationclick', (e) => {
   admin.get('/assets/htmx.js', cached('text/javascript', asset('htmx.org/dist/htmx.min.js')))
   admin.get('/assets/idiomorph.js', cached('text/javascript', asset('idiomorph/dist/idiomorph-ext.min.js')))
   admin.get('/assets/sse.js', cached('text/javascript', asset('htmx-ext-sse/dist/sse.min.js')))
-  admin.get('/assets/pico.css', cached('text/css', asset('@picocss/pico/css/pico.indigo.min.css')))
   admin.get('/assets/icons.svg', cached('image/svg+xml', sprite))
   admin.get('/assets/icon.svg', cached('image/svg+xml', appIcon))
   admin.get('/manifest.json', cached('application/manifest+json', manifest))
@@ -190,7 +200,7 @@ self.addEventListener('notificationclick', (e) => {
     const moved = core.baseOf(c) === publicOrigin ? undefined : core.config.PUBLIC_URL
     const request = requestedCard(c)
     const page = core.vault.state === 'unset' ? setPasswordPage : signInPage
-    return c.html(page(exposed, moved, error, request), status)
+    return c.html(page(c.get('secureHeadersNonce'), exposed, moved, error, request), status)
   }
   const startSession = (c: Context) => {
     setCookie(c, sessionCookie, newSession(), {
@@ -329,12 +339,14 @@ self.addEventListener('notificationclick', (e) => {
     if (c.req.method !== 'GET') return c.text('Sign in at /admin', 401)
     return c.req.path === '/admin' ? authPage(c) : c.redirect('/admin', 303)
   })
+  const callEvents = new Set(['proxy', 'ssh_command', 'ssh_file', 'ssh_session', 'browser_command', 'secret_released'])
+  const decisionEvents = new Set(['request_decided'])
   admin.get('/log', async (c) => {
     const query = c.req.query()
-    const { grant, agent, resource, service, target, share } = query
+    const { grant, agent, resource, service, target, share, type } = query
     const resFilter = resource ?? service
     const text = query.q?.trim().toLowerCase()
-    const matches = (await core.readLog()).filter(
+    const base = (await core.readLog()).filter(
       (e) =>
         (!text || JSON.stringify(e).toLowerCase().includes(text)) &&
         (!grant || e.grant === grant) &&
@@ -347,20 +359,34 @@ self.addEventListener('notificationclick', (e) => {
           (Array.isArray(e.items) &&
             e.items.some((i) => String(i).startsWith(`${resFilter}.`) || String(i).includes(`:${resFilter}`)))),
     )
+    const callCount = base.filter((e) => callEvents.has(e.event)).length
+    const matches = base.filter(
+      (e) =>
+        !type ||
+        (type === 'decisions'
+          ? decisionEvents.has(e.event)
+          : type === 'calls'
+            ? callEvents.has(e.event)
+            : e.event === type),
+    )
     const now = core.view(),
       ssh = core.jump.setup()
     const ids = (record: object) => Object.keys(record).map((id): [string, string] => [id, id])
+    const choices: Record<string, [string, string][]> = {
+      agent: now.agents.map((a) => [a.id, a.title ? `${a.label} · ${a.title}` : a.label]),
+      grant: now.grants.map((g) => [g.id, `${g.label} · ${g.item}`]),
+      resource: ids(core.resources()),
+      target: ids(ssh.targets),
+      share: ids(ssh.shares),
+    }
+    const entries = matches.slice(0, 500)
+    if (c.req.header('hx-target') === 'log-list')
+      return c.html(logList(entries, matches.length, callCount, query, choices, true))
     return c.html(
       layout(
         c.get('secureHeadersNonce'),
         'log',
-        log(matches.slice(0, 500), matches.length, query, {
-          agent: now.agents.map((a) => [a.id, a.title ? `${a.label} · ${a.title}` : a.label]),
-          grant: now.grants.map((g) => [g.id, `${g.label} · ${g.item}`]),
-          resource: ids(core.resources()),
-          target: ids(ssh.targets),
-          share: ids(ssh.shares),
-        }),
+        log(entries, matches.length, callCount, query, choices),
         core.engine.cards().length,
       ),
     )
@@ -390,6 +416,8 @@ self.addEventListener('notificationclick', (e) => {
       ),
       brokerReady: core.browser.ready,
       push: core.ownerConfig.features.push,
+      hosts: core.view().hosts.filter((h) => h.grant),
+      connected: core.hostLink.online(),
       error: c.req.query('error'),
     }
     return c.html(layout(c.get('secureHeadersNonce'), 'setup', setup(data), core.engine.cards().length))
@@ -519,6 +547,7 @@ self.addEventListener('notificationclick', (e) => {
   })
   admin.post('/hosts/:id/remove', (c) => {
     core.engine.endSubject(hostById(c.req.param('id')).id)
+    if (c.req.header('referer')?.includes('/admin/setup')) return c.redirect('/admin/setup#hosts', 303)
     return redirect(c)
   })
   admin.post('/agents/:id/revoke', (c) => {

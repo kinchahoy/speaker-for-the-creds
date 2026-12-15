@@ -219,7 +219,7 @@ _AI-drafted_
 
 **Approval.** Only `/admin`, behind the owner's sign-in (HttpOnly, SameSite=Strict session cookie, Secure over HTTPS) with same-origin checks (Fetch Metadata, or an `Origin` matching `PUBLIC_URL`); do not disable them or add wildcard origins. Network identity such as a tailnet login is never accepted as the owner, because agents on the owner's machines share it. Plain HTTP from another machine works, with a warning on the sign-in page. Card details from the agent are shown as claims; the source address and fingerprint are speaker's own. A direct agent running as the owner's user on the Herdr machine could read the mod's stored token.
 
-**Grants and lifecycles.** Approvals, relay sessions and browsers follow transition tables (`lifecycle.ts`). A grant exists only while in force; ending it ends any session or mount it allowed (and revokes minted `github_app` installation tokens). After any Setup change, `reconcile()` ends any pending or granted approval whose resource is gone or whose reach grew beyond what the card showed (what approving opens is stored with the grant). A speaker restart ends every grant, request and session.
+**Grants and lifecycles.** Approvals, relay sessions and browsers follow transition tables (`lifecycle.ts`). A grant exists only while in force; ending it ends any session or mount it allowed (and revokes minted `github_app` installation tokens). After any Setup change, `reconcile()` ends any pending or granted approval whose resource is gone or whose reach grew beyond what the card showed (what approving opens is stored with the grant). Enrolled agents, revocations, and live non-browser grants persist across restarts in `DATA_DIR/state.json`; pending requests and live SSH/browser sessions end on restart.
 
 **Sandbox hosts.** A host (`bottle`) registers unauthenticated, which only adds a pending card, and the owner approves it. Approving removes any older host with the same name and address, with its tokens and agents. Speaker keeps the host record but not its approval, so after a restart every host is a card again; `bottle` keeps waiting for that approval; it stops only if speaker is unreachable for 5 minutes. Per run the host creates an agent (the template's items become its first request), and speaker binds the agent's token to the host's address. The host holds a WebSocket, receives every grant and revocation (`proxyHosts` for `http` proxy hosts, `site`, `folder`, `mcp`, `ext`), applies it in the VM and reports what is in force; silent for 30 seconds, it drops its agents' grants. An extension's sites end with the extension's grant unless the agent asked for them itself.
 
@@ -228,3 +228,19 @@ _AI-drafted_
 **Proxy boundary.** Speaker keeps each reverse-proxied request on the resource's origin and under its base path. Before adding the credential it strips caller credentials, cookies, proxy identity, hop-by-hop headers, and method-override headers. It streams replies, returns upstream redirects without following them, and redacts a `path` credential from replies and logs. It checks read/write, `policy`, `ambientRead`, and scope parameters on every call. Response bodies stream through without filtering.
 
 **Limits.** Speaker cannot stop an agent misusing access it was granted, and revocation cannot undo completed operations or reliably cancel a request already forwarded. Under `http` body/query conditions, speaker checks its own JSON/query parse and forwards the original bytes, so an upstream that interprets duplicate JSON keys, key case, or repeated query keys differently can see something else. On `folder` shares, a change by another process between SFTP check and operation could escape the share. An agent with its own upstream credentials or a local vault mount bypasses speaker; remove those routes if speaker must control all access. Hence short grants, least-privilege upstream tokens, limited target accounts, everything logged and one-click revoke.
+
+## Deploy on Fly.io
+
+_AI-drafted_
+
+To run a personal HTTPS Speaker instance on Fly.io (~$3/mo, instant iPhone PWA push, reachable from Claude Code anywhere):
+
+```sh
+cp speaker/fly.toml.example speaker/fly.toml   # set `app` and `PUBLIC_URL`
+fly apps create <your-app>
+fly volumes create speaker_data --size 1 --region sjc -a <your-app>
+fly secrets set ENROLL_TOKEN="$(openssl rand -hex 24)" -a <your-app>
+fly deploy -c speaker/fly.toml
+```
+
+Open `https://<your-app>.fly.dev/admin` to set the owner password. Agents enrolling against a public URL must pass `SPEAKER_ENROLL_TOKEN` (sent as `Speaker-Enroll-Token`). `BROWSER_BROKER=0` disables Chromium so Speaker runs cleanly in 512 MB RAM; `TRUSTED_PROXY=fly` reads client IPs from `Fly-Client-IP`.

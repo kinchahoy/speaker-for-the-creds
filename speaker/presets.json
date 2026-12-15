@@ -133,22 +133,28 @@
     "kind": "http",
     "title": "Anthropic (Claude)",
     "baseUrl": "https://api.anthropic.com",
+    "hosts": ["api.anthropic.com"],
+    "env": "ANTHROPIC_API_KEY",
     "auth": { "type": "header", "headerName": "x-api-key" },
-    "notes": "# Anthropic (Claude)\n\nClaude's Messages API under `/anthropic/`.\n\n- `GET /anthropic/v1/models` lists models (needs `anthropic.read`).\n- `POST /anthropic/v1/messages` with `{\"model\":\"<id>\",\"max_tokens\":1024,\"messages\":[...]}` and an `anthropic-version: 2023-06-01` header runs a model and spends credit (needs `anthropic.write`).\n"
+    "notes": "# Anthropic (Claude)\n\nClaude's Messages API under `/anthropic/` (or via `with-proxy` with `ANTHROPIC_API_KEY`).\n\n- `GET /anthropic/v1/models` lists models (needs `anthropic.read`).\n- `POST /anthropic/v1/messages` with `{\"model\":\"<id>\",\"max_tokens\":1024,\"messages\":[...]}` and an `anthropic-version: 2023-06-01` header runs a model and spends credit (needs `anthropic.write`).\n"
   },
   "openai": {
     "kind": "http",
     "title": "OpenAI",
     "baseUrl": "https://api.openai.com/v1",
+    "hosts": ["api.openai.com"],
+    "env": "OPENAI_API_KEY",
     "auth": { "type": "bearer" },
-    "notes": "# OpenAI\n\nOpenAI's API under `/openai/`.\n\n- `GET /openai/models` lists models (needs `openai.read`).\n- `POST /openai/chat/completions` with `{\"model\":\"<id>\",\"messages\":[...]}` runs a model and spends credit (needs `openai.write`).\n"
+    "notes": "# OpenAI\n\nOpenAI's API under `/openai/` (or via `with-proxy` with `OPENAI_API_KEY`).\n\n- `GET /openai/models` lists models (needs `openai.read`).\n- `POST /openai/chat/completions` with `{\"model\":\"<id>\",\"messages\":[...]}` runs a model and spends credit (needs `openai.write`).\n"
   },
   "openrouter": {
     "kind": "http",
     "title": "OpenRouter",
     "baseUrl": "https://openrouter.ai/api/v1",
+    "hosts": ["openrouter.ai"],
+    "env": "OPENROUTER_API_KEY",
     "auth": { "type": "bearer" },
-    "notes": "# OpenRouter\n\nOpenAI-compatible model API under `/openrouter/`.\n\n- `GET /openrouter/models` lists models (needs `openrouter.read`).\n- `POST /openrouter/chat/completions` with `{\"model\":\"<id>\",\"messages\":[...]}` runs a model and spends credit (needs `openrouter.write`).\n"
+    "notes": "# OpenRouter\n\nOpenAI-compatible model API under `/openrouter/` (or via `with-proxy` with `OPENROUTER_API_KEY`).\n\n- `GET /openrouter/models` lists models (needs `openrouter.read`).\n- `POST /openrouter/chat/completions` with `{\"model\":\"<id>\",\"messages\":[...]}` runs a model and spends credit (needs `openrouter.write`).\n"
   },
   "context7": {
     "kind": "http",

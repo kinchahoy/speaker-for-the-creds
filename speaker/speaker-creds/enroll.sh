@@ -12,6 +12,7 @@ esc() { printf %s "$1" | tr -d '"\\\r\t\n'; }
 resp=$(mktemp)
 trap 'rm -f "$resp"' EXIT
 status=$(curl -sS -o "$resp" -w '%{http_code}' "$SPEAKER_URL/_speaker/agents" -H 'content-type: application/json' \
+  ${SPEAKER_ENROLL_TOKEN:+-H "Speaker-Enroll-Token: $SPEAKER_ENROLL_TOKEN"} \
   -d "{\"label\":\"$(esc "$1")\",\"agent\":\"$(esc "${2:-unknown}")\",\"tokenHash\":\"$h\",\"want\":[]}")
 if [ "$status" != 201 ]; then
   cat "$resp" >&2
