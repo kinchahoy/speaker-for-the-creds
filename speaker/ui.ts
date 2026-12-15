@@ -657,6 +657,8 @@ const authPage = (
 const password = (name: string, label: string, autocomplete: string) =>
   html`<label>${label}<input name="${name}" type="password" autocomplete="${autocomplete}" required></label>`
 
+// Public visitors may need to sign in before they can load /admin/assets.
+const frontIcon = readFileSync(new URL(import.meta.resolve('lucide-static/icons/key-round.svg')), 'utf8')
 const castleArt = readFileSync(new URL('./castle.png', import.meta.url), 'base64')
 
 export const frontPage = (help: string) => {
@@ -664,7 +666,7 @@ export const frontPage = (help: string) => {
   const split = clean.indexOf('\n---\n')
   const introMd = split === -1 ? '' : clean.slice(0, split)
   const agentMd = split === -1 ? clean : clean.slice(split + 5)
-  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style></head><body><main class="front"><header><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><div class="front-nav"><a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener">GitHub ↗</a><a href="/admin" class="btn primary">Admin →</a></div></header>${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}</section>` : ''}<canvas width="240" height="150" data-art="data:image/png;base64,${castleArt}" role="img" aria-label="The Speaker keeps the original keys. A little tracked droid receives a temporary key that lights just one castle door."></canvas><script>(${raw(castle.toString())})()</script><details class="agent-doc"><summary>Agent instructions</summary><article class="doc">${raw(marked.parse(agentMd, { async: false }))}</article></details></main></body></html>`
+  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style></head><body><main class="front"><header><div class="auth-brand"><span class="logo" aria-hidden="true">${raw(frontIcon)}</span><span>Speaker for the <em>creds</em></span></div><div class="front-nav"><a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener">GitHub ↗</a><a href="/admin" class="btn primary">Admin →</a></div></header>${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}</section>` : ''}<canvas width="240" height="150" data-art="data:image/png;base64,${castleArt}" role="img" aria-label="The Speaker keeps the original keys. A little tracked droid receives a temporary key that lights just one castle door."></canvas><script>(${raw(castle.toString())})()</script><details class="agent-doc"><summary>Agent instructions</summary><article class="doc">${raw(marked.parse(agentMd, { async: false }))}</article></details></main></body></html>`
 }
 
 export const signInPage = (
