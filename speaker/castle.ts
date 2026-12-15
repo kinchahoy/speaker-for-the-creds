@@ -1,4 +1,4 @@
-// Sent to the browser on / only. The bottom strip of castle.png holds the dark arch and sprites.
+// Sent to the browser on / only. The bottom strip of castle.png holds the sprites and torchlight for each door.
 export async function castle() {
   const canvas = document.querySelector('canvas')!
   const ctx = canvas.getContext('2d')!
@@ -16,13 +16,13 @@ export async function castle() {
   const ink = '#060315',
     gold = '#ffe24e'
   const doors = [
-    { x: 168, floor: 83, jewel: 38, color: '#22eaff' },
-    { x: 197, floor: 86, jewel: 50, color: '#ff344f' },
-    { x: 225, floor: 91, jewel: 63, color: '#45f646' },
+    { x: 168, sx: 140, sy: 150, torches: [154, 180], floor: 83, jewel: 38, color: '#22eaff' },
+    { x: 197, sx: 0, sy: 216, torches: [181, 207], floor: 86, jewel: 50, color: '#ff344f' },
+    { x: 225, sx: 98, sy: 216, torches: [207, 235], floor: 91, jewel: 63, color: '#45f646' },
   ]
   function draw(frame: number) {
     const door = Math.floor(frame / 204) % 3
-    const { x: gate, floor, jewel, color } = doors[door]
+    const { x: gate, sx, sy, torches, floor, jewel, color } = doors[door]
     const tick = frame % 204,
       t = tick / 12
     const phase = (start: number, duration: number) => min(1, max(0, (t - start) / duration))
@@ -37,15 +37,10 @@ export async function castle() {
 
     // Fade in the matching torchlight, then slide the door into its jamb.
     const light = phase(7, 0.4) - phase(15, 0.6)
-    if (door || light < 1) sprite(0, 52, 44, 136, 47)
     if (light) {
       ctx.globalAlpha = light
-      if (door) sprite(108 + 32 * door, 29, 44, gate - 14, floor - 38)
-      else ctx.drawImage(art, 136, 47, 52, 44, 136, 47, 52, 44)
-      for (const x of [gate - (door ? 12 : 14), gate + 12]) {
-        const flicker = (Math.floor(tick / 3) + Number(x > gate)) % 3
-        ctx.drawImage(art, 100 + 8 * flicker, 165, 7, 13, x - 3, 58, 7, 13)
-      }
+      ctx.drawImage(art, sx, sy, 98, 66, 142, 36, 98, 66)
+      for (const x of torches) flame(x, door === 2 ? 62 : 64)
       ctx.globalAlpha = 1
     }
     const open = phase(11.2, 0.75) - phase(14.2, 0.75)
@@ -109,14 +104,14 @@ export async function castle() {
     if (t >= 5.8 && t < 7.5)
       for (let i = 0; i < 8; i++) {
         const p = phase(5.8 + i / 12, 1.05)
-        if (p > 0 && p < 1) dot(jewel + (61 - jewel) * p, 46 + 20 * p - 5 * sin(p * 3.14), color, 2, 2)
+        if (p > 0 && p < 1) dot(jewel + (56 - jewel) * p, 46 + 20 * p - 5 * sin(p * 3.14), color, 2, 2)
       }
     if (t >= 6.8 && t < 11.6) {
       const carry = phase(7.5, 0.5),
         lock = phase(10.5, 0.65)
-      const kx = round(61 + 14 * carry + (gate - 75) * travel)
+      const kx = round(56 + 19 * carry + (gate - 75) * travel)
       const ky = round(60 + 6 * carry + (floor - 92) * travel)
-      if (lock < 1)
+      if (lock < 1) {
         ctx.drawImage(
           art,
           56 + door * 14,
@@ -128,7 +123,8 @@ export async function castle() {
           round(13 * (1 - lock)),
           round(20 * (1 - lock)),
         )
-      else sprite(116, 5, 5, gate - 2, 72)
+        if (!lock && tick % 12 < 6) sprite(116, 5, 5, kx + (tick % 24 < 12 ? -9 : 5), ky)
+      } else sprite(116, 5, 5, gate - 2, 72)
     }
     if (t >= 15 && t < 16)
       for (let i = 0; i < 8; i++) dot(gate + sin(i * 7) * 10 * (t - 15), 61 + i * (t - 15) * 2, color)
