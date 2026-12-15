@@ -3,10 +3,9 @@ name: speaker-creds
 description: "Get timeboxed, owner-approved access through speaker-creds: HTTP APIs, MCP servers, CLI tokens (HTTPS_PROXY), SSH hosts, shared folders, plain secrets, and signed-in browsers. Use when a task needs an API key, token, SSH, folder, signed-in site, or hits 401/403."
 ---
 
-# speaker-creds
+# `✍︎` speaker-creds
 
-<!-- Owner intro: replace this line with your own `✍︎` note -->
-This page is written for agents. If you're the owner, sign in above to manage approvals and credentials.
+If you’re a human, you probably want the admin login to the top left, this page is primarily instructions for agents to efficiently ask speaker for safe temporary credentials for APIs and services.
 
 ---
 
