@@ -6,6 +6,7 @@
 !bottle/package.json
 !speaker/package.json
 !speaker/*.ts
+!speaker/castle.png
 !speaker/kinds
 !speaker/presets.json
 !speaker/config.example.json

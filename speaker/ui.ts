@@ -1,6 +1,8 @@
 // The owner's pages: Hono's html templates with one shared stylesheet, htmx for the live
 // Agents panel, Activity search, confirmations and form posts. Agents updates via SSE and is
 // morphed (idiomorph), so open disclosures and focus stay.
+import { readFileSync } from 'node:fs'
+import { castle } from './castle.ts'
 import { html, raw } from 'hono/html'
 import { marked } from 'marked'
 import { type Group, type LogEntry, plural, type View } from './core.ts'
@@ -238,7 +240,7 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 .auth-card button{display:block;width:100%;min-height:42px;margin-top:6px}
 
 /* Front page (Markdown) */
-.front{max-width:44rem;margin:0 auto;padding:22px 0 44px}
+.front{max-width:720px;margin:0 auto;padding:22px 0 44px}
 .front>header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding-bottom:12px;margin-bottom:18px;border-bottom:1px solid var(--line)}
 .front .auth-brand{margin:0;font-size:17px}
 .front-intro{font-size:14px;line-height:1.55;margin:0 0 14px;color:var(--muted)}
@@ -247,47 +249,7 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 .front-nav{display:flex;align-items:center;gap:12px}
 .front-nav>a:not(.btn){font-size:13px;color:var(--muted);text-decoration:none}
 .front-nav>a:not(.btn):hover{color:var(--accent)}
-.sq-stage{margin:0 0 16px;border:1px solid var(--line);border-radius:10px;background:#000;overflow:hidden;box-shadow:light-dark(0 8px 24px rgba(18,22,40,.16),none)}
-.sq-svg{display:block;width:100%;height:auto;image-rendering:pixelated}
-.sq-bot{animation:sqBot 8s steps(1,end) infinite}
-.sq-card{animation:sqCard 8s steps(1,end) infinite}
-.sq-orb{animation:sqOrb 2.2s steps(2,end) infinite}
-.sq-wiz{animation:sqWiz 3s steps(2,end) infinite}
-.sq-led-r{animation:sqLedR 8s steps(1,end) infinite}
-.sq-led-g{animation:sqLedG 8s steps(1,end) infinite}
-.sq-door-open{animation:sqDoor 8s steps(1,end) infinite}
-.sq-bubble{animation:sqBub 8s steps(1,end) infinite}
-.sq-cur{animation:sqCur 1s steps(2,end) infinite}
-@keyframes sqBot{
-  0%{transform:translate(0,0)}
-  10%{transform:translate(22px,-6px)}
-  20%{transform:translate(46px,-12px)}
-  30%,48%{transform:translate(68px,-16px)}
-  58%{transform:translate(106px,-22px)}
-  68%{transform:translate(142px,-30px)}
-  76%,92%{transform:translate(166px,-36px)}
-  100%{transform:translate(0,0)}
-}
-@keyframes sqBub{
-  0%,28%{opacity:0}
-  30%,46%{opacity:1}
-  48%,100%{opacity:0}
-}
-@keyframes sqCard{
-  0%,40%{opacity:0;transform:translate(0,0)}
-  44%{opacity:1;transform:translate(-14px,6px)}
-  50%{opacity:1;transform:translate(-26px,12px)}
-  58%{opacity:1;transform:translate(12px,6px)}
-  68%{opacity:1;transform:translate(48px,-2px)}
-  76%,82%{opacity:1;transform:translate(72px,-10px)}
-  84%,100%{opacity:0;transform:translate(72px,-10px)}
-}
-@keyframes sqOrb{0%,100%{opacity:1}50%{opacity:.5}}
-@keyframes sqWiz{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
-@keyframes sqLedR{0%,75%{opacity:1}76%,94%{opacity:0}95%,100%{opacity:1}}
-@keyframes sqLedG{0%,75%{opacity:0}76%,94%{opacity:1}95%,100%{opacity:0}}
-@keyframes sqDoor{0%,77%{opacity:0}78%,94%{opacity:1}95%,100%{opacity:0}}
-@keyframes sqCur{0%,49%{opacity:1}50%,100%{opacity:0}}
+.front canvas{display:block;width:100%;height:auto;image-rendering:pixelated;background:#060315;margin-bottom:16px}
 .agent-doc{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:0 14px}
 .agent-doc>summary{display:flex;align-items:center;gap:8px;min-height:42px;font-size:13.5px;font-weight:650;color:var(--ink);list-style:none;cursor:pointer}
 .agent-doc>summary::-webkit-details-marker{display:none}
@@ -695,150 +657,14 @@ const authPage = (
 const password = (name: string, label: string, autocomplete: string) =>
   html`<label>${label}<input name="${name}" type="password" autocomplete="${autocomplete}" required></label>`
 
-/** The front page: low-fi pixel oracle scene for humans, collapsible agent instructions for curl/SKILL.md. */
-const frontScene = html`<figure class="sq-stage">
-  <svg class="sq-svg" viewBox="0 0 320 156" shape-rendering="crispEdges" role="img" aria-label="Space Quest-style bridge perspective: a small robot rolls up to a cloaked wizard on the central dais, receives a lavender keycard, and opens only the matching lavender door along the curved bulkhead">
-    <!-- Classic AGI top status bar -->
-    <rect width="320" height="12" fill="#f1f2fc"/>
-    <text x="8" y="9" fill="#0d0e1a" font-family="ui-monospace,monospace" font-size="8" font-weight="700">Grants: 1h</text>
-    <text x="236" y="9" fill="#0d0e1a" font-family="ui-monospace,monospace" font-size="8" font-weight="700">Keys: sealed</text>
-
-    <!-- Deep space panoramic window -->
-    <rect y="12" width="320" height="62" fill="#02030a"/>
-    <rect x="16" y="20" width="2" height="2" fill="#ffffff"/>
-    <rect x="38" y="34" width="2" height="2" fill="#5b6ee1"/>
-    <rect x="64" y="24" width="2" height="2" fill="#8acaff"/>
-    <rect x="102" y="18" width="2" height="2" fill="#ffffff"/>
-    <rect x="132" y="30" width="2" height="2" fill="#5b6ee1"/>
-    <rect x="192" y="20" width="2" height="2" fill="#8acaff"/>
-    <rect x="218" y="32" width="2" height="2" fill="#ffffff"/>
-    <rect x="276" y="22" width="2" height="2" fill="#5b6ee1"/>
-    <rect x="298" y="36" width="2" height="2" fill="#ffffff"/>
-    <!-- Horizontal window mullion & curved cobalt ribs -->
-    <rect y="38" width="320" height="3" fill="#23309e"/>
-    <polygon points="74,12 88,12 60,72 44,72" fill="#23309e"/>
-    <polygon points="78,12 84,12 56,72 50,72" fill="#4f60e8"/>
-    <polygon points="232,12 246,12 276,72 260,72" fill="#23309e"/>
-    <polygon points="236,12 242,12 270,72 264,72" fill="#4f60e8"/>
-
-    <!-- Curved back bulkhead wall -->
-    <polygon points="0,70 64,62 256,62 320,70 320,92 256,84 64,84 0,92" fill="#1b2478"/>
-    <polygon points="0,70 64,62 256,62 320,70 320,74 256,66 64,66 0,74" fill="#4f60e8"/>
-
-    <!-- 3 colored doors along the back bulkhead -->
-    <!-- Door 1: Blue (left-back, stays locked) -->
-    <rect x="76" y="54" width="24" height="30" fill="#142b47"/>
-    <rect x="79" y="57" width="18" height="27" fill="#1e4470"/>
-    <rect x="79" y="59" width="18" height="3" fill="#8acaff"/>
-    <rect x="72" y="68" width="3" height="6" fill="#3a416b"/>
-    <rect x="73" y="69" width="1" height="2" fill="#ff5555"/>
-
-    <!-- Door 2: Lavender (right-back, matching keycard opens this one!) -->
-    <rect x="218" y="54" width="24" height="30" fill="#322670"/>
-    <rect x="221" y="57" width="18" height="27" fill="#4b3da8"/>
-    <rect x="221" y="59" width="18" height="3" fill="#c5baff"/>
-    <g class="sq-door-open">
-      <rect x="221" y="57" width="18" height="27" fill="#c5baff"/>
-      <rect x="224" y="60" width="12" height="24" fill="#f7f4ff"/>
-    </g>
-    <rect x="214" y="68" width="3" height="6" fill="#3a416b"/>
-    <rect class="sq-led-r" x="215" y="69" width="1" height="2" fill="#ff5555"/>
-    <rect class="sq-led-g" x="215" y="69" width="1" height="2" fill="#52d18a"/>
-
-    <!-- Door 3: Amber (far right, stays locked) -->
-    <rect x="252" y="58" width="22" height="28" fill="#4f2f12"/>
-    <rect x="255" y="61" width="16" height="25" fill="#78491d"/>
-    <rect x="255" y="63" width="16" height="3" fill="#ffcf90"/>
-    <rect x="248" y="71" width="3" height="6" fill="#3a416b"/>
-    <rect x="249" y="72" width="1" height="2" fill="#ff5555"/>
-
-    <!-- Perspective crimson/burgundy bridge floor (Space Quest homage!) -->
-    <polygon points="0,92 64,84 256,84 320,92 320,136 0,136" fill="#7a151b"/>
-    <polygon points="0,126 320,126 320,136 0,136" fill="#520c10"/>
-    <!-- Perspective floor grid lines -->
-    <line x1="160" y1="84" x2="160" y2="136" stroke="#160609" stroke-width="2"/>
-    <line x1="88" y1="84" x2="16" y2="136" stroke="#160609" stroke-width="2"/>
-    <line x1="232" y1="84" x2="304" y2="136" stroke="#160609" stroke-width="2"/>
-    <line x1="30" y1="108" x2="290" y2="108" stroke="#160609" stroke-width="2"/>
-
-    <!-- Angled side consoles (foreground left & right) -->
-    <polygon points="0,92 56,86 72,96 0,112" fill="#3a49c9"/>
-    <polygon points="0,112 72,96 72,108 0,124" fill="#18206b"/>
-    <rect x="14" y="96" width="6" height="3" fill="#ff8f3f"/>
-    <rect x="24" y="94" width="6" height="3" fill="#8acaff"/>
-    <polygon points="320,92 264,86 248,96 320,112" fill="#3a49c9"/>
-    <polygon points="320,112 248,96 248,108 320,124" fill="#18206b"/>
-    <rect x="292" y="96" width="6" height="3" fill="#c5baff"/>
-    <rect x="280" y="94" width="6" height="3" fill="#52d18a"/>
-
-    <!-- Central pedestal / dais (just like the Space Quest bridge) -->
-    <polygon points="132,102 188,102 198,114 122,114" fill="#23309e"/>
-    <polygon points="138,98 182,98 188,104 132,104" fill="#5b6ee1"/>
-    <rect x="142" y="100" width="36" height="3" fill="#14194a"/>
-
-    <!-- Mysterious Oracular Wizard standing on the central dais -->
-    <g class="sq-wiz">
-      <rect x="158" y="42" width="4" height="4" fill="#5b4bc4"/>
-      <rect x="156" y="46" width="8" height="4" fill="#5b4bc4"/>
-      <rect x="154" y="50" width="12" height="4" fill="#4b3da8"/>
-      <rect x="150" y="54" width="20" height="3" fill="#7c6cf0"/>
-      <rect x="154" y="57" width="12" height="9" fill="#0d0e1a"/>
-      <rect x="156" y="60" width="2" height="2" fill="#ffcf90"/>
-      <rect x="162" y="60" width="2" height="2" fill="#ffcf90"/>
-      <rect x="152" y="66" width="16" height="34" fill="#3a2f82"/>
-      <rect x="156" y="66" width="8" height="34" fill="#4b3da8"/>
-      <rect x="158" y="72" width="4" height="22" fill="#c5baff"/>
-      <!-- Staff & glowing orb -->
-      <rect x="172" y="56" width="2" height="44" fill="#8b6b4a"/>
-      <rect class="sq-orb" x="170" y="50" width="6" height="6" fill="#8acaff"/>
-      <rect class="sq-orb" x="172" y="52" width="2" height="2" fill="#ffffff"/>
-    </g>
-
-    <!-- Glowing Lavender keycard handed from wizard to bot to Door 2 -->
-    <g class="sq-card">
-      <rect x="144" y="76" width="8" height="5" fill="#c5baff"/>
-      <rect x="146" y="78" width="4" height="1" fill="#ffffff"/>
-    </g>
-
-    <!-- Speech bubble when bot asks at the dais -->
-    <g class="sq-bubble">
-      <rect x="104" y="66" width="24" height="12" fill="#eef0fa"/>
-      <rect x="114" y="78" width="4" height="2" fill="#eef0fa"/>
-      <rect x="108" y="70" width="4" height="2" fill="#5341be"/>
-      <rect x="114" y="70" width="4" height="2" fill="#5341be"/>
-      <rect x="120" y="70" width="4" height="2" fill="#ff8f3f"/>
-    </g>
-
-    <!-- Space Quest-esque little robot rolling across the bridge floor -->
-    <g class="sq-bot">
-      <rect x="52" y="92" width="2" height="4" fill="#8acaff"/>
-      <rect x="51" y="90" width="4" height="2" fill="#ffcf90"/>
-      <rect x="46" y="96" width="14" height="10" fill="#b4bddb"/>
-      <rect x="48" y="98" width="10" height="5" fill="#181c2e"/>
-      <rect x="50" y="100" width="2" height="2" fill="#63b3ed"/>
-      <rect x="54" y="100" width="2" height="2" fill="#63b3ed"/>
-      <rect x="44" y="106" width="18" height="11" fill="#8892b5"/>
-      <rect x="48" y="109" width="10" height="4" fill="#323854"/>
-      <rect x="50" y="110" width="2" height="2" fill="#52d18a"/>
-      <rect x="44" y="117" width="18" height="5" fill="#3a405c"/>
-      <rect x="46" y="119" width="3" height="2" fill="#181c2e"/>
-      <rect x="52" y="119" width="3" height="2" fill="#181c2e"/>
-      <rect x="57" y="119" width="3" height="2" fill="#181c2e"/>
-    </g>
-
-    <!-- Classic AGI bottom command parser -->
-    <rect y="136" width="320" height="20" fill="#000000"/>
-    <text x="8" y="149" fill="#f1f2fc" font-family="ui-monospace,monospace" font-size="9">&gt; ask oracle for lavender door (1h)</text>
-    <rect class="sq-cur" x="206" y="142" width="6" height="8" fill="#f1f2fc"/>
-  </svg>
-</figure>`
+const castleArt = readFileSync(new URL('./castle.png', import.meta.url), 'base64')
 
 export const frontPage = (help: string) => {
   const clean = help.replace(/^---\n[\s\S]*?\n---\n/, '')
   const split = clean.indexOf('\n---\n')
   const introMd = split === -1 ? '' : clean.slice(0, split)
   const agentMd = split === -1 ? clean : clean.slice(split + 5)
-  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style></head><body><main class="front"><header><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><div class="front-nav"><a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener">GitHub ↗</a><a href="/admin" class="btn primary">Owner sign-in</a></div></header>${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}</section>` : ''}${frontScene}<details class="agent-doc"><summary>Agent instructions (SKILL.md · plain Markdown for curl)</summary><article class="doc">${raw(marked.parse(agentMd, { async: false }))}</article></details></main></body></html>`
+  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style></head><body><main class="front"><header><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><div class="front-nav"><a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener">GitHub ↗</a><a href="/admin" class="btn primary">Admin →</a></div></header>${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}</section>` : ''}<canvas width="240" height="150" data-art="data:image/png;base64,${castleArt}" role="img" aria-label="The Speaker keeps the original keys. A little tracked droid receives a temporary key that lights just one castle door."></canvas><script>(${raw(castle.toString())})()</script><details class="agent-doc"><summary>Agent instructions</summary><article class="doc">${raw(marked.parse(agentMd, { async: false }))}</article></details></main></body></html>`
 }
 
 export const signInPage = (

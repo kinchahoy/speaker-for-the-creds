@@ -5,7 +5,7 @@ description: "Get timeboxed, owner-approved access through speaker-creds: HTTP A
 
 # `✍︎` speaker-creds
 
-If you’re a human, you probably want the admin login to the top left, this page is primarily instructions for agents to efficiently ask speaker for safe temporary credentials for APIs and services.
+Agents request temporary access. The owner decides what to share and for how long.
 
 ---
 
