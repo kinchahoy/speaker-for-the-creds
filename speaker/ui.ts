@@ -241,39 +241,53 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 .front{max-width:44rem;margin:0 auto;padding:22px 0 44px}
 .front>header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding-bottom:12px;margin-bottom:18px;border-bottom:1px solid var(--line)}
 .front .auth-brand{margin:0;font-size:17px}
-.front-intro{font-size:14px;line-height:1.55;margin-bottom:16px}
+.front-intro{font-size:14px;line-height:1.55;margin-bottom:14px}
 .front-intro h1{font-size:20px;letter-spacing:-.4px;margin:0 0 6px}
-.front-intro p{margin:0;color:var(--muted)}
-.demos{display:grid;gap:12px;margin:16px 0 18px}
-.demo-card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow:hidden}
-.demo-lbl{font:600 11px/1 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:8px}
-.gate-svg{display:block;width:100%;height:auto;max-height:76px}
-.gate-box{fill:var(--surface-2);stroke:var(--strong);stroke-width:1.2}
-.gate-mid{fill:var(--tint);stroke:var(--accent);stroke-width:1.4}
-.gate-txt{fill:var(--ink);font:600 11px ui-monospace,monospace;text-anchor:middle}
-.gate-sub{fill:var(--muted);font:10px ui-monospace,monospace;text-anchor:middle}
-.gate-wire{stroke:var(--strong);stroke-width:1.5;stroke-dasharray:4 4}
-.pkt-in{fill:var(--muted);animation:pktIn 3.6s linear infinite}
-.pkt-out{fill:var(--accent);animation:pktOut 3.6s linear infinite}
-.gate-pulse{fill:none;stroke:var(--accent);stroke-width:1.5;animation:gatePulse 3.6s ease-out infinite}
-@keyframes pktIn{0%{transform:translateX(0);opacity:0}8%{opacity:1}42%{transform:translateX(124px);opacity:1}48%,100%{transform:translateX(124px);opacity:0}}
-@keyframes gatePulse{0%,42%{opacity:0;transform:scale(.95)}50%{opacity:1;transform:scale(1.04)}62%,100%{opacity:0;transform:scale(1.12)}}
-@keyframes pktOut{0%,52%{transform:translateX(0);opacity:0}58%{opacity:1}92%{transform:translateX(124px);opacity:1}100%{transform:translateX(124px);opacity:0}}
-.pixel-wrap{display:flex;align-items:center;gap:14px;position:relative;padding:6px 10px;border-radius:8px;background:light-dark(#151828,#0d0f18);color:#d7daf0;overflow:hidden}
-.pixel-wrap::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,transparent 0 2px,rgba(255,255,255,.04) 2px 3px);pointer-events:none}
-.pixel-svg{width:36px;height:36px;flex:none;image-rendering:pixelated;animation:pixBob 2.4s steps(2,end) infinite}
-@keyframes pixBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
-.pixel-meta{font:12px/1.45 ui-monospace,monospace;min-width:0}
-.pixel-meta b{color:#c5baff;letter-spacing:.04em}
-.pixel-meta span{display:block;color:#8e95b8;font-size:11.5px}
-.ticker{font:12px/1.55 ui-monospace,monospace;background:light-dark(#151828,#0d0f18);color:#d7daf0;border-radius:8px;padding:9px 12px;display:grid;gap:3px}
-.tick-line{display:flex;gap:8px;opacity:.45;animation:tickHi 4.5s steps(1,end) infinite}
-.tick-line:nth-child(2){animation-delay:1.5s}
-.tick-line:nth-child(3){animation-delay:3s}
-.tick-line b{color:#c5baff;font-weight:600}
-.tick-line em{color:#ffcf90;font-style:normal}
-.tick-line i{color:#52d18a;font-style:normal}
-@keyframes tickHi{0%,33%{opacity:1}34%,100%{opacity:.4}}
+.front-intro p{margin:0 0 8px;color:var(--muted)}
+.front-links{display:flex;gap:14px;align-items:center;font-size:13px}
+.sq-stage{margin:14px 0 18px;border:1px solid var(--line);border-radius:10px;background:#0d0e1a;overflow:hidden;box-shadow:light-dark(0 6px 20px rgba(18,22,40,.12),none)}
+.sq-svg{display:block;width:100%;height:auto;image-rendering:pixelated}
+.sq-cap{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 12px;border-top:1px solid #262a42;background:#131526;color:#b8bfe0;font:12px/1.4 ui-monospace,monospace}
+.sq-cap a{color:#c5baff;text-decoration:none;white-space:nowrap}
+.sq-cap a:hover{text-decoration:underline}
+.sq-bot{animation:sqBot 7.2s steps(1,end) infinite}
+.sq-card{animation:sqCard 7.2s steps(1,end) infinite}
+.sq-orb{animation:sqOrb 2.4s steps(2,end) infinite}
+.sq-wiz{animation:sqWiz 3.2s steps(2,end) infinite}
+.sq-led-r{animation:sqLedR 7.2s steps(1,end) infinite}
+.sq-led-g{animation:sqLedG 7.2s steps(1,end) infinite}
+.sq-door-open{animation:sqDoor 7.2s steps(1,end) infinite}
+.sq-bubble{animation:sqBub 7.2s steps(1,end) infinite}
+@keyframes sqBot{
+  0%{transform:translateX(0)}
+  8%{transform:translateX(14px)}
+  16%{transform:translateX(28px)}
+  24%{transform:translateX(42px)}
+  32%,50%{transform:translateX(56px)}
+  58%{transform:translateX(84px)}
+  66%{transform:translateX(112px)}
+  74%,92%{transform:translateX(134px)}
+  100%{transform:translateX(0)}
+}
+@keyframes sqBub{
+  0%,28%{opacity:0}
+  32%,46%{opacity:1}
+  48%,100%{opacity:0}
+}
+@keyframes sqCard{
+  0%,40%{opacity:0;transform:translate(0,0)}
+  44%{opacity:1;transform:translate(-10px,0)}
+  50%{opacity:1;transform:translate(-18px,4px)}
+  58%{opacity:1;transform:translate(10px,4px)}
+  66%{opacity:1;transform:translate(38px,4px)}
+  74%,82%{opacity:1;transform:translate(62px,2px)}
+  86%,100%{opacity:0;transform:translate(62px,2px)}
+}
+@keyframes sqOrb{0%,100%{opacity:1}50%{opacity:.55}}
+@keyframes sqWiz{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+@keyframes sqLedR{0%,75%{opacity:1}76%,94%{opacity:0}95%,100%{opacity:1}}
+@keyframes sqLedG{0%,75%{opacity:0}76%,94%{opacity:1}95%,100%{opacity:0}}
+@keyframes sqDoor{0%,77%{opacity:0}78%,94%{opacity:1}95%,100%{opacity:0}}
 .agent-doc{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:0 14px}
 .agent-doc>summary{display:flex;align-items:center;gap:8px;min-height:42px;font-size:13.5px;font-weight:650;color:var(--ink);list-style:none;cursor:pointer}
 .agent-doc>summary::-webkit-details-marker{display:none}
@@ -681,53 +695,105 @@ const authPage = (
 const password = (name: string, label: string, autocomplete: string) =>
   html`<label>${label}<input name="${name}" type="password" autocomplete="${autocomplete}" required></label>`
 
-/** The front page: the agent help (speaker's own skill, trusted Markdown) set as a document, with the owner's way in on top. */
-const frontDemos = html`<div class="demos" aria-label="Architecture previews">
-  <div class="demo-card">
-    <div class="demo-lbl">1 · Vault Gate</div>
-    <svg class="gate-svg" viewBox="0 0 560 72" role="img" aria-label="Agent sends request to Speaker, owner approves, Speaker injects credential to upstream">
-      <line class="gate-wire" x1="112" y1="36" x2="226" y2="36"/>
-      <line class="gate-wire" x1="334" y1="36" x2="448" y2="36"/>
-      <rect class="gate-box" x="12" y="14" width="100" height="44" rx="8"/>
-      <text class="gate-txt" x="62" y="34">Agent</text>
-      <text class="gate-sub" x="62" y="48">no keys</text>
-      <rect class="gate-mid" x="226" y="10" width="108" height="52" rx="9"/>
-      <rect class="gate-pulse" x="226" y="10" width="108" height="52" rx="9" style="transform-origin:280px 36px"/>
-      <text class="gate-txt" x="280" y="33">Speaker</text>
-      <text class="gate-sub" x="280" y="48">allow · inject</text>
-      <rect class="gate-box" x="448" y="14" width="100" height="44" rx="8"/>
-      <text class="gate-txt" x="498" y="34">API / SSH</text>
-      <text class="gate-sub" x="498" y="48">scoped</text>
-      <rect class="pkt-in" x="112" y="32" width="8" height="8" rx="2"/>
-      <rect class="pkt-out" x="334" y="32" width="8" height="8" rx="2"/>
-    </svg>
-  </div>
-  <div class="demo-card">
-    <div class="demo-lbl">2 · Low-bit Pixel Key</div>
-    <div class="pixel-wrap">
-      <svg class="pixel-svg" viewBox="0 0 16 16" aria-hidden="true">
-        <path fill="#c5baff" d="M4 3h5v1h1v5H9v1H4V9H3V4h1zm1 2v3h3V5z"/>
-        <path fill="#8acaff" d="M10 6h5v2h-1v2h-1V8h-1v1h-1V8h-1z"/>
-      </svg>
-      <div class="pixel-meta"><b>VAULT_GATE // READY</b><span>keys stay in memory · timeboxed grants · one-click revoke</span></div>
-    </div>
-  </div>
-  <div class="demo-card">
-    <div class="demo-lbl">3 · 3-Line Wire Loop</div>
-    <div class="ticker">
-      <div class="tick-line"><b>01</b><span>POST /_speaker/requests</span><em>github.read [team/app]</em></div>
-      <div class="tick-line"><b>02</b><span>OWNER /admin</span><i>Allow for 1h</i></div>
-      <div class="tick-line"><b>03</b><span>GET /github/repos/team/app</span><i>200 OK · key injected</i></div>
-    </div>
-  </div>
-</div>`
+/** The front page: low-fi pixel oracle scene for humans, collapsible agent instructions for curl/SKILL.md. */
+const frontScene = html`<figure class="sq-stage">
+  <svg class="sq-svg" viewBox="0 0 260 82" shape-rendering="crispEdges" role="img" aria-label="A small pixel robot approaches a cloaked wizard oracle, receives a glowing temporary keycard, and unlocks a vault door">
+    <!-- Starry EGA sky & stone floor -->
+    <rect width="260" height="82" fill="#0d0e1a"/>
+    <rect x="14" y="10" width="2" height="2" fill="#4f5682"/>
+    <rect x="48" y="16" width="2" height="2" fill="#7c85b8"/>
+    <rect x="86" y="8" width="2" height="2" fill="#4f5682"/>
+    <rect x="168" y="12" width="2" height="2" fill="#7c85b8"/>
+    <rect x="196" y="20" width="2" height="2" fill="#4f5682"/>
+    <rect x="0" y="64" width="260" height="2" fill="#2a2f4d"/>
+    <rect x="0" y="66" width="260" height="16" fill="#171a2d"/>
+    <rect x="20" y="70" width="16" height="2" fill="#232844"/>
+    <rect x="92" y="74" width="20" height="2" fill="#232844"/>
+    <rect x="176" y="70" width="18" height="2" fill="#232844"/>
+
+    <!-- Vault door on the right -->
+    <rect x="210" y="18" width="34" height="46" fill="#262b47"/>
+    <rect x="214" y="22" width="26" height="42" fill="#1b1f36"/>
+    <rect x="216" y="24" width="22" height="38" fill="#2e3559"/>
+    <!-- Open doorway glow -->
+    <g class="sq-door-open">
+      <rect x="216" y="24" width="22" height="38" fill="#ffcf90"/>
+      <rect x="220" y="28" width="14" height="34" fill="#fff2d1"/>
+    </g>
+    <!-- Card reader & LED -->
+    <rect x="202" y="40" width="6" height="10" fill="#3a416b"/>
+    <rect class="sq-led-r" x="204" y="42" width="2" height="2" fill="#ff6b6b"/>
+    <rect class="sq-led-g" x="204" y="42" width="2" height="2" fill="#52d18a"/>
+
+    <!-- Mysterious Oracular Wizard (center) -->
+    <g class="sq-wiz">
+      <!-- Pointy hat -->
+      <rect x="120" y="12" width="4" height="4" fill="#5b4bc4"/>
+      <rect x="118" y="16" width="8" height="4" fill="#5b4bc4"/>
+      <rect x="116" y="20" width="12" height="4" fill="#4b3da8"/>
+      <rect x="112" y="24" width="20" height="3" fill="#7c6cf0"/>
+      <!-- Hood & glowing eyes -->
+      <rect x="116" y="27" width="12" height="9" fill="#141626"/>
+      <rect x="118" y="30" width="2" height="2" fill="#ffcf90"/>
+      <rect x="124" y="30" width="2" height="2" fill="#ffcf90"/>
+      <!-- Robe -->
+      <rect x="114" y="36" width="16" height="28" fill="#3a2f82"/>
+      <rect x="118" y="36" width="8" height="28" fill="#4b3da8"/>
+      <rect x="120" y="42" width="4" height="16" fill="#c5baff"/>
+      <!-- Staff & glowing key-orb -->
+      <rect x="134" y="24" width="2" height="40" fill="#8b6b4a"/>
+      <rect class="sq-orb" x="132" y="18" width="6" height="6" fill="#8acaff"/>
+      <rect class="sq-orb" x="134" y="20" width="2" height="2" fill="#ffffff"/>
+    </g>
+
+    <!-- Glowing temporary keycard handed from wizard to bot to door -->
+    <g class="sq-card">
+      <rect x="108" y="40" width="8" height="5" fill="#52d18a"/>
+      <rect x="110" y="42" width="4" height="1" fill="#ffffff"/>
+    </g>
+
+    <!-- Speech bubble when bot asks -->
+    <g class="sq-bubble">
+      <rect x="64" y="22" width="24" height="12" fill="#eef0fa"/>
+      <rect x="74" y="34" width="4" height="2" fill="#eef0fa"/>
+      <rect x="68" y="26" width="4" height="2" fill="#5341be"/>
+      <rect x="74" y="26" width="4" height="2" fill="#5341be"/>
+      <rect x="80" y="26" width="4" height="2" fill="#ff8f3f"/>
+    </g>
+
+    <!-- Space Quest-esque little robot -->
+    <g class="sq-bot">
+      <!-- Antenna -->
+      <rect x="26" y="34" width="2" height="4" fill="#8acaff"/>
+      <rect x="25" y="32" width="4" height="2" fill="#ffcf90"/>
+      <!-- Head -->
+      <rect x="20" y="38" width="14" height="10" fill="#9aa4c7"/>
+      <rect x="22" y="40" width="10" height="5" fill="#181c2e"/>
+      <rect x="24" y="42" width="2" height="2" fill="#63b3ed"/>
+      <rect x="28" y="42" width="2" height="2" fill="#63b3ed"/>
+      <!-- Body -->
+      <rect x="18" y="48" width="18" height="11" fill="#7c86a8"/>
+      <rect x="22" y="51" width="10" height="4" fill="#323854"/>
+      <rect x="24" y="52" width="2" height="2" fill="#52d18a"/>
+      <!-- Treads -->
+      <rect x="18" y="59" width="18" height="5" fill="#3a405c"/>
+      <rect x="20" y="61" width="3" height="2" fill="#181c2e"/>
+      <rect x="26" y="61" width="3" height="2" fill="#181c2e"/>
+      <rect x="31" y="61" width="3" height="2" fill="#181c2e"/>
+    </g>
+  </svg>
+  <figcaption class="sq-cap">
+    <span>If you’re a human, you probably wandered in by accident—this is where AI agents come to beg for temporary API passes instead of getting the actual keys.</span>
+    <a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener">GitHub README ↗</a>
+  </figcaption>
+</figure>`
 
 export const frontPage = (help: string) => {
   const clean = help.replace(/^---\n[\s\S]*?\n---\n/, '')
   const split = clean.indexOf('\n---\n')
   const introMd = split === -1 ? '' : clean.slice(0, split)
   const agentMd = split === -1 ? clean : clean.slice(split + 5)
-  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style></head><body><main class="front"><header><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><a href="/admin" class="btn primary">Owner sign-in</a></header>${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}</section>` : ''}${frontDemos}<details class="agent-doc"><summary>Agent instructions (SKILL.md · plain Markdown for curl)</summary><article class="doc">${raw(marked.parse(agentMd, { async: false }))}</article></details></main></body></html>`
+  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style></head><body><main class="front"><header><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><a href="/admin" class="btn primary">Owner sign-in</a></header>${frontScene}${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}</section>` : ''}<details class="agent-doc"><summary>Agent instructions (SKILL.md · plain Markdown for curl)</summary><article class="doc">${raw(marked.parse(agentMd, { async: false }))}</article></details></main></body></html>`
 }
 
 export const signInPage = (
