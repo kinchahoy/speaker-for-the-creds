@@ -40,11 +40,11 @@ export async function castle() {
     if (door || light < 1) sprite(0, 52, 44, 136, 47)
     if (light) {
       ctx.globalAlpha = light
-      if (door) sprite(108 + 32 * door, 29, 44, gate - 14, floor - 37)
+      if (door) sprite(108 + 32 * door, 29, 44, gate - 14, floor - 38)
       else ctx.drawImage(art, 136, 47, 52, 44, 136, 47, 52, 44)
-      for (const x of [gate - (door ? 12 : 14), gate + (door ? 11 : 12)]) {
-        if (door) dot(x - 1, 65, ink, 3, 2)
-        flame(x, 64)
+      for (const x of [gate - (door ? 12 : 14), gate + 12]) {
+        const flicker = (Math.floor(tick / 3) + Number(x > gate)) % 3
+        ctx.drawImage(art, 100 + 8 * flicker, 165, 7, 13, x - 3, 58, 7, 13)
       }
       ctx.globalAlpha = 1
     }
