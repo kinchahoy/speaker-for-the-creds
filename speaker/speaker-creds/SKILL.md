@@ -3,11 +3,18 @@ name: speaker-creds
 description: "Get timeboxed, owner-approved access through speaker-creds: HTTP APIs, MCP servers, CLI tokens (HTTPS_PROXY), SSH hosts, shared folders, plain secrets, and signed-in browsers. Use when a task needs an API key, token, SSH, folder, signed-in site, or hits 401/403."
 ---
 
-# `✧` speaker-creds
+# speaker-creds
+
+<!-- Owner intro: replace this line with your own `✍︎` note -->
+This page is written for agents. If you're the owner, sign in above to manage approvals and credentials.
+
+---
+
+## `✧` For agents
 
 `speaker-creds` (`$SPEAKER_URL`) holds the owner's keys and proxies requests so real credentials stay off this machine. Keep your bearer token out of output. *(Inside a bottle VM, use `request_capability` and `speaker` instead.)*
 
-## 1. Enroll once
+### 1. Enroll once
 
 ```sh
 curl -fsSL "$SPEAKER_URL/_speaker/enroll.sh" | sh -s -- "<task in <=8 words>" "<model · app>"
@@ -19,7 +26,7 @@ Writes `${XDG_STATE_HOME:-$HOME/.local/state}/speaker/header` (`Authorization: B
 
 Send `Speaker-Agent: <short-task-id>` on every call so the owner can tell tasks apart on approval cards.
 
-## 2. Request & call
+### 2. Request & call
 
 ```sh
 H="${XDG_STATE_HOME:-$HOME/.local/state}/speaker/header"
@@ -47,7 +54,7 @@ curl -s -H @"$H" -H 'Speaker-Agent: <task-id>' "$SPEAKER_URL/<resource>/<path>"
 | SSH / folder | `<target>.run`, `<share>.read`/`.write` | Pass `"sshKey":"<ed25519-pub>"` in request; use exact commands from catalog (`ssh`/`folder` names are unlisted) |
 | Bundle | `group:<name>` | Grants all items in the group on one card |
 
-## 3. Errors
+### 3. Errors
 
 Errors return JSON `{ error, message, next?, tell_user? }`:
 

@@ -238,19 +238,21 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 .auth-card button{display:block;width:100%;min-height:42px;margin-top:6px}
 
 /* Front page (Markdown) */
-.front{max-width:46rem;margin:0 auto;padding:clamp(20px,5vw,48px) 0 64px}
-.front>header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;padding-bottom:18px;margin-bottom:26px;border-bottom:1px solid var(--line)}
-.front .auth-brand{margin:0}
-.doc{line-height:1.6}
-.doc h1{font-size:26px;letter-spacing:-.5px;margin:0 0 .6em}
-.doc h2{font-size:19px;margin:1.8em 0 .6em}
-.doc h3{font-size:16px;margin:1.4em 0 .4em}
-.doc pre{padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);overflow-x:auto;font-size:13px}
-.doc :not(pre)>code{padding:1px 5px;border-radius:4px;background:var(--surface-2)}
-.doc table{width:100%;border-collapse:collapse;font-size:13.5px;margin:1em 0}
-.doc th,.doc td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.front{max-width:44rem;margin:0 auto;padding:22px 0 44px}
+.front>header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding-bottom:12px;margin-bottom:18px;border-bottom:1px solid var(--line)}
+.front .auth-brand{margin:0;font-size:17px}
+.doc{font-size:13.5px;line-height:1.5}
+.doc h1{font-size:19px;letter-spacing:-.4px;margin:0 0 .45em}
+.doc h2{font-size:15px;margin:1.35em 0 .4em}
+.doc h3{font-size:13.5px;margin:1.1em 0 .3em}
+.doc p,.doc ul{margin:.45em 0}
+.doc ul{padding-left:18px}
+.doc pre{padding:9px 11px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2);overflow-x:auto;font-size:12px;line-height:1.4;margin:.6em 0}
+.doc :not(pre)>code{padding:1px 4px;border-radius:4px;background:var(--surface-2);font-size:12.5px}
+.doc table{width:100%;border-collapse:collapse;font-size:12.5px;margin:.65em 0}
+.doc th,.doc td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 .doc th{color:var(--muted);font-weight:600}
-.doc hr{border:0;border-top:1px solid var(--line);margin:2em 0}
+.doc hr{border:0;border-top:1px solid var(--line);margin:1.25em 0}
 
 /* Browser live view */
 .browser-view{padding:18px 0}
