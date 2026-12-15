@@ -62,6 +62,7 @@ const settings = () => shared("speaker.settings") as Settings | undefined;
 const dismissedIds = () => new Set((shared("speaker.dismissedFailures") as string[] | undefined) ?? []);
 const shortModel = (id?: string) => (id ? (id.split("/").pop() ?? id) : "");
 const endpointOf = (id: string) => (id.includes("/") ? id.split("/")[0]! : "other");
+const seen = new Set<string>(); // shared by the docked and inbox copies so a request is toasted once
 let token: string | undefined; // the owner API bearer token; gone when the speaker URL changes or speaker answers 401 (kept in the OS vault, see below)
 let publicUrl: string | undefined; // speaker's PUBLIC_URL, from the same sign-in
 
@@ -77,7 +78,8 @@ const log = (line: string) => {
 
 // OS-protected token storage: macOS Keychain, Windows DPAPI (user-scoped blob in appHome()); elsewhere memory only.
 // The secret is "<speaker url> <public url> <token>", so a token never goes to another URL. The token travels on argv (security has no stdin form).
-const secretFile = () => `${appHome()}\\speaker.token`;
+const psQuote = (s: string) => s.replace(/'/g, "''"); // inside a PowerShell single-quoted string
+const secretFile = () => psQuote(`${appHome()}\\speaker.token`);
 const ps = (script: string) => exec("powershell.exe", ["-NoProfile", "-Command", script]);
 const vaults = {
   macos: {
@@ -88,7 +90,7 @@ const vaults = {
   windows: {
     load: () => ps(`(New-Object PSCredential 'x', (ConvertTo-SecureString (Get-Content '${secretFile()}'))).GetNetworkCredential().Password`),
     save: (_url: string, secret: string) =>
-      ps(`ConvertTo-SecureString '${secret}' -AsPlainText -Force | ConvertFrom-SecureString | Set-Content '${secretFile()}'`),
+      ps(`ConvertTo-SecureString '${psQuote(secret)}' -AsPlainText -Force | ConvertFrom-SecureString | Set-Content '${secretFile()}'`),
     clear: () => ps(`Remove-Item -Force '${secretFile()}'`),
   },
 };
@@ -166,8 +168,11 @@ const span = (ms: number) =>
       : ms < 48 * 3_600_000
         ? `${Math.floor(ms / 3_600_000)}h`
         : `${Math.floor(ms / 86_400_000)}d`;
-const since = (when: number | string) => span(Date.now() - (typeof when === "string" ? Date.parse(when) : when)); // epoch ms or ISO
-const ago = (when: number | string) => `${since(when)} ago`;
+const since = (when: number | string) => {
+  const t = typeof when === "string" ? Date.parse(when) : when; // epoch ms or ISO
+  return Number.isFinite(t) ? span(Math.max(0, Date.now() - t)) : "";
+};
+const ago = (when: number | string) => (since(when) ? `${since(when)} ago` : "");
 const plain = (text: string) =>
   text
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -193,7 +198,6 @@ export default class Speaker extends View {
   models: BottleModel[];
   localModel: LocalModelState | undefined;
   highlight: Set<string>;
-  seen: Set<string>;
   shown: Set<string>;
   wasActive: boolean;
   view: string | undefined;
@@ -234,7 +238,6 @@ export default class Speaker extends View {
     this.templates = [];
     this.models = [];
     this.highlight = new Set(); // request ids whose cards are marked (from an agent's "waiting for approval")
-    this.seen = new Set();
     this.shown = new Set(settings()?.url ? [] : ["conn"]); // open disclosures
     this.wasActive = true;
     if (this.inbox) {
@@ -339,9 +342,10 @@ export default class Speaker extends View {
         this.error = (error as Error).message;
       }
       await Promise.all([this.loadSpeaker(), this.loadAgents()]);
-      if (!this.inbox)
-        for (const r of this.pending.filter((r) => !this.seen.has(r.id))) {
-          this.seen.add(r.id);
+      if (this.inbox) for (const r of this.pending) seen.add(r.id);
+      else
+        for (const r of this.pending.filter((r) => !seen.has(r.id))) {
+          seen.add(r.id);
           notify({
             title: `${r.who.label} asks for access`,
             body: r.items.map((i) => i.item).join(", "),
@@ -364,7 +368,13 @@ export default class Speaker extends View {
     }
   }
 
-  async loadAgents() {
+  // One bottle call at a time: they can be slow SSH round trips, and overlapping refreshes would stack up.
+  loading?: Promise<void>;
+  loadAgents() {
+    return (this.loading ??= this.fetchAgents().finally(() => (this.loading = undefined)));
+  }
+
+  async fetchAgents() {
     // A local bottle needs no URL; one on another machine without a URL is asked through its own CLI there.
     const bottle = settings()?.bottle || (machine() ? "bottle ls --json" : "http://127.0.0.1:7001");
     let answered = false;
