@@ -245,49 +245,50 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 .front-intro h1{font-size:20px;letter-spacing:-.4px;margin:0 0 6px}
 .front-intro p{margin:0 0 8px;color:var(--muted)}
 .front-links{display:flex;gap:14px;align-items:center;font-size:13px}
-.sq-stage{margin:14px 0 18px;border:1px solid var(--line);border-radius:10px;background:#0d0e1a;overflow:hidden;box-shadow:light-dark(0 6px 20px rgba(18,22,40,.12),none)}
+.sq-stage{margin:14px 0 18px;border:1px solid var(--line);border-radius:10px;background:#000;overflow:hidden;box-shadow:light-dark(0 8px 24px rgba(18,22,40,.16),none)}
 .sq-svg{display:block;width:100%;height:auto;image-rendering:pixelated}
 .sq-cap{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 12px;border-top:1px solid #262a42;background:#131526;color:#b8bfe0;font:12px/1.4 ui-monospace,monospace}
 .sq-cap a{color:#c5baff;text-decoration:none;white-space:nowrap}
 .sq-cap a:hover{text-decoration:underline}
-.sq-bot{animation:sqBot 7.2s steps(1,end) infinite}
-.sq-card{animation:sqCard 7.2s steps(1,end) infinite}
-.sq-orb{animation:sqOrb 2.4s steps(2,end) infinite}
-.sq-wiz{animation:sqWiz 3.2s steps(2,end) infinite}
-.sq-led-r{animation:sqLedR 7.2s steps(1,end) infinite}
-.sq-led-g{animation:sqLedG 7.2s steps(1,end) infinite}
-.sq-door-open{animation:sqDoor 7.2s steps(1,end) infinite}
-.sq-bubble{animation:sqBub 7.2s steps(1,end) infinite}
+.sq-bot{animation:sqBot 8s steps(1,end) infinite}
+.sq-card{animation:sqCard 8s steps(1,end) infinite}
+.sq-orb{animation:sqOrb 2.2s steps(2,end) infinite}
+.sq-wiz{animation:sqWiz 3s steps(2,end) infinite}
+.sq-led-r{animation:sqLedR 8s steps(1,end) infinite}
+.sq-led-g{animation:sqLedG 8s steps(1,end) infinite}
+.sq-door-open{animation:sqDoor 8s steps(1,end) infinite}
+.sq-bubble{animation:sqBub 8s steps(1,end) infinite}
+.sq-cur{animation:sqCur 1s steps(2,end) infinite}
 @keyframes sqBot{
-  0%{transform:translateX(0)}
-  8%{transform:translateX(14px)}
-  16%{transform:translateX(28px)}
-  24%{transform:translateX(42px)}
-  32%,50%{transform:translateX(54px)}
-  58%{transform:translateX(84px)}
-  66%{transform:translateX(118px)}
-  74%,92%{transform:translateX(152px)}
-  100%{transform:translateX(0)}
+  0%{transform:translate(0,0)}
+  10%{transform:translate(22px,-6px)}
+  20%{transform:translate(46px,-12px)}
+  30%,48%{transform:translate(68px,-16px)}
+  58%{transform:translate(106px,-22px)}
+  68%{transform:translate(142px,-30px)}
+  76%,92%{transform:translate(166px,-36px)}
+  100%{transform:translate(0,0)}
 }
 @keyframes sqBub{
   0%,28%{opacity:0}
-  32%,46%{opacity:1}
+  30%,46%{opacity:1}
   48%,100%{opacity:0}
 }
 @keyframes sqCard{
   0%,40%{opacity:0;transform:translate(0,0)}
-  44%{opacity:1;transform:translate(-10px,0)}
-  50%{opacity:1;transform:translate(-18px,4px)}
-  58%{opacity:1;transform:translate(12px,4px)}
-  66%{opacity:1;transform:translate(46px,4px)}
-  74%,82%{opacity:1;transform:translate(82px,2px)}
-  86%,100%{opacity:0;transform:translate(82px,2px)}
+  44%{opacity:1;transform:translate(-14px,6px)}
+  50%{opacity:1;transform:translate(-26px,12px)}
+  58%{opacity:1;transform:translate(12px,6px)}
+  68%{opacity:1;transform:translate(48px,-2px)}
+  76%,82%{opacity:1;transform:translate(72px,-10px)}
+  84%,100%{opacity:0;transform:translate(72px,-10px)}
 }
-@keyframes sqOrb{0%,100%{opacity:1}50%{opacity:.55}}
+@keyframes sqOrb{0%,100%{opacity:1}50%{opacity:.5}}
 @keyframes sqWiz{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
 @keyframes sqLedR{0%,75%{opacity:1}76%,94%{opacity:0}95%,100%{opacity:1}}
 @keyframes sqLedG{0%,75%{opacity:0}76%,94%{opacity:1}95%,100%{opacity:0}}
 @keyframes sqDoor{0%,77%{opacity:0}78%,94%{opacity:1}95%,100%{opacity:0}}
+@keyframes sqCur{0%,49%{opacity:1}50%,100%{opacity:0}}
 .agent-doc{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:0 14px}
 .agent-doc>summary{display:flex;align-items:center;gap:8px;min-height:42px;font-size:13.5px;font-weight:650;color:var(--ink);list-style:none;cursor:pointer}
 .agent-doc>summary::-webkit-details-marker{display:none}
@@ -697,98 +698,139 @@ const password = (name: string, label: string, autocomplete: string) =>
 
 /** The front page: low-fi pixel oracle scene for humans, collapsible agent instructions for curl/SKILL.md. */
 const frontScene = html`<figure class="sq-stage">
-  <svg class="sq-svg" viewBox="0 0 280 82" shape-rendering="crispEdges" role="img" aria-label="A small pixel robot approaches a cloaked wizard oracle, receives a lavender keycard, rolls past the blue door, and unlocks only the matching lavender door while the amber door stays locked">
-    <!-- Starry EGA sky & stone floor -->
-    <rect width="280" height="82" fill="#0d0e1a"/>
-    <rect x="14" y="10" width="2" height="2" fill="#4f5682"/>
-    <rect x="48" y="16" width="2" height="2" fill="#7c85b8"/>
-    <rect x="86" y="8" width="2" height="2" fill="#4f5682"/>
-    <rect x="150" y="12" width="2" height="2" fill="#7c85b8"/>
-    <rect x="184" y="8" width="2" height="2" fill="#4f5682"/>
-    <rect x="0" y="64" width="280" height="2" fill="#2a2f4d"/>
-    <rect x="0" y="66" width="280" height="16" fill="#171a2d"/>
-    <rect x="20" y="70" width="16" height="2" fill="#232844"/>
-    <rect x="92" y="74" width="20" height="2" fill="#232844"/>
-    <rect x="186" y="70" width="18" height="2" fill="#232844"/>
+  <svg class="sq-svg" viewBox="0 0 320 156" shape-rendering="crispEdges" role="img" aria-label="Space Quest-style bridge perspective: a small robot rolls up to a cloaked wizard on the central dais, receives a lavender keycard, and opens only the matching lavender door along the curved bulkhead">
+    <!-- Classic AGI top status bar -->
+    <rect width="320" height="12" fill="#f1f2fc"/>
+    <text x="8" y="9" fill="#0d0e1a" font-family="ui-monospace,monospace" font-size="8" font-weight="700">Grants: 1h</text>
+    <text x="236" y="9" fill="#0d0e1a" font-family="ui-monospace,monospace" font-size="8" font-weight="700">Keys: sealed</text>
 
-    <!-- 3 colored doors: Blue (locked), Lavender (opens!), Amber (locked) -->
-    <!-- Door 1: Blue -->
-    <rect x="164" y="22" width="28" height="42" fill="#1b3a5c"/>
-    <rect x="167" y="25" width="22" height="39" fill="#162840"/>
-    <rect x="169" y="27" width="18" height="35" fill="#21466e"/>
-    <rect x="169" y="29" width="18" height="3" fill="#8acaff"/>
-    <rect x="160" y="42" width="3" height="6" fill="#3a416b"/>
-    <rect x="161" y="43" width="1" height="2" fill="#ff6b6b"/>
+    <!-- Deep space panoramic window -->
+    <rect y="12" width="320" height="62" fill="#02030a"/>
+    <rect x="16" y="20" width="2" height="2" fill="#ffffff"/>
+    <rect x="38" y="34" width="2" height="2" fill="#5b6ee1"/>
+    <rect x="64" y="24" width="2" height="2" fill="#8acaff"/>
+    <rect x="102" y="18" width="2" height="2" fill="#ffffff"/>
+    <rect x="132" y="30" width="2" height="2" fill="#5b6ee1"/>
+    <rect x="192" y="20" width="2" height="2" fill="#8acaff"/>
+    <rect x="218" y="32" width="2" height="2" fill="#ffffff"/>
+    <rect x="276" y="22" width="2" height="2" fill="#5b6ee1"/>
+    <rect x="298" y="36" width="2" height="2" fill="#ffffff"/>
+    <!-- Horizontal window mullion & curved cobalt ribs -->
+    <rect y="38" width="320" height="3" fill="#23309e"/>
+    <polygon points="74,12 88,12 60,72 44,72" fill="#23309e"/>
+    <polygon points="78,12 84,12 56,72 50,72" fill="#4f60e8"/>
+    <polygon points="232,12 246,12 276,72 260,72" fill="#23309e"/>
+    <polygon points="236,12 242,12 270,72 264,72" fill="#4f60e8"/>
 
-    <!-- Door 2: Lavender (matching keycard!) -->
-    <rect x="202" y="22" width="28" height="42" fill="#4b3da8"/>
-    <rect x="205" y="25" width="22" height="39" fill="#221e42"/>
-    <rect x="207" y="27" width="18" height="35" fill="#3a2f82"/>
-    <rect x="207" y="29" width="18" height="3" fill="#c5baff"/>
+    <!-- Curved back bulkhead wall -->
+    <polygon points="0,70 64,62 256,62 320,70 320,92 256,84 64,84 0,92" fill="#1b2478"/>
+    <polygon points="0,70 64,62 256,62 320,70 320,74 256,66 64,66 0,74" fill="#4f60e8"/>
+
+    <!-- 3 colored doors along the back bulkhead -->
+    <!-- Door 1: Blue (left-back, stays locked) -->
+    <rect x="76" y="54" width="24" height="30" fill="#142b47"/>
+    <rect x="79" y="57" width="18" height="27" fill="#1e4470"/>
+    <rect x="79" y="59" width="18" height="3" fill="#8acaff"/>
+    <rect x="72" y="68" width="3" height="6" fill="#3a416b"/>
+    <rect x="73" y="69" width="1" height="2" fill="#ff5555"/>
+
+    <!-- Door 2: Lavender (right-back, matching keycard opens this one!) -->
+    <rect x="218" y="54" width="24" height="30" fill="#322670"/>
+    <rect x="221" y="57" width="18" height="27" fill="#4b3da8"/>
+    <rect x="221" y="59" width="18" height="3" fill="#c5baff"/>
     <g class="sq-door-open">
-      <rect x="207" y="27" width="18" height="35" fill="#c5baff"/>
-      <rect x="210" y="30" width="12" height="32" fill="#f3efff"/>
+      <rect x="221" y="57" width="18" height="27" fill="#c5baff"/>
+      <rect x="224" y="60" width="12" height="24" fill="#f7f4ff"/>
     </g>
-    <rect x="198" y="42" width="3" height="6" fill="#3a416b"/>
-    <rect class="sq-led-r" x="199" y="43" width="1" height="2" fill="#ff6b6b"/>
-    <rect class="sq-led-g" x="199" y="43" width="1" height="2" fill="#52d18a"/>
+    <rect x="214" y="68" width="3" height="6" fill="#3a416b"/>
+    <rect class="sq-led-r" x="215" y="69" width="1" height="2" fill="#ff5555"/>
+    <rect class="sq-led-g" x="215" y="69" width="1" height="2" fill="#52d18a"/>
 
-    <!-- Door 3: Amber -->
-    <rect x="240" y="22" width="28" height="42" fill="#6b441a"/>
-    <rect x="243" y="25" width="22" height="39" fill="#2e2012"/>
-    <rect x="245" y="27" width="18" height="35" fill="#4f3316"/>
-    <rect x="245" y="29" width="18" height="3" fill="#ffcf90"/>
-    <rect x="236" y="42" width="3" height="6" fill="#3a416b"/>
-    <rect x="237" y="43" width="1" height="2" fill="#ff6b6b"/>
+    <!-- Door 3: Amber (far right, stays locked) -->
+    <rect x="252" y="58" width="22" height="28" fill="#4f2f12"/>
+    <rect x="255" y="61" width="16" height="25" fill="#78491d"/>
+    <rect x="255" y="63" width="16" height="3" fill="#ffcf90"/>
+    <rect x="248" y="71" width="3" height="6" fill="#3a416b"/>
+    <rect x="249" y="72" width="1" height="2" fill="#ff5555"/>
 
-    <!-- Mysterious Oracular Wizard -->
+    <!-- Perspective crimson/burgundy bridge floor (Space Quest homage!) -->
+    <polygon points="0,92 64,84 256,84 320,92 320,136 0,136" fill="#7a151b"/>
+    <polygon points="0,126 320,126 320,136 0,136" fill="#520c10"/>
+    <!-- Perspective floor grid lines -->
+    <line x1="160" y1="84" x2="160" y2="136" stroke="#160609" stroke-width="2"/>
+    <line x1="88" y1="84" x2="16" y2="136" stroke="#160609" stroke-width="2"/>
+    <line x1="232" y1="84" x2="304" y2="136" stroke="#160609" stroke-width="2"/>
+    <line x1="30" y1="108" x2="290" y2="108" stroke="#160609" stroke-width="2"/>
+
+    <!-- Angled side consoles (foreground left & right) -->
+    <polygon points="0,92 56,86 72,96 0,112" fill="#3a49c9"/>
+    <polygon points="0,112 72,96 72,108 0,124" fill="#18206b"/>
+    <rect x="14" y="96" width="6" height="3" fill="#ff8f3f"/>
+    <rect x="24" y="94" width="6" height="3" fill="#8acaff"/>
+    <polygon points="320,92 264,86 248,96 320,112" fill="#3a49c9"/>
+    <polygon points="320,112 248,96 248,108 320,124" fill="#18206b"/>
+    <rect x="292" y="96" width="6" height="3" fill="#c5baff"/>
+    <rect x="280" y="94" width="6" height="3" fill="#52d18a"/>
+
+    <!-- Central pedestal / dais (just like the Space Quest bridge) -->
+    <polygon points="132,102 188,102 198,114 122,114" fill="#23309e"/>
+    <polygon points="138,98 182,98 188,104 132,104" fill="#5b6ee1"/>
+    <rect x="142" y="100" width="36" height="3" fill="#14194a"/>
+
+    <!-- Mysterious Oracular Wizard standing on the central dais -->
     <g class="sq-wiz">
-      <rect x="114" y="12" width="4" height="4" fill="#5b4bc4"/>
-      <rect x="112" y="16" width="8" height="4" fill="#5b4bc4"/>
-      <rect x="110" y="20" width="12" height="4" fill="#4b3da8"/>
-      <rect x="106" y="24" width="20" height="3" fill="#7c6cf0"/>
-      <rect x="110" y="27" width="12" height="9" fill="#141626"/>
-      <rect x="112" y="30" width="2" height="2" fill="#ffcf90"/>
-      <rect x="118" y="30" width="2" height="2" fill="#ffcf90"/>
-      <rect x="108" y="36" width="16" height="28" fill="#3a2f82"/>
-      <rect x="112" y="36" width="8" height="28" fill="#4b3da8"/>
-      <rect x="114" y="42" width="4" height="16" fill="#c5baff"/>
-      <rect x="128" y="24" width="2" height="40" fill="#8b6b4a"/>
-      <rect class="sq-orb" x="126" y="18" width="6" height="6" fill="#8acaff"/>
-      <rect class="sq-orb" x="128" y="20" width="2" height="2" fill="#ffffff"/>
+      <rect x="158" y="42" width="4" height="4" fill="#5b4bc4"/>
+      <rect x="156" y="46" width="8" height="4" fill="#5b4bc4"/>
+      <rect x="154" y="50" width="12" height="4" fill="#4b3da8"/>
+      <rect x="150" y="54" width="20" height="3" fill="#7c6cf0"/>
+      <rect x="154" y="57" width="12" height="9" fill="#0d0e1a"/>
+      <rect x="156" y="60" width="2" height="2" fill="#ffcf90"/>
+      <rect x="162" y="60" width="2" height="2" fill="#ffcf90"/>
+      <rect x="152" y="66" width="16" height="34" fill="#3a2f82"/>
+      <rect x="156" y="66" width="8" height="34" fill="#4b3da8"/>
+      <rect x="158" y="72" width="4" height="22" fill="#c5baff"/>
+      <!-- Staff & glowing orb -->
+      <rect x="172" y="56" width="2" height="44" fill="#8b6b4a"/>
+      <rect class="sq-orb" x="170" y="50" width="6" height="6" fill="#8acaff"/>
+      <rect class="sq-orb" x="172" y="52" width="2" height="2" fill="#ffffff"/>
     </g>
 
-    <!-- Glowing Lavender keycard matching Door 2 -->
+    <!-- Glowing Lavender keycard handed from wizard to bot to Door 2 -->
     <g class="sq-card">
-      <rect x="102" y="40" width="8" height="5" fill="#c5baff"/>
-      <rect x="104" y="42" width="4" height="1" fill="#ffffff"/>
+      <rect x="144" y="76" width="8" height="5" fill="#c5baff"/>
+      <rect x="146" y="78" width="4" height="1" fill="#ffffff"/>
     </g>
 
-    <!-- Speech bubble when bot asks -->
+    <!-- Speech bubble when bot asks at the dais -->
     <g class="sq-bubble">
-      <rect x="58" y="22" width="24" height="12" fill="#eef0fa"/>
-      <rect x="68" y="34" width="4" height="2" fill="#eef0fa"/>
-      <rect x="62" y="26" width="4" height="2" fill="#5341be"/>
-      <rect x="68" y="26" width="4" height="2" fill="#5341be"/>
-      <rect x="74" y="26" width="4" height="2" fill="#ff8f3f"/>
+      <rect x="104" y="66" width="24" height="12" fill="#eef0fa"/>
+      <rect x="114" y="78" width="4" height="2" fill="#eef0fa"/>
+      <rect x="108" y="70" width="4" height="2" fill="#5341be"/>
+      <rect x="114" y="70" width="4" height="2" fill="#5341be"/>
+      <rect x="120" y="70" width="4" height="2" fill="#ff8f3f"/>
     </g>
 
-    <!-- Space Quest-esque little robot -->
+    <!-- Space Quest-esque little robot rolling across the bridge floor -->
     <g class="sq-bot">
-      <rect x="22" y="34" width="2" height="4" fill="#8acaff"/>
-      <rect x="21" y="32" width="4" height="2" fill="#ffcf90"/>
-      <rect x="16" y="38" width="14" height="10" fill="#9aa4c7"/>
-      <rect x="18" y="40" width="10" height="5" fill="#181c2e"/>
-      <rect x="20" y="42" width="2" height="2" fill="#63b3ed"/>
-      <rect x="24" y="42" width="2" height="2" fill="#63b3ed"/>
-      <rect x="14" y="48" width="18" height="11" fill="#7c86a8"/>
-      <rect x="18" y="51" width="10" height="4" fill="#323854"/>
-      <rect x="20" y="52" width="2" height="2" fill="#52d18a"/>
-      <rect x="14" y="59" width="18" height="5" fill="#3a405c"/>
-      <rect x="16" y="61" width="3" height="2" fill="#181c2e"/>
-      <rect x="22" y="61" width="3" height="2" fill="#181c2e"/>
-      <rect x="27" y="61" width="3" height="2" fill="#181c2e"/>
+      <rect x="52" y="92" width="2" height="4" fill="#8acaff"/>
+      <rect x="51" y="90" width="4" height="2" fill="#ffcf90"/>
+      <rect x="46" y="96" width="14" height="10" fill="#b4bddb"/>
+      <rect x="48" y="98" width="10" height="5" fill="#181c2e"/>
+      <rect x="50" y="100" width="2" height="2" fill="#63b3ed"/>
+      <rect x="54" y="100" width="2" height="2" fill="#63b3ed"/>
+      <rect x="44" y="106" width="18" height="11" fill="#8892b5"/>
+      <rect x="48" y="109" width="10" height="4" fill="#323854"/>
+      <rect x="50" y="110" width="2" height="2" fill="#52d18a"/>
+      <rect x="44" y="117" width="18" height="5" fill="#3a405c"/>
+      <rect x="46" y="119" width="3" height="2" fill="#181c2e"/>
+      <rect x="52" y="119" width="3" height="2" fill="#181c2e"/>
+      <rect x="57" y="119" width="3" height="2" fill="#181c2e"/>
     </g>
+
+    <!-- Classic AGI bottom command parser -->
+    <rect y="136" width="320" height="20" fill="#000000"/>
+    <text x="8" y="149" fill="#f1f2fc" font-family="ui-monospace,monospace" font-size="9">&gt; ask oracle for lavender door (1h)</text>
+    <rect class="sq-cur" x="206" y="142" width="6" height="8" fill="#f1f2fc"/>
   </svg>
   <figcaption class="sq-cap">
     <span>If you’re a human, you probably wandered in by accident—this is where AI agents come to beg for a temporary pass to one door instead of getting the keyring.</span>
