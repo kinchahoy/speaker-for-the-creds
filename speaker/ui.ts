@@ -247,6 +247,9 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 .doc h3{font-size:16px;margin:1.4em 0 .4em}
 .doc pre{padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);overflow-x:auto;font-size:13px}
 .doc :not(pre)>code{padding:1px 5px;border-radius:4px;background:var(--surface-2)}
+.doc table{width:100%;border-collapse:collapse;font-size:13.5px;margin:1em 0}
+.doc th,.doc td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.doc th{color:var(--muted);font-weight:600}
 .doc hr{border:0;border-top:1px solid var(--line);margin:2em 0}
 
 /* Browser live view */
