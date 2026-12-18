@@ -195,6 +195,10 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       if (error instanceof HTTPException) core.tally(agent, 'refused', error.message)
       throw error
     }
+    // Items a live grant already covers need no new card (a standing agent asks again on every run).
+    const held = grants.flatMap((g) => core.engine.coveringGrant(agent.id, g) ?? [])
+    grants = grants.filter((g) => !core.engine.coveringGrant(agent.id, g))
+    if (!grants.length) return { id: 'held', status: 'granted' as const, granted: held.map((a) => a.key), denied: [] }
     const request = core.engine.request('agent', agent.id, grants, {
       reason: input.reason,
       duration: input.duration,
