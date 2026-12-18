@@ -1090,13 +1090,16 @@ export function agents(
   const current = all.filter((a) => !idle(a))
   const rest = all.filter(idle)
   const downHosts = hosts.filter((h) => h.grant && !connected.has(h.id))
+  const hostRow = (h: View['hosts'][number]) =>
+    html`<details class="agent" id="host-grant-${h.id}"><summary><b>${h.name}</b><span class="tbadge">Bottle host</span>${connected.has(h.id) ? '' : html`<span class="warn-pill">Not connected</span>`}<small>${connected.has(h.id) ? 'Connected' : 'Not connected'}</small></summary><div class="agent-body"><div class="grant"><div><b>host:${h.id}</b><br><small>Until revoked</small></div><div class="grant-actions">${postBtn(`/admin/hosts/${h.id}/remove`, '', 'Revoke', `Revoke bottle host ${h.name}? Its agents end.`)}</div></div></div></details>`
+  const approvedHosts = hosts.filter((h) => h.grant)
 
   return String(
     html`<div id="agents" hx-get="/admin/panel/agents" hx-trigger="sse:change" hx-target="#agents" hx-swap="morph:outerHTML" hx-sync="body:queue all" data-pending="${cards.length}">${
       downHosts.length
         ? html`<p class="host-warn">${plural(downHosts.length, 'Bottle host', 'Bottle hosts')} disconnected (${downHosts.map((h) => h.name).join(', ')}). <a href="/admin/setup#hosts">Manage bottle hosts</a></p>`
         : ''
-    }${cards.length ? html`<div id="queue">${cards.map(cardHtml)}</div>` : ''}<div id="roster"><h2>Active · ${current.length}</h2>${current.length ? html`<div class="active-list">${current.map(agentRow)}</div>` : empty('No agent has current access.')}${
+    }${cards.length ? html`<div id="queue">${cards.map(cardHtml)}</div>` : ''}<div id="roster"><h2>Active · ${current.length + approvedHosts.length}</h2>${current.length + approvedHosts.length ? html`<div class="active-list">${approvedHosts.map(hostRow)}${current.map(agentRow)}</div>` : empty('No agent has current access.')}${
       rest.length
         ? html`<details class="idle"><summary>No current access · ${rest.length}</summary><div class="active-list">${rest.map(agentRow)}</div></details>`
         : ''
