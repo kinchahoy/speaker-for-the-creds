@@ -89,6 +89,8 @@ export const loadCatalog = (config: Config): Catalog => {
 };
 
 const SESSION = "/work/.pi-session/agent.jsonl";
+/** A resumed standing run keeps Pi's session in the agent's own space, so the next run continues the same conversation. */
+export const sessionPath = (resume: boolean) => (resume ? "/space/current/.pi/session.jsonl" : SESSION);
 // Every declared tool costs its declaration on every model call. grep, find and ls stay off (bash with rg and fdfind does
 // the same); so do pi-subagents' bg_wait and subagent_supervisor. pi-subagents is always on in the image: `subagent` is
 // declared once the agent calls its small loader, subagents_enable (writeGuestConfig sets that mode).
@@ -140,7 +142,7 @@ export const writeGuestConfig = (
   directory: string,
   config: Config,
   catalog: Catalog,
-  agent: { name: string; model: string; prompt?: string; attended: boolean; folders?: string[] },
+  agent: { name: string; model: string; prompt?: string; standing?: string; resume?: boolean; reserveTokens?: number; attended: boolean; folders?: string[] },
   mcpIds: string[],
   extIds: string[],
 ) => {
@@ -150,6 +152,8 @@ export const writeGuestConfig = (
   mkdirSync(`${directory}/agent-files/extensions/subagent`, { recursive: true });
   writeJson(`${directory}/agent-files/extensions/subagent/config.json`, { toolActivation: "dynamic" });
   if (agent.prompt) writeFileSync(`${directory}/prompt.md`, agent.prompt);
+  // A standing agent's own prompt rides in Pi's system prompt, so compaction never drops it.
+  if (agent.standing !== undefined) writeFileSync(`${directory}/standing.md`, agent.standing);
   cpSync(`${import.meta.dirname}/../guest/extensions/bottle-pi-interface`, `${directory}/extensions/bottle-pi-interface`, { recursive: true });
   cpSync(`${import.meta.dirname}/../prompts.md`, `${directory}/prompts.md`);
   writeJson(`${directory}/models.json`, modelsJson(config));
@@ -162,6 +166,8 @@ export const writeGuestConfig = (
     defaultProjectTrust: "never",
     enabledModels: availableModels(config).map(({ id }) => id),
     subagents: { modelScope: { enforce: true, strict: true, allow: ["inherit"] } },
+    // Pi compacts once the context passes contextWindow - reserveTokens; the key is the exact provider/modelId.
+    ...(agent.reserveTokens !== undefined && { compaction: { modelOverrides: { [agent.model]: { reserveTokens: agent.reserveTokens } } } }),
   });
   // proper-base is always on for session titles; its proactive subagent delegation is not wanted in a bottle.
   writeJson(`${directory}/proper-base.json`, { proactiveDelegation: false });
@@ -191,7 +197,7 @@ export const writeGuestConfig = (
     "--model",
     model.join("/"),
     "--session",
-    SESSION,
+    sessionPath(Boolean(agent.resume)),
     "--tools",
     [BUILT_IN_TOOLS, ...extensions.flatMap((entry) => entry.tools), ...mcpTools].join(","),
     "--no-extensions",
@@ -205,6 +211,7 @@ export const writeGuestConfig = (
     // `--no-extensions` also disables Pi's built-in MCP, so an MCP grant loads it explicitly.
     ...(mcpIds.length ? ["-e", "builtin:mcp"] : []),
     ...extensions.flatMap((entry) => ["-e", entry.guestPath]),
+    ...(agent.standing !== undefined ? ["--append-system-prompt", "/etc/bottle/standing.md"] : []),
   ];
   writeFileSync(`${directory}/args`, `${args.join("\n")}\n`);
 };

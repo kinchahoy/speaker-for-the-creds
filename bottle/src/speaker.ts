@@ -32,7 +32,7 @@ const Grant = z.object({
 });
 export type Grant = z.infer<typeof Grant>;
 
-const RequestStatus = z.object({ id: z.string(), status: z.enum(["pending", "decided", "expired"]) });
+const RequestStatus = z.object({ id: z.string(), status: z.enum(["pending", "decided", "expired", "granted"]) });
 const Snapshot = z.object({
   type: z.literal("snapshot"),
   grants: z.array(Grant),
@@ -93,7 +93,7 @@ export const registerHost = async (config: Config, configPath: string, name: str
     "POST hosts",
     await speakerApi(config)
       .hosts.$post({
-        json: { name, kinds: ["secret", "site", "folder", "mcp", "ext"], tokenHash: createHash("sha256").update(token).digest("hex") },
+        json: { name, kinds: ["secret", "site", "folder", "mcp", "ext", "schedule"], tokenHash: createHash("sha256").update(token).digest("hex") },
       })
       .catch((error: Error & { cause?: { code?: string } }) => {
         throw new Error(`cannot reach speaker at ${config.speaker.url} (${error.cause?.code ?? error.message}); is it running?`);

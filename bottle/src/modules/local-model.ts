@@ -54,7 +54,7 @@ export const createLocalUpstream = ({ upstream, models, wake, apiKey }: LocalMod
     })().finally(() => (waking = undefined)));
 
   const modelSource = {
-    models: models.map(({ id, alias, label }) => ({ id: `local/${id}`, alias, label: `${label} (host-local)` })),
+    models: models.map(({ id, alias, label, contextWindow }) => ({ id: `local/${id}`, alias, label: `${label} (host-local)`, contextWindow })),
     providers: (host: string) => ({
       local: {
         baseUrl: `http://${host}/v1`,

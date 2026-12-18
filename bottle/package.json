@@ -11,6 +11,8 @@
     "@clack/prompts": "catalog:",
     "@hono/node-server": "catalog:",
     "commander": "catalog:",
+    "croner": "^11.2.0",
+    "cronstrue": "^3.70.0",
     "hono": "catalog:",
     "hookable": "^6.1.2",
     "liquidjs": "latest",

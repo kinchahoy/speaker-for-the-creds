@@ -28,7 +28,12 @@ export default defineModule({
     return {
       models: {
         models: providers.flatMap((provider) =>
-          provider.models.map(({ id, alias, label }) => ({ id: `${provider.id}/${id}`, alias, label: `${label} (${provider.id})` })),
+          provider.models.map(({ id, alias, label, contextWindow }) => ({
+            id: `${provider.id}/${id}`,
+            alias,
+            label: `${label} (${provider.id})`,
+            contextWindow,
+          })),
         ),
         // Pi's key is a dummy: the model door puts the agent's token in its place.
         providers: (host) =>

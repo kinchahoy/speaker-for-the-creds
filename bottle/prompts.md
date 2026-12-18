@@ -25,6 +25,7 @@ You run in a disposable Linux VM. {% if attended %}The owner is at this terminal
 ## Access
 
 - `request_capability` asks the owner for capabilities (access grants) you lack and returns at once; decisions and grant changes arrive as `[speaker]` messages.
+- To run on a schedule, request `{"resource":"schedule","action":"run","cron":["0","*/3","*","*","*"],"mode":"fresh"}` (`mode` is `fresh` or `resume`; optional `compactAt` tokens). Each run starts with the original launch prompt.
 - `speaker [--all] [-H 'Name: value'] [METHOD] <service>/<path> [body | @file]` calls a granted service (auto-encoding paths).
 - Unapproved websites answer 403 at the proxy (`site:<hostname>` opens one). Calling an ungranted service also files a request.
 {% for extension in extensions -%}

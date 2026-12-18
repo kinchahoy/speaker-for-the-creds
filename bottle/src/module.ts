@@ -28,7 +28,7 @@ export type Hooks = {
 };
 
 /** A model this bottle offers: Pi's id (`<provider>/<model>`), an alias for -m, and a label. */
-export type Model = { id: string; alias?: string; label: string };
+export type Model = { id: string; alias?: string; label: string; contextWindow?: number };
 
 /** Where the model door sends a guest path, or why it refuses; `undefined` when the path is not this source's. */
 export type Route = { target: URL; headers?: Record<string, string>; revive?: () => Promise<boolean> } | { refuse: string };

@@ -28,6 +28,8 @@ const speaker = { url: `${process.env.SPEAKER_URL}/_speaker`, token: process.env
 const PROMPT = "/etc/bottle/prompt.md";
 /** Rules, folders, tools and grants: sent once as the session's first message (Pi's system prompt holds one line). */
 const BRIEFING = "/etc/bottle/briefing.md";
+const STANDING = "/etc/bottle/standing.md";
+const RUN_SENT = "/work/.speaker/run-sent";
 /** What the agent was last told about its access (reply.ts `Known`), kept so a Pi restart neither repeats nor loses a change. */
 const KNOWN = "/work/.speaker/known.json";
 const FILE_WAIT_S = 3;
@@ -215,7 +217,13 @@ export default async function (pi: ExtensionAPI) {
     // A fresh session gets the briefing once: with the owner's one-shot prompt it starts the run; without one it waits
     // for the owner's first message. It shows what the agent holds, what waits for the owner (the launch request) and what
     // it can ask for, with the notes of each held service. A restart resumes without replaying either.
-    if (!ctx.sessionManager.getBranch().some((entry) => entry.type === "message")) {
+    // A standing run sends it on every run (once per VM: /work holds the marker), even into a resumed session with history.
+    const standingRun = existsSync(STANDING) && !existsSync(RUN_SENT);
+    if (standingRun || !ctx.sessionManager.getBranch().some((entry) => entry.type === "message")) {
+      if (standingRun) {
+        mkdirSync("/work/.speaker", { recursive: true });
+        writeFileSync(RUN_SENT, "");
+      }
       let brief = readFileSync(BRIEFING, "utf8");
       try {
         const catalog = await fetchCatalog();

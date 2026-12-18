@@ -12,6 +12,7 @@ import { errorBody } from "../../speaker/grants.ts";
 import { codes, StatusError } from "./grants.ts";
 import { loadCatalog } from "./pi.ts";
 import { readHostToken } from "./speaker.ts";
+import { startScheduler } from "./standing.ts";
 import { closed, finishedAgents, Agents, type Agent } from "./agents.ts";
 
 type Env = { Variables: { agent: Agent } };
@@ -27,6 +28,8 @@ const NewAgent = z
     attended: z.boolean().optional(),
     /** Calendar hours until the service archives the agent; the template's maxRuntimeHours caps it. */
     hours: z.number().positive().optional(),
+    /** Compact Pi's context once it passes this many tokens (needs the model's contextWindow); the template's compactAt is the default. */
+    compactAt: z.number().int().positive().optional(),
     /** Speaker shares to ask for on the launch card, `<share>[:rw]`. */
     shares: z
       .array(z.string().regex(/^[a-zA-Z0-9_-]+(:rw)?$/, "a share name, optionally :rw"))
@@ -204,6 +207,7 @@ export const startService = (config: Config) => {
   const agents = new Agents(config, catalog, readHostToken(config));
   startControl(config, agents);
   startGuestListener(config, agents);
+  startScheduler(agents);
   console.log(
     `templates ${agents
       .templates()

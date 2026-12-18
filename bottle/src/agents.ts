@@ -4,13 +4,15 @@ import { statfs } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import { type Table, transition } from "../../speaker/lifecycle.ts";
 import { availableModels, modelSwitcher, modules, type Config } from "./config.ts";
 import { note } from "./module.ts";
 import { boot, type Boot, type Guest, type Live } from "./sandbox.ts";
-import { expandHome, givenAtLaunch, loadAgentFiles, launchRequest, proxyHosts, siteRef, StatusError, unexpired } from "./grants.ts";
-import { grantChange, pi, writeGrantChange, writeGuestConfig, type Catalog } from "./pi.ts";
+import { runBlock, identityStore } from "./standing.ts";
+import { expandHome, givenAtLaunch, loadAgentFiles, launchRequest, type AgentFile, proxyHosts, siteRef, StatusError, unexpired } from "./grants.ts";
+import { grantChange, pi, sessionPath, writeGrantChange, writeGuestConfig, type Catalog } from "./pi.ts";
 import { speakerCa, speakerClient, watchGrants, type Grant, type Snapshot } from "./speaker.ts";
 
 /**
@@ -47,7 +49,18 @@ const agentTable: Table<AgentState, AgentEvent> = {
 const piExited = "Pi exited; attach to restart it on the same session";
 export const closed = (agent: Pick<Agent, "state">) => ["closing", "archived", "failed-archive"].includes(agent.state);
 
-const ArchivedAgent = z.object({ id: z.string(), name: z.string(), state: z.string(), model: z.string(), closedAt: z.string() });
+const ArchivedAgent = z.object({
+  id: z.string(),
+  name: z.string(),
+  state: z.string(),
+  model: z.string(),
+  closedAt: z.string(),
+  startedAt: z.string().optional(),
+  modelRequests: z.number().optional(),
+  done: z.boolean().optional(),
+  summary: z.string().optional(),
+});
+export type ArchivedRun = z.infer<typeof ArchivedAgent>;
 /** The newest finished agents, read from their archive folders (<time>--<name>--<id>): each one's final agent.json plus its folder's name under outputRoot. */
 export const finishedAgents = (outputRoot: string, count = 5) =>
   readdirSync(outputRoot)
@@ -56,13 +69,15 @@ export const finishedAgents = (outputRoot: string, count = 5) =>
     .flatMap((folder) => {
       const outputDir = join(outputRoot, folder);
       try {
-        const { id, name, state, model, closedAt } = ArchivedAgent.parse(JSON.parse(readFileSync(join(outputDir, "_control", "agent.json"), "utf8")));
-        return [{ id, name, state, model, closedAt, outputDir: folder }];
+        return [{ ...ArchivedAgent.parse(JSON.parse(readFileSync(join(outputDir, "_control", "agent.json"), "utf8"))), outputDir: folder }];
       } catch {
         return []; // a live agent's folder has no agent.json yet
       }
     })
     .slice(0, count);
+/** Standing runs reuse one speaker identity per agent file, and an agent that got its own schedule keeps its identity too. */
+const keepsIdentity = (agent: Pick<Agent, "standing" | "scheduled">) => agent.standing !== undefined || Boolean(agent.scheduled);
+
 /** Pi never ran in these states, so there is no session to quit or export. */
 const neverRan = (agent: Pick<Agent, "state">) => agent.state === "start-failed" || agent.state === "awaiting-grant";
 
@@ -86,6 +101,12 @@ export type Agent = {
   outputDir: string;
   guestConfigDir: string;
   prompt?: string;
+  /** A standing agent's own prompt (the agent file's body), in Pi's system prompt; set for scheduled runs, which reuse one speaker identity per file. */
+  standing?: string;
+  /** Set once the agent's schedule grant became an agent file: its speaker identity outlives this run. */
+  scheduled?: boolean;
+  /** Pi's session file, as the guest and the host see it: in the agent's space for a resumed standing run, else in the VM's work folder. */
+  session: { guest: string; host: string };
   lastMessage?: string;
   /** A short task title: what Pi named its session. */
   title?: string;
@@ -126,12 +147,32 @@ const walk = (root: string, prefix = ""): Entry[] =>
 function writeArchive(agent: Agent, status: "archived" | "failed-archive", error?: string) {
   const control = `${agent.outputDir}/_control`;
   const closedAt = new Date().toISOString();
-  const session = `${agent.workDir}/.pi-session/agent.jsonl`;
+  const session = agent.session.host;
   if (existsSync(session)) copyFileSync(session, `${control}/pi-session.jsonl`);
   else note(agent.live, "Pi session file was unavailable during archival");
   const lines = (records: object[]) => records.map((record) => JSON.stringify(record)).join("\n");
   const { id, name, slug, templateId, attended, speakerAgentId, model, startedAt, deadline } = agent;
-  const record = { id, name, slug, state: status, templateId, attended, speakerAgentId, model, startedAt, deadline, closedAt, ...(error ? { error } : {}) };
+  const doneFile = `${agent.outputDir}/artifacts/DONE`;
+  const done = existsSync(doneFile);
+  const summary = ((done ? readFileSync(doneFile, "utf8") : agent.lastMessage) ?? "").trim().split("\n")[0]!.slice(0, 100);
+  const modelRequests = agent.live.modelRequests;
+  const record = {
+    id,
+    name,
+    slug,
+    state: status,
+    templateId,
+    attended,
+    speakerAgentId,
+    model,
+    startedAt,
+    deadline,
+    closedAt,
+    modelRequests,
+    done,
+    summary,
+    ...(error ? { error } : {}),
+  };
   writeFileSync(`${control}/agent.json`, JSON.stringify(record, null, 2));
   writeFileSync(`${control}/policy-events.jsonl`, lines(agent.live.events));
   const manifest = { closed: status === "archived", files: walk(`${agent.outputDir}/artifacts`), ...(error ? { error } : {}) };
@@ -196,6 +237,7 @@ export class Agents {
   readonly #report: ReturnType<typeof watchGrants>;
   readonly #boot: Boot;
   #requests: Snapshot["requests"] = [];
+  readonly #identities: ReturnType<typeof identityStore>;
   #ready = new Set<string>();
   readonly speaker: ReturnType<typeof speakerClient>;
   readonly config: Config;
@@ -207,6 +249,7 @@ export class Agents {
     this.catalog = catalog;
     this.#boot = vm;
     this.speaker = speakerClient(config, hostToken);
+    this.#identities = identityStore(`${config.stateRoot}/standing.json`);
     this.#report = watchGrants(config, hostToken, (snapshot) => this.#onSnapshot(snapshot), catalog);
   }
 
@@ -245,6 +288,10 @@ export class Agents {
     attended?: boolean;
     hours?: number;
     shares?: string[];
+    /** A scheduled run (see fire): the agent file's body goes into the system prompt and its speaker identity is kept. */
+    standing?: boolean;
+    /** Compaction threshold in tokens; the template's compactAt is the default. */
+    compactAt?: number;
   }): Promise<Agent> {
     // Closed and failed-archive agents stay listed for the owner but no longer hold a slot.
     if (this.list().filter((agent) => !closed(agent)).length >= this.config.maxAgents)
@@ -252,9 +299,22 @@ export class Agents {
     const template = this.templates().find(({ id }) => id === input.template);
     if (!template) throw new StatusError(400, `no template ${input.template}`);
     const prompt = input.prompt ?? template.prompt;
+    const standing = input.standing ? (template.prompt ?? "") : undefined;
     const attended = input.attended ?? true;
     const name = input.name ?? template.id;
     const model = resolveModel(this.config, input.model ?? template.model);
+    const compactAt = input.compactAt ?? template.compactAt;
+    const contextWindow = availableModels(this.config).find((entry) => entry.id === model)?.contextWindow;
+    if (compactAt !== undefined && (!contextWindow || compactAt >= contextWindow))
+      throw new StatusError(
+        400,
+        contextWindow
+          ? `compactAt ${compactAt} must be below the model's contextWindow ${contextWindow}`
+          : `compactAt needs a contextWindow for ${model} in the bottle config`,
+      );
+    const resume = Boolean(input.standing) && template.mode === "resume";
+    if (resume && !this.config.agentSpace)
+      throw new StatusError(400, `${template.id} has mode: resume, which keeps Pi's session in the agent space; set agentSpace in the bottle config`);
     const modelNeeds = this.#modelService(model);
     const startupNeeds = prompt ? modelNeeds : [];
     const switcher = modelSwitcher(this.config);
@@ -270,7 +330,7 @@ export class Agents {
     if (sameName) throw new StatusError(409, `agent ${sameName.name} (${sameName.id}) is already running under the name ${slug}; stop it or pass --name`);
     // The agent space: this agent's own folder (by name, so a relaunch finds its state) read-write, every agent's read-only.
     const space = this.config.agentSpace && expandHome(this.config.agentSpace);
-    if (space) mkdirSync(`${space}/${slug}`, { recursive: true });
+    if (space) mkdirSync(`${space}/${slug}/.pi`, { recursive: true });
     // Every other folder is a speaker share (`folder:<share>`), asked for on the launch card and mounted by its grant.
     const folders = space
       ? [
@@ -315,15 +375,19 @@ export class Agents {
     if (launchExt.length) note(live, `given at launch by template ${template.id}: ${launchExt.map((id) => `ext:${id}`).join(", ")}`);
     const guestToken = randomBytes(24).toString("hex");
     // The agent's label is the agent as the owner would say it: the launch name, else the template's label.
-    const speakerAgent = await upstream(
-      this.speaker.createAgent(
-        input.name ?? template.label,
-        `${model} · Pi on ${hostname()}`,
-        launchExt.map((id) => `ext:${id}`),
-        template.id,
-        startupNeeds,
-      ),
-    );
+    const reused = input.standing ? this.#identities.get(template.id) : undefined;
+    const speakerAgent = reused
+      ? { id: reused.speakerAgentId, agentToken: reused.agentToken }
+      : await upstream(
+          this.speaker.createAgent(
+            input.name ?? template.label,
+            `${model} · Pi on ${hostname()}`,
+            launchExt.map((id) => `ext:${id}`),
+            template.id,
+            startupNeeds,
+          ),
+        );
+    if (input.standing && !reused) this.#identities.set(template.id, { speakerAgentId: speakerAgent.id, agentToken: speakerAgent.agentToken });
     let guest: Guest;
     try {
       // Speaker's proxy certificate, fetched once for the guest's trust store.
@@ -332,7 +396,16 @@ export class Agents {
         guestConfigDir,
         this.config,
         this.catalog,
-        { name, model, prompt, attended, folders: folders.map((folder) => folder.mount) },
+        {
+          name,
+          model,
+          prompt,
+          standing,
+          resume,
+          reserveTokens: compactAt && contextWindow ? contextWindow - compactAt : undefined,
+          attended,
+          folders: folders.map((folder) => folder.mount),
+        },
         [],
         launchExt,
       );
@@ -361,7 +434,7 @@ export class Agents {
     } catch (error) {
       rmSync(`${this.config.stateRoot}/agents/${id}`, { recursive: true, force: true });
       rmSync(outputDir, { recursive: true, force: true });
-      await this.speaker.deleteAgent(speakerAgent.id).catch(() => undefined); // the boot error is the one to report
+      if (!input.standing) await this.speaker.deleteAgent(speakerAgent.id).catch(() => undefined); // the boot error is the one to report
       throw error;
     }
 
@@ -373,6 +446,10 @@ export class Agents {
       templateId: template.id,
       attended,
       prompt,
+      ...(standing !== undefined && { standing }),
+      session: resume
+        ? { guest: sessionPath(true), host: `${space}/${slug}/.pi/session.jsonl` }
+        : { guest: sessionPath(false), host: `${workDir}/.pi-session/agent.jsonl` },
       model,
       guestToken,
       speakerAgentId: speakerAgent.id,
@@ -400,6 +477,7 @@ export class Agents {
     try {
       // The template's want list is the agent's first request. A hosted model's speaker service is asked for here too.
       const first = launchRequest(template, agent.speakerAgentId, [...modelNeeds, ...shareItems], launchExt);
+      // Speaker skips items a reused identity already holds (and answers "granted" with no card when all are).
       if (first) await upstream(this.speaker.request({ ...first, ...(guest.sshKey ? { sshKey: guest.sshKey } : {}) }));
       if (!awaitGrant) await pi.start(guest);
     } catch (error) {
@@ -466,7 +544,7 @@ export class Agents {
     this.#ready = new Set(ready);
     for (const agent of this.byId.values()) {
       const mine = grants.filter((grant) => {
-        if (grant.agentId !== agent.speakerAgentId) return false;
+        if (grant.agentId !== agent.speakerAgentId || grant.grant.resource === "schedule") return false;
         const supported = this.#supported(grant);
         if (!supported) note(agent.live, `skipped unsupported grant ${grant.id}: ${grant.item}`);
         return supported;
@@ -481,6 +559,56 @@ export class Agents {
       this.#startWhenGranted(agent);
     }
     this.#reportApplied();
+    this.#schedules(grants);
+  }
+
+  /**
+   * A schedule grant on a live agent becomes the agent file `<name>.md`: the agent's template, the schedule, and its launch
+   * prompt as the body. The agent's speaker identity is kept for the scheduler, so its grants (this one too) carry over. When
+   * the grant is gone from speaker's snapshot, bottle deletes the file it wrote and forgets the identity. A snapshot with no
+   * grants at all is speaker's silence (see watchGrants), not a revoke.
+   */
+  #schedules(grants: Grant[]) {
+    if (!grants.length) return;
+    const live = grants.filter((grant) => grant.grant.resource === "schedule");
+    for (const agent of this.byId.values())
+      for (const grant of live.filter((entry) => entry.agentId === agent.speakerAgentId && !this.#scheduleSeen.has(entry.id))) {
+        this.#scheduleSeen.add(grant.id);
+        try {
+          this.#writeSchedule(agent, grant);
+        } catch (error) {
+          note(agent.live, `schedule refused: ${(error as Error).message}`);
+        }
+      }
+    for (const [id, identity] of Object.entries(this.#identities.all()))
+      if (identity.granted && !live.some((grant) => grant.agentId === identity.speakerAgentId)) {
+        rmSync(join(expandHome(this.config.agentsDir), `${id}.md`), { force: true });
+        this.#identities.drop(id);
+        console.log(`schedule for ${id} ended: its grant is gone, so the agent file was deleted`);
+      }
+  }
+
+  #scheduleSeen = new Set<string>();
+
+  #writeSchedule(agent: Agent, grant: Grant) {
+    const { cron, compactAt } = grant.grant.params;
+    if (agent.standing !== undefined) throw new Error("a scheduled run is already on a schedule");
+    if (!agent.prompt) throw new Error("the agent had no launch prompt, so there is nothing to run on a schedule");
+    if (!Array.isArray(cron)) throw new Error("the grant has no cron");
+    const file = join(expandHome(this.config.agentsDir), `${agent.slug}.md`);
+    if (existsSync(file)) throw new Error(`${agent.slug}.md already exists in the agents folder`);
+    const { id: _id, file: _file, prompt: _prompt, ...template } = this.templates().find((entry) => entry.id === agent.templateId)!;
+    const front = {
+      ...template,
+      schedule: cron.join(" "),
+      mode: grant.grant.params.mode === "resume" ? "resume" : "fresh",
+      ...(compactAt && { compactAt: Number(compactAt) }),
+      ...(grant.expiresAt && { until: grant.expiresAt }),
+    };
+    writeFileSync(file, `---\n${stringifyYaml(front)}---\n\n${agent.prompt}\n`);
+    this.#identities.set(agent.slug, { speakerAgentId: agent.speakerAgentId, agentToken: agent.agentToken, granted: true });
+    agent.scheduled = true;
+    note(agent.live, `scheduled: ${agent.slug}.md written (${front.schedule}, ${front.mode}); this run ends as usual`);
   }
 
   /** Reports to speaker which grants are in force (see inForce). */
@@ -532,6 +660,23 @@ export class Agents {
     // Pi loads MCP servers and extensions only at start, so a changed set restarts it at the next idle boundary.
     const changed = differs(desired.mcp, agent.mcpRunning) || differs(desired.ext, agent.extRunning);
     if (changed && (agent.state === "idle" || agent.state === "busy")) void this.#restartAtIdle(agent);
+  }
+
+  /**
+   * Starts one scheduled run of an agent file, unattended, under the file's id. A run still going is not doubled up. A speaker
+   * that no longer knows the stored identity (idle agents are swept after 7 days) gets a new one, once.
+   */
+  async fire(file: AgentFile) {
+    if (this.list().some((agent) => !closed(agent) && agent.slug === slugify(file.id)))
+      return console.log(`scheduled run of ${file.id} skipped: the last one is still running`);
+    const past = finishedAgents(this.config.outputRoot, Infinity).filter(({ name }) => name === file.id);
+    const input = { template: file.id, name: file.id, attended: false, standing: true, prompt: runBlock(file, past) };
+    await this.create(input).catch((error: Error) => {
+      if (!/returned 404/.test(error.message)) throw error;
+      this.#identities.drop(file.id);
+      return this.create(input);
+    });
+    console.log(`scheduled run of ${file.id} started`);
   }
 
   /** Pi requests access from speaker directly; snapshots carry each request's status. */
@@ -613,7 +758,7 @@ export class Agents {
       await modules(this.config).hooks.callHook("agent:archive:before", agent, started);
       writeArchive(agent, "archived");
       await agent.guest.close();
-      await this.speaker.deleteAgent(agent.speakerAgentId);
+      if (!keepsIdentity(agent)) await this.speaker.deleteAgent(agent.speakerAgentId);
       rmSync(`${this.config.stateRoot}/agents/${agent.id}`, { recursive: true, force: true });
       this.byId.delete(agent.id);
       this.byGuestToken.delete(agent.guestToken);
@@ -627,7 +772,7 @@ export class Agents {
       try {
         writeArchive(agent, "failed-archive", message);
       } finally {
-        await Promise.allSettled([agent.guest.close(), this.speaker.deleteAgent(agent.speakerAgentId)]);
+        await Promise.allSettled([agent.guest.close(), !keepsIdentity(agent) && this.speaker.deleteAgent(agent.speakerAgentId)]);
       }
       throw error;
     }

@@ -13,6 +13,7 @@ import { registerHost } from "./speaker.ts";
 import { bottleHome, configPathFromEnv, controlOrigin, loadConfig, modelSwitcher, modules, availableModels, type Config } from "./config.ts";
 import { givenAtLaunch, loadAgentFiles } from "./grants.ts";
 import { loadCatalog } from "./pi.ts";
+import { local, scheduleInfo } from "./standing.ts";
 import { closed, finishedAgents } from "./agents.ts";
 
 /** The owner's terminal client: `bottle run | ls | attach | stop | down | serve | build | register | templates`. */
@@ -207,17 +208,24 @@ program
     if (!hours.success) throw new InvalidArgumentError("a positive number of hours");
     return hours.data;
   })
+  .option("--compact-at <tokens>", "compact Pi's context past this many tokens (the model needs a contextWindow)", (text) => {
+    const tokens = z.coerce.number().int().positive().safeParse(text);
+    if (!tokens.success) throw new InvalidArgumentError("a positive number of tokens");
+    return tokens.data;
+  })
   .addOption(new Option("--attended", "Pi may ask questions even when detached").conflicts("unattended"))
   .option("--unattended", "Pi records assumptions instead of asking, even when attached")
   .action(async (prompt: string | undefined, values) => {
     const { config, control, controlApi, api, byId } = connect();
-    const { template, name, model, hours } = values;
+    const { template, name, model, hours, compactAt } = values;
     // Attached unless asked otherwise or there is no terminal to attach; an agent nobody watches is unattended.
     const detach = values.detach || !(process.stdin.isTTY && process.stdout.isTTY);
     const attended = values.attended ? true : values.unattended || detach ? false : undefined;
     console.log(`Connecting to bottle at ${control} (speaker ${config.speaker.url})`);
     if (!(await isUp(control))) await startBottle(control);
-    const { id, outputDir } = await api(controlApi.agents.$post({ json: { name, template, model, prompt, attended, hours, shares: values.folder } }));
+    const { id, outputDir } = await api(
+      controlApi.agents.$post({ json: { name, template, model, prompt, attended, hours, compactAt, shares: values.folder } }),
+    );
     let agent = await byId(id);
     const request = agent?.pendingRequests[0]?.id;
     console.log(
@@ -324,7 +332,8 @@ program
       label: template.label,
       file: template.file,
       ...(template.model && { model: template.model }),
-      ...(template.schedule && { schedule: template.schedule, mode: template.mode }),
+      mode: template.mode,
+      ...scheduleInfo(template),
       ...(template.compactAt && { compactAt: template.compactAt }),
       ...(template.until && { until: template.until }),
       // What the template gives at launch without a speaker card; the Herdr launch form shows it.
@@ -341,7 +350,10 @@ program
       })),
     );
     if (json) return void console.log(JSON.stringify({ templates, models }));
-    table([["TEMPLATE", "DEFAULT MODEL", "DESCRIPTION"], ...templates.map((entry) => [entry.id, entry.model ?? "-", entry.label])]);
+    table([
+      ["TEMPLATE", "DEFAULT MODEL", "NEXT", "DESCRIPTION"],
+      ...templates.map((entry) => [entry.id, entry.model ?? "-", entry.nextRun ? local(new Date(entry.nextRun)) : "-", entry.label]),
+    ]);
     console.log();
     table([
       ["ALIAS", "MODEL", "DESCRIPTION", "AVAILABILITY"],
