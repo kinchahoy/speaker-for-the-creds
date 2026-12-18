@@ -73,7 +73,16 @@ type BottleAgent = {
   launchGrants?: string[];
   pendingRequests: { id: string }[];
 };
-type BottleTemplate = { id: string; label: string; model?: string; extensions?: string[] };
+type BottleTemplate = {
+  id: string;
+  label: string;
+  model?: string;
+  extensions?: string[];
+  file?: string; // the agent file on the bottle machine
+  mode?: "fresh" | "resume";
+  scheduleText?: string;
+  nextRun?: string;
+};
 type BottleModel = { id: string; alias?: string; label: string; up: boolean };
 type LocalModelState = {
   up: boolean;
@@ -306,6 +315,7 @@ export default class Speaker extends View {
   machineInput: ReturnType<typeof InputState.new>;
   prompt: ReturnType<typeof TextareaState.new>;
   folders: ReturnType<typeof InputState.new>;
+  compactAt: ReturnType<typeof InputState.new>;
   sse: { aborted: boolean; abort(): void } | undefined;
   error: string | undefined;
   startNote: string | undefined;
@@ -357,6 +367,7 @@ export default class Speaker extends View {
       for (const input of [this.urlInput, this.bottleInput, this.machineInput]) input.on("submit", (_e, cx) => this.save(cx));
       this.prompt = TextareaState.new({ placeholder: "What should this agent work on?", rows: 3 });
       this.folders = field("docs, project:rw");
+      this.compactAt = field("e.g. 100000");
       if (this.mode === "new") this.loadTemplates(cx);
     } else {
       setShared("speaker.inbox", false);
@@ -674,6 +685,36 @@ export default class Speaker extends View {
     });
   }
 
+  // The owner edits the agent file (schedule, mode, compactAt, prompt) in their own editor, in a terminal on the bottle machine.
+  editTemplate(cx: ViewContext, tpl: BottleTemplate) {
+    this.act(cx, async () => {
+      await must("hc", [
+        "run",
+        ...onMachine(),
+        "--bg",
+        "--rm",
+        "--no-parent",
+        "--name",
+        `edit-${tpl.id}`,
+        "--label",
+        "herdr.space=bottle",
+        "--label",
+        `herdr.tab=edit-${tpl.id}`,
+        "--",
+        "sh",
+        "-c",
+        'exec ${EDITOR:-nano} "$1"',
+        "sh",
+        tpl.file!,
+      ]);
+      const find = () => terminals().find((t) => t.name === `edit-${tpl.id}`);
+      for (let i = 0; i < 6 && !find(); i++) await exec("sleep", ["0.25"], { on: machine() });
+      const tab = find();
+      if (tab) run("pane.focus", { terminal: tab.address });
+      closeOverlay(props().overlay);
+    });
+  }
+
   start(cx: ViewContext, template: string, model: string) {
     if (this.launching) return;
     this.launching = true;
@@ -712,6 +753,7 @@ export default class Speaker extends View {
           "-m",
           model,
           ...folders,
+          ...(this.compactAt.value().trim() ? ["--compact-at", this.compactAt.value().trim()] : []),
           ...(prompt ? ["--", prompt] : []),
         ]);
         const find = () => terminals().find((t) => t.name === name);
@@ -720,6 +762,7 @@ export default class Speaker extends View {
         if (tab) run("pane.focus", { terminal: tab.address });
         this.prompt.set_value("");
         this.folders.set_value("");
+        this.compactAt.set_value("");
         this.toast(`Launched ${template} on ${shortModel(model)}`);
         setShared("speaker.rev", Date.now());
         closeOverlay(props().overlay);
@@ -1187,6 +1230,17 @@ export default class Speaker extends View {
                   .when(Boolean(tpl), (box) =>
                     box
                       .child(note(tpl!.label, t.dim))
+                      .when(Boolean(tpl!.scheduleText || tpl!.mode === "resume"), (b) =>
+                        b.child(
+                          note(
+                            [tpl!.scheduleText && `${tpl!.scheduleText}, next in ${until(tpl!.nextRun ?? null) || "?"}`, tpl!.mode === "resume" && "resume"]
+                              .filter(Boolean)
+                              .join(" · "),
+                            t.dim,
+                          ),
+                        ),
+                      )
+                      .when(Boolean(tpl!.file), (b) => b.child(h_flex().child(btn("edit-tpl", "Edit", "default", (_e, cx) => this.editTemplate(cx, tpl!)))))
                       .when(Boolean(tpl!.extensions?.length), (b) => b.child(note(`Extensions: ${tpl!.extensions!.join(", ")}`, t.dim))),
                   ),
               )
@@ -1254,6 +1308,7 @@ export default class Speaker extends View {
           )
           .child(labeled("Task", undefined, Textarea.new(this.prompt).h(70).px(9).rounded(7).border_1().border_color(t.input).bg(t.surface)))
           .child(labeled("Extra folders", "(optional, read-only unless :rw)", field(this.folders)))
+          .child(labeled("Compact at (tokens)", "(optional)", field(this.compactAt)))
           .child(
             h_flex()
               .justify_end()
