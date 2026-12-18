@@ -1,5 +1,5 @@
 import { browserKind } from './browser.ts'
-import { extKind, hostKind, mcpKind, siteKind } from './host-kinds.ts'
+import { extKind, hostKind, mcpKind, scheduleKind, siteKind } from './host-kinds.ts'
 import { httpKind } from './http.ts'
 import { folderKind, sshKind } from './jump.ts'
 import { secretKind } from './secret.ts'
@@ -17,4 +17,5 @@ export const builtinKinds: Record<string, ResourceKind> = {
   ext: erase(extKind),
   mcp: erase(mcpKind),
   host: erase(hostKind),
+  schedule: erase(scheduleKind),
 }

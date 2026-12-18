@@ -94,10 +94,6 @@
         "site:arxiv.org",
         "site:export.arxiv.org"
       ]
-    },
-    "loop": {
-      "description": "Scheduled and self-paced wake-ups (/loop, cron jobs) and background process monitors, with no network access.",
-      "items": ["ext:pi-cc-loop", "ext:pi-cc-monitor"]
     }
   },
   "tiers": {

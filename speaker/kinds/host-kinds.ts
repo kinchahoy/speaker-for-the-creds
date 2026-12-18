@@ -1,3 +1,5 @@
+import { Cron } from 'croner'
+import cronstrue from 'cronstrue'
 import { z } from 'zod'
 import { say } from '../messages.ts'
 import type { CompiledResource, ParamSpec, ResourceKind } from './types.ts'
@@ -15,6 +17,7 @@ const singleton = (opts: {
   paramKey: 'host' | 'id'
   validateRequest?: ReturnType<ResourceKind<SingletonCfg>['compile']>['validateRequest']
   describe?: CompiledResource['describe']
+  hostSnapshot?: CompiledResource['hostSnapshot']
 }): ResourceKind<SingletonCfg> => ({
   kind: opts.kind,
   title: opts.title,
@@ -39,7 +42,10 @@ const singleton = (opts: {
         return { summary: label, reach: [label] }
       }),
     ...(opts.where === 'host'
-      ? { hostSnapshot: (approval) => ({ [opts.paramKey]: approval.grant.params[opts.paramKey] }) }
+      ? {
+          hostSnapshot:
+            opts.hostSnapshot ?? ((approval) => ({ [opts.paramKey]: approval.grant.params[opts.paramKey] })),
+        }
       : {}),
   }),
 })
@@ -119,5 +125,46 @@ export const hostKind = singleton({
   describe: (grant) => {
     const label = `host:${String(grant.params.id ?? '')}`
     return { summary: label, reach: [label], tier: 'sensitive' }
+  },
+})
+
+const cronOf = (grant: { params: Record<string, string | string[]> }) => [grant.params.cron].flat().join(' ')
+
+// Holds no secret and proxies nothing: an approvable, expiring grant the sandbox host acts on (`cron` is five argv
+// fields because params cannot hold spaces; `compactAt` is a digit string).
+export const scheduleKind = singleton({
+  kind: 'schedule',
+  title: 'Scheduled agent',
+  where: 'host',
+  listed: true,
+  actions: ['run'],
+  params: {
+    cron: { type: 'argv', required: true, example: ['0', '*/3', '*', '*', '*'] },
+    mode: { type: 'atom', example: 'fresh' },
+    compactAt: { type: 'atom', example: '60000' },
+  },
+  paramKey: 'id',
+  hostSnapshot: (approval) => ({ ...approval.grant.params, mode: approval.grant.params.mode ?? 'fresh' }),
+  validateRequest(grant) {
+    const { cron, mode = 'fresh', compactAt } = grant.params
+    try {
+      if (!Array.isArray(cron) || cron.length !== 5) throw new Error('cron needs exactly 5 fields')
+      new Cron(cron.join(' '), { paused: true })
+    } catch (error) {
+      return {
+        message: `Invalid cron: ${(error as Error).message}`,
+        next: 'cron is five fields: ["0","*/3","*","*","*"]',
+      }
+    }
+    if (mode !== 'fresh' && mode !== 'resume')
+      return { message: 'mode is "fresh" or "resume"', next: 'Default is fresh' }
+    if (compactAt !== undefined && !/^[1-9]\d*$/.test(String(compactAt)))
+      return { message: 'compactAt is a positive integer of tokens', next: 'For example "60000"' }
+  },
+  describe(grant) {
+    const { mode = 'fresh', compactAt } = grant.params
+    const every = cronstrue.toString(cronOf(grant), { verbose: false }).replace(/^At /, 'Run at ')
+    const compact = compactAt ? `, compact at ${Math.round(Number(compactAt) / 1000)}k` : ''
+    return { summary: `${every} (${mode})${compact}`, reach: [`schedule:${cronOf(grant)}`], tier: 'notable' }
   },
 })

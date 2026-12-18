@@ -292,7 +292,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
 
   const api = app
     .use('/_speaker/*', bodyLimit({ maxSize: 1024 * 1024 }))
-    .get('/_speaker/health', (c) => c.json({ ok: true, startedAt }))
+    .get('/_speaker/health', (c) => c.json({ ok: true, locked: core.vault.state !== 'unlocked', startedAt }))
     .get('/_speaker/proxy/ca.pem', locked, async (c) => {
       if (!core.credentialProxy) return agentError(c, 404, 'not_found', 'The credential proxy is disabled')
       return c.text((await core.credentialProxy.certificateAuthority()).cert, 200, {

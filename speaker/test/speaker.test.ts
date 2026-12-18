@@ -114,7 +114,7 @@ async function sandbox(f: Fixture) {
   const bearer = { authorization: 'Bearer host-token', 'content-type': 'application/json' }
   const registered = await f.call(
     '/_speaker/hosts',
-    f.json({ name: 'box', kinds: ['site'], tokenHash: sha('host-token') }),
+    f.json({ name: 'box', kinds: ['site', 'schedule'], tokenHash: sha('host-token') }),
   )
   assert.equal((await f.form(`/hosts/${(await body(registered)).id}/approve`, {})).status, 303)
   const made = await f.call('/_speaker/hosts/agents', {
@@ -551,4 +551,34 @@ test('an MCP service classifies readOnlyHint tools as .read and write/destructiv
   assert.equal([blocked.status, await error(blocked)].join(), '403,approval_required')
   await grant(f, a, 'mcpbox.write')
   assert.equal((await callTool('delete_note')).status, 200)
+})
+
+test('schedule: an agent asks to become a scheduled agent; host approvals survive a restart', async (t) => {
+  const f = await start(t)
+  await f.signIn()
+  const h = await sandbox(f)
+  const want = { resource: 'schedule', action: 'run', cron: ['0', '*/3', '*', '*', '*'], compactAt: '60000' }
+  assert.equal((await h.ask([{ ...want, cron: ['x', '*', '*', '*', '*'] }])).status, 400)
+  assert.equal((await h.ask([{ ...want, mode: 'sometimes' }])).status, 400)
+  const asked = await h.ask([want])
+  assert.equal(asked.status, 202)
+  const request = (await body(asked)).id
+  const card = (await f.cards()).find((c) => c.id === request)
+  assert.match(card?.items[0].summary ?? '', /every 3 hours.*\(fresh\).*compact at 60k/i)
+  await f.decide(request, 'approve')
+  const [grant] = (await f.grants()).filter((g) => g.kind === 'schedule')
+  assert.deepEqual(grant.grant.params.cron, want.cron)
+
+  const restart = await start(t, { dir: f.dir })
+  await restart.signIn()
+  assert.equal(
+    (
+      await restart.call('/_speaker/hosts/agents', {
+        method: 'POST',
+        headers: { authorization: 'Bearer host-token', 'content-type': 'application/json' },
+        body: '{"label":"pi2","agent":"x"}',
+      })
+    ).status,
+    201,
+  )
 })

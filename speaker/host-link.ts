@@ -155,9 +155,9 @@ export function createHostLink(env: {
       ask(host.id)
       saveHosts()
     },
-    /** A restart keeps the host records but not their approvals. */
+    /** Hosts still unapproved after a restart ask again. */
     askAll() {
-      for (const id of hosts.keys()) ask(id)
+      for (const id of hosts.keys()) if (!grantOf(id)) ask(id)
     },
     subject: {
       durations: ['permanent' as const],

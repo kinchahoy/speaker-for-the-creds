@@ -45,7 +45,7 @@ const requestLifetime = 2 * 3600_000
 const agentIdleLimit = 7 * 86_400_000
 
 // Item kinds a sandbox host may declare it enforces.
-const hostKinds = ['secret', 'site', 'folder', 'mcp', 'ext'] as const
+const hostKinds = ['secret', 'site', 'folder', 'mcp', 'ext', 'schedule'] as const
 // SHA-256 of the empty string: what a setup that never wrote its token file sends.
 const emptyHash = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
 const hashSchema = z
@@ -753,14 +753,13 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     { hooks: hostLink.hooks },
   ]
   const emit = createEmitter(features)
-  hostLink.askAll()
 
   const stateFile = file('state.json')
   const persistState = () => {
     const snapshot = {
       agents: [...agents.values()],
       approvals: [...engine.approvals.values()].filter(
-        (a) => a.subjectType === 'agent' && a.kind !== 'browser' && engine.live(a),
+        (a) => (a.subjectType === 'agent' || a.subjectType === 'host') && a.kind !== 'browser' && engine.live(a),
       ),
     }
     try {
@@ -775,9 +774,10 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       for (const agent of savedState.agents ?? []) agents.set(agent.id, agent)
       for (const approval of savedState.approvals ?? []) {
         if (
-          approval.subjectType === 'agent' &&
+          (approval.subjectType === 'host'
+            ? hostLink.hosts.has(approval.subject)
+            : approval.subjectType === 'agent' && agents.get(approval.subject)?.status === 'enrolled') &&
           approval.kind !== 'browser' &&
-          agents.get(approval.subject)?.status === 'enrolled' &&
           compiled.has(approval.grant.resource) &&
           engine.live(approval)
         )
@@ -787,6 +787,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   } catch (error) {
     audit('state_load_failed', { why: String(error) })
   }
+  hostLink.askAll()
   ownerListeners.add(() => void persistState())
 
   const createOwnerStore = (password: string) =>

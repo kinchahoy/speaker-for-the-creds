@@ -317,4 +317,5 @@ Groups (several items on one card): ask for group:<name> via POST {{ base }}/_sp
 
 {% endif -%}
 Unlisted: <target>.run (ssh) and <share>.read/.write (folder) — ask via POST {{ base }}/_speaker/requests with the exact name your task gives.
+Sandbox only: ask to become a scheduled agent with {"resource":"schedule","action":"run","cron":["0","*/3","*","*","*"],"mode":"fresh","compactAt":"60000"} (cron is five fields; mode is fresh or resume; compactAt is optional tokens). The owner approves it for a time. Each run starts with the owner's original launch prompt, not text you write.
 {% endcase -%}

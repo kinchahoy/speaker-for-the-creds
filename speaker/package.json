@@ -8,6 +8,8 @@
     "@modelcontextprotocol/client": "latest",
     "@peculiar/x509": "latest",
     "agent-browser": "latest",
+    "croner": "^11.2.0",
+    "cronstrue": "^3.70.0",
     "hono": "catalog:",
     "hono-rate-limiter": "latest",
     "hookable": "^6.1.2",
