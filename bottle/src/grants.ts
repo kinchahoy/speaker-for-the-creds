@@ -1,4 +1,7 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { durationNames, grantInputSchema, type ErrorCode } from "../../speaker/grants.ts";
 import type { GrantInput } from "../../speaker/kinds/types.ts";
@@ -34,9 +37,39 @@ export const Template = z
     want: z.array(grantInputSchema).max(50).default([]),
     /** How long the first request asks for. */
     duration: z.enum(durationNames).default("2h"),
+    /** Standing-agent fields, acted on by the scheduler: a 5-field cron, a fresh or resumed session per run, a compaction token threshold, and the last day it runs. */
+    schedule: z
+      .string()
+      .regex(/^\S+( \S+){4}$/, "a 5-field cron")
+      .optional(),
+    mode: z.enum(["fresh", "resume"]).default("fresh"),
+    compactAt: z.number().int().positive().optional(),
+    until: z.iso.datetime({ local: true }).or(z.iso.date()).optional(),
   })
   .strict();
 export type Template = z.infer<typeof Template>;
+
+/** An agent file: a template (id from the filename) with the file's own path and its body as the default prompt. */
+export type AgentFile = Template & { file: string; prompt?: string };
+
+/** Reads every `<id>.md` in the folder: YAML frontmatter between `---` fences is the template, the rest is the default prompt. Throws naming the bad file. */
+export const loadAgentFiles = (dir: string): AgentFile[] => {
+  const files = readdirSync(expandHome(dir))
+    .filter((name) => name.endsWith(".md"))
+    .sort();
+  if (!files.length) throw new Error(`no agent files (<id>.md) in ${dir}; run mise run init bottle or add one`);
+  return files.map((name) => {
+    const file = join(expandHome(dir), name);
+    try {
+      const [, front, body] = /^---\n([\s\S]*?)\n---[ \t]*(?:\n([\s\S]*))?$/.exec(readFileSync(file, "utf8").replaceAll("\r\n", "\n")) ?? [];
+      if (front === undefined) throw new Error("it must start with a --- frontmatter block");
+      const prompt = body?.trim();
+      return { ...Template.parse({ ...(parseYaml(front) as object), id: basename(name, ".md") }), file, ...(prompt && { prompt }) };
+    } catch (error) {
+      throw new Error(`agent file ${file}: ${(error as Error).message}`);
+    }
+  });
+};
 
 /** The error code for each status bottle answers with, the same codes speaker uses (see `errorBody`). */
 export const codes = {

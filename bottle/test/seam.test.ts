@@ -8,7 +8,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { setTimeout as sleep } from "node:timers/promises";
 import type { Config } from "../src/config.ts";
 import { egressDecision, listen as openDoor, modelDoor, proxyRoute, type Live } from "../src/sandbox.ts";
 import { speakerClient, watchGrants, type Snapshot } from "../src/speaker.ts";
@@ -112,7 +111,7 @@ test("a prompted hosted-model agent waits for Speaker's startup coverage before 
   await until(() => agent.state === "idle");
 });
 
-test("the Bottle link drops stale grants, recovers, and stops after a sustained outage", async (t) => {
+test("the Bottle link drops stale grants and recovers", async (t) => {
   const sp = await startSpeaker(t);
   const token = await sp.host();
   const config = { speaker: { url: sp.url } } as Config;
@@ -121,8 +120,7 @@ test("the Bottle link drops stale grants, recovers, and stops after a sustained 
   const asked = await client.request({ agentId: subject.id, want: ["site:example.com"], reason: "docs", duration: "30m" });
   await sp.decide(asked.id);
   const snapshots: Snapshot[] = [];
-  let gone = "";
-  const link = watchGrants(config, token, (s) => snapshots.push(s), undefined, { dropMs: 500, retryMs: 100, stopMs: 1_000, onGone: (why) => (gone = why) });
+  const link = watchGrants(config, token, (s) => snapshots.push(s), undefined, { dropMs: 500, retryMs: 100 });
   t.after(link.stop);
   const granted = () => snapshots.at(-1)?.grants.length === 1;
   await until(granted);
@@ -134,15 +132,12 @@ test("the Bottle link drops stale grants, recovers, and stops after a sustained 
 
   await sp.stop();
   await sp.start();
-  // Locked after its restart: it says so itself, and bottle waits past the stop time without stopping.
+  // Locked after its restart: it says so itself.
   const why = ((await (await fetch(`${sp.url}/_speaker/hosts/self`, { headers: { authorization: `Bearer ${token}` } })).json()) as { message: string }).message;
   await until(() => link.status().includes(why));
-  await sleep(1_300);
-  assert.equal(gone, "");
   await sp.approveAgain();
   await until(() => link.status().startsWith("connected"));
   await sp.stop();
-  await until(() => gone !== "");
 });
 
 test("a local model wakes once and Bottle caps tokens across JSON and streaming replies", async (t) => {

@@ -158,7 +158,7 @@ export const watchGrants = (
   hostToken: string,
   onSnapshot: (snapshot: Snapshot) => void,
   catalog: Catalog = { mcps: {}, extensions: {} },
-  { dropMs = DROP_MS, retryMs = 5_000, stopMs = 300_000, onGone = (_why: string) => {} } = {},
+  { dropMs = DROP_MS, retryMs = 5_000 } = {},
 ) => {
   const url = new URL("/_speaker/hosts/ws", config.speaker.url);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -216,9 +216,6 @@ export const watchGrants = (
       if (isStopped()) return;
       if (answer && !answer.ok) lastError = (await detailOf(answer)) || `speaker answered HTTP ${answer.status}`;
       move("close");
-      // A speaker that is down (not merely locked) for stopMs ends bottle: no grant can apply without it.
-      if (!answer && Date.now() - since.getTime() > stopMs)
-        return onGone(`cannot reach speaker at ${config.speaker.url} for ${Math.round(stopMs / 60_000)} min`);
       timer = setTimeout(open, retryMs);
     };
   };

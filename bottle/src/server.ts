@@ -204,7 +204,12 @@ export const startService = (config: Config) => {
   const agents = new Agents(config, catalog, readHostToken(config));
   startControl(config, agents);
   startGuestListener(config, agents);
-  console.log(`templates ${config.templates.map(({ id }) => id).join(" ")}`);
+  console.log(
+    `templates ${agents
+      .templates()
+      .map(({ id }) => id)
+      .join(" ")}`,
+  );
   console.log(`modules  ${Object.keys(config.modules).join(" ")}`);
   return { agents };
 };
@@ -258,7 +263,8 @@ if (import.meta.main) {
   if (process.env.BOTTLE_AUTOSTART) {
     let idleSince = Date.now();
     setInterval(() => {
-      if (agents.list().some((agent) => !closed(agent))) idleSince = Date.now();
+      // A standing agent's schedule needs bottle up, so it never idles out.
+      if (agents.list().some((agent) => !closed(agent)) || agents.templates().some((agent) => agent.schedule)) idleSince = Date.now();
       else if (Date.now() - idleSince >= config.idleStopMinutes * 60_000) {
         console.log(`no open agents for ${config.idleStopMinutes} minutes; stopping`);
         process.kill(process.pid, "SIGTERM");

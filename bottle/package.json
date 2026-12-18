@@ -17,6 +17,7 @@
     "microsandbox": "latest",
     "proxy-chain": "latest",
     "undici": "latest",
+    "yaml": "^2.9.1",
     "zod": "catalog:"
   },
   "devDependencies": {

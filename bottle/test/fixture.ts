@@ -16,7 +16,6 @@ import { freePort, ownerPassword } from "../../speaker/test/fixture.ts";
 import { modelDoor, speakerDoor, type Boot, type Guest, type Live } from "../src/sandbox.ts";
 import { Agents } from "../src/agents.ts";
 import type { Config } from "../src/config.ts";
-import { Template } from "../src/grants.ts";
 import { startControl } from "../src/server.ts";
 import { Catalog, pi } from "../src/pi.ts";
 
@@ -232,7 +231,10 @@ export async function startBottle(t: TestContext, extraModules?: Partial<Config[
       close: async () => {},
     } satisfies Guest;
   };
-  config.templates = [Template.parse(work)];
+  const { id, ...front } = work;
+  await mkdir(join(root, "agents"));
+  await writeFile(join(root, "agents", `${id}.md`), `---\n${JSON.stringify(front)}\n---\n`);
+  config.agentsDir = join(root, "agents");
   const agents = new Agents(config, catalog, hostToken, boot);
   t.after(() => {
     agents.stop();

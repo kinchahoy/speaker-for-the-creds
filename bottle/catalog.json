@@ -42,21 +42,6 @@
           }
         }
       }
-    },
-    "pi-cc-loop": {
-      "label": "Scheduled wake-ups (pi-cc-loop)",
-      "guestPath": "/opt/pi/plugins/pi-cc-loop",
-      "description": "/loop, cron_create, cron_list, cron_delete, and schedule_wakeup: Pi wakes itself on a schedule while idle.",
-      "tools": ["cron_create", "cron_list", "cron_delete", "schedule_wakeup"],
-      "sites": [],
-      "note": "Scheduled jobs fire only while idle and spend model-request budget. Each wake starts from a fresh context (briefing + prompt + job prompt), so save state for later wakes in files. Pass `durable: true` so jobs survive Pi restarts when `ext:` or `mcp:` grants change (stored in `/work/.pi/scheduled_tasks.json`). Times are local."
-    },
-    "pi-cc-monitor": {
-      "label": "Background monitors (pi-cc-monitor)",
-      "guestPath": "/opt/pi/plugins/pi-cc-monitor",
-      "description": "Monitor, monitor_list, and monitor_stop: run a background command and wake Pi when it prints.",
-      "tools": ["Monitor", "monitor_list", "monitor_stop"],
-      "sites": []
     }
   }
 }

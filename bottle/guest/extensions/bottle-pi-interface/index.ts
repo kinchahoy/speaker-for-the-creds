@@ -20,7 +20,6 @@ import {
 } from "./reply.ts";
 import { leanPrompt, prepareLoadout } from "./lean.ts";
 import { render } from "./prompts.ts";
-import { isWake, wakeContext } from "./wakes.ts";
 
 const control = { url: process.env.BOTTLE_CONTROL!, token: process.env.BOTTLE_TOKEN! };
 // SPEAKER_TOKEN is a placeholder; the host's speaker door adds the agent's token (and the agent's SSH public key,
@@ -210,14 +209,7 @@ export default async function (pi: ExtensionAPI) {
   pi.on("before_agent_start", async (event) => {
     if (granted.length) pi.setActiveTools([...new Set([...pi.getActiveTools(), ...granted.splice(0)])]);
     leanPrompt(event.systemPromptOptions);
-    // A wake sees no access news from before it (see wakes.ts), so it starts with the access block as it is now.
-    if (isWake(event))
-      return fetchCatalog().then(
-        (catalog) => ({ message: { customType: "speaker", content: accessBlock(catalog), display: false } }),
-        () => undefined,
-      );
   });
-  wakeContext(pi);
   pi.on("session_start", async (_event, ctx) => {
     report(false);
     // A fresh session gets the briefing once: with the owner's one-shot prompt it starts the run; without one it waits

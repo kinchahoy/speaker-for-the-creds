@@ -53,16 +53,6 @@ Run a shell command.
 Replace exact, unique text in one file.
 {% when "tool-write" -%}
 Create or overwrite a file.
-{% when "tool-cron_create" -%}
-Schedule a prompt on a 5-field cron in local time (M H DoM Mon DoW); recurring unless recurring: false. Returns the job id and its real next run.
-{% when "tool-cron_list" -%}
-List scheduled jobs: ids, schedules, next run times, prompts.
-{% when "tool-cron_delete" -%}
-Cancel a scheduled job or a self-paced /loop by id.
-{% when "tool-schedule_wakeup" -%}
-In a self-paced /loop only: as the turn's last and only call, set the next run (delaySeconds, reason), or stop: true to end it.
-{% when "tool-Monitor" -%}
-Run a shell command in the background. Each line it prints reaches you as a message while you work, until it exits, timeout_ms passes or monitor_stop.
 {% # Keep it short and fixed, so the prompt cache survives grant changes. -%}
 {% when "tool-request_capability" -%}
 Ask the owner for capabilities (`site:<hostname>`, `<resource>.read`, `<resource>.write`, `<target>.run`, `<browser>.use`, `ext:<id>`, `mcp:<id>`, `group:<name>`, or `{ "resource": "<id>", "action": "<action>", ... }`). Returns at once; the decision arrives as `[speaker]`. Pass `want: []` to list held, pending, and available items.

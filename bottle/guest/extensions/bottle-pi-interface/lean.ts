@@ -4,9 +4,7 @@ import { render } from "./prompts.ts";
 /** Token savings that do not change what the agent can do. */
 
 /** Every declared tool's description goes with every model call, so the long ones are declared as one line; TOOL_DOCS keeps each original. */
-const SHORT_DESCRIPTIONS: Record<string, string> = Object.fromEntries(
-  ["read", "bash", "edit", "write", "cron_create", "cron_list", "cron_delete", "schedule_wakeup", "Monitor"].map((name) => [name, render(`tool-${name}`)]),
-);
+const SHORT_DESCRIPTIONS: Record<string, string> = Object.fromEntries(["read", "bash", "edit", "write"].map((name) => [name, render(`tool-${name}`)]));
 const TOOL_DOCS = "/work/.tools";
 
 /** The tool loadout with the long descriptions cut to one line; each original is kept in TOOL_DOCS for the agent to read. */

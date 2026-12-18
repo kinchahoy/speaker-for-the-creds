@@ -147,7 +147,7 @@ _AI-drafted_
 | --- | --- | --- |
 | How speaker runs | `speaker/.env` (from `speaker/.env.example`) | Ports, `PUBLIC_URL`, `DATA_DIR`, `TRUSTED_PROXY` |
 | What speaker offers | `/admin` Setup (`speaker/presets.json` for starters) | Unified `resources` (`http`, `ssh`, `folder`, `browser`, `secret`), `groups`, and `tiers` (`DATA_DIR/store.json` encrypted `credentials`; `DATA_DIR/config.json` plain, hot-reloaded) |
-| bottle | `~/.bottle/config.json` (from `bottle/config.example.json`) | Host, ports, speaker's URL, `modules`, templates (`limits.maxModelTokens`, `want` with `<resource>.<action>` or JSON grants) |
+| bottle | `~/.bottle/config.json` (from `bottle/config.example.json`) | Host, ports, speaker's URL, `modules`, `agentsDir` (agent files: template fields such as `limits.maxModelTokens` and `want`, plus the default prompt) |
 | bottle's runs | `~/.bottle/output/`, `~/agent-space/`, `~/.bottle/microsandbox/` | One folder per finished agent; agents' persistent folders; the VM image and disks |
 | Extensions and in-VM MCPs | `bottle/catalog.json` | Must match the Pi tree built from `bottle/guest/` |
 | Guest tools | `bottle/guest/locally-available-tools.md` | One line per tool in the guest image |

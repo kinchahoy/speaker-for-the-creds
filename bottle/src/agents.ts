@@ -9,7 +9,7 @@ import { type Table, transition } from "../../speaker/lifecycle.ts";
 import { availableModels, modelSwitcher, modules, type Config } from "./config.ts";
 import { note } from "./module.ts";
 import { boot, type Boot, type Guest, type Live } from "./sandbox.ts";
-import { expandHome, givenAtLaunch, launchRequest, proxyHosts, siteRef, StatusError, unexpired } from "./grants.ts";
+import { expandHome, givenAtLaunch, loadAgentFiles, launchRequest, proxyHosts, siteRef, StatusError, unexpired } from "./grants.ts";
 import { grantChange, pi, writeGrantChange, writeGuestConfig, type Catalog } from "./pi.ts";
 import { speakerCa, speakerClient, watchGrants, type Grant, type Snapshot } from "./speaker.ts";
 
@@ -207,13 +207,12 @@ export class Agents {
     this.catalog = catalog;
     this.#boot = vm;
     this.speaker = speakerClient(config, hostToken);
-    this.#report = watchGrants(config, hostToken, (snapshot) => this.#onSnapshot(snapshot), catalog, {
-      // Through the normal shutdown, which archives the agents.
-      onGone: (why) => (console.error(`stopping bottle: ${why}`), (process.exitCode = 1), process.kill(process.pid, "SIGTERM")),
-    });
+    this.#report = watchGrants(config, hostToken, (snapshot) => this.#onSnapshot(snapshot), catalog);
   }
 
   list = () => [...this.byId.values()];
+  /** The agent files, read from agentsDir on every call so edits apply without a restart. */
+  templates = () => loadAgentFiles(this.config.agentsDir);
   /** Swaps in a re-read catalog and tells speaker. Running agents keep the extensions they loaded; grants are applied against the new catalog from the next snapshot. */
   reloadCatalog = (catalog: Catalog) => {
     this.catalog = catalog;
@@ -250,13 +249,14 @@ export class Agents {
     // Closed and failed-archive agents stay listed for the owner but no longer hold a slot.
     if (this.list().filter((agent) => !closed(agent)).length >= this.config.maxAgents)
       throw new StatusError(409, `already running ${this.config.maxAgents} agents`);
-    const template = this.config.templates.find(({ id }) => id === input.template);
+    const template = this.templates().find(({ id }) => id === input.template);
     if (!template) throw new StatusError(400, `no template ${input.template}`);
+    const prompt = input.prompt ?? template.prompt;
     const attended = input.attended ?? true;
     const name = input.name ?? template.id;
     const model = resolveModel(this.config, input.model ?? template.model);
     const modelNeeds = this.#modelService(model);
-    const startupNeeds = input.prompt ? modelNeeds : [];
+    const startupNeeds = prompt ? modelNeeds : [];
     const switcher = modelSwitcher(this.config);
     if (switcher && model.startsWith(switcher.prefix)) {
       const conflict = this.list().find((agent) => !closed(agent) && agent.model.startsWith(switcher.prefix) && agent.model !== model);
@@ -265,6 +265,9 @@ export class Agents {
     }
     await modules(this.config).hooks.callHook("agent:launch:before", { model });
     const slug = slugify(name);
+    // Two live agents with one name would share /space/current read-write.
+    const sameName = this.list().find((agent) => !closed(agent) && agent.slug === slug);
+    if (sameName) throw new StatusError(409, `agent ${sameName.name} (${sameName.id}) is already running under the name ${slug}; stop it or pass --name`);
     // The agent space: this agent's own folder (by name, so a relaunch finds its state) read-write, every agent's read-only.
     const space = this.config.agentSpace && expandHome(this.config.agentSpace);
     if (space) mkdirSync(`${space}/${slug}`, { recursive: true });
@@ -329,7 +332,7 @@ export class Agents {
         guestConfigDir,
         this.config,
         this.catalog,
-        { name, model, prompt: input.prompt, attended, folders: folders.map((folder) => folder.mount) },
+        { name, model, prompt, attended, folders: folders.map((folder) => folder.mount) },
         [],
         launchExt,
       );
@@ -347,11 +350,6 @@ export class Agents {
           // pi-subagents, always on in the image, kept small: 2 children per delegation and no nesting. pi.ts holds their model to the agent's own.
           PI_SUBAGENT_MAX_SPAWNS_PER_RUN: "2",
           PI_SUBAGENT_MAX_DEPTH: "1",
-          // pi-cc-loop: recurring jobs end by maxFires or the agent's deadline, not after its default 7 days.
-          PI_LOOP_MAX_AGE_DAYS: "0",
-          // A recurring job runs late by a fixed share of its period (from its id): at most 2.9 minutes for a daily job, 22 s
-          // for a 3-hourly one. pi-cc-loop's default (half the period, up to 30 minutes) ran a 07:30 daily job at 08:00.
-          PI_LOOP_JITTER: "0.002",
           // The model's provider service, which the guest leaves out of what it shows the agent (the grant is bottle's).
           BOTTLE_MODEL_SERVICE: (() => {
             const firstModelGrant = this.#modelService(model)[0];
@@ -374,7 +372,7 @@ export class Agents {
       state: "starting",
       templateId: template.id,
       attended,
-      prompt: input.prompt,
+      prompt,
       model,
       guestToken,
       speakerAgentId: speakerAgent.id,
@@ -414,7 +412,7 @@ export class Agents {
     this.#move(agent, awaitGrant ? "wait" : "ready");
     // The grant may have come in a snapshot while the agent was still starting.
     this.#startWhenGranted(agent);
-    if (input.prompt) {
+    if (prompt) {
       note(live, `owner launch prompt queued; archival at ${agent.deadline}`);
       // A one-shot agent ends when the agent writes DONE to /output; the archive records it.
       agent.timers.add(

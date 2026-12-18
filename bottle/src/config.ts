@@ -4,7 +4,7 @@ import { homedir, networkInterfaces } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { createHooks, type Hookable } from "hookable";
-import { Template } from "./grants.ts";
+import { loadAgentFiles } from "./grants.ts";
 import { unique, type Hooks, type ModelSource, type Module } from "./module.ts";
 import herdr from "./modules/herdr.ts";
 import hostedModels from "./modules/hosted-models.ts";
@@ -49,8 +49,8 @@ const ConfigFile = z
         },
       )
       .strict(),
-    // What `bottle run -t <id>` launches: VM limits, the items asked for at launch, and the folders mounted.
-    templates: z.array(Template).min(1),
+    // Folder (`~/` allowed) of agent files, one `<id>.md` per launch template: see loadAgentFiles in grants.ts.
+    agentsDir: z.string().default("~/.bottle/agents"),
     // A bottle that `run` started stops itself once no agent has been open for this long; `serve` never does.
     idleStopMinutes: z.number().positive().default(10),
   })
@@ -63,7 +63,6 @@ const ConfigFile = z
       fail(`bindHost is not configured on this host: ${config.bindHost}`);
     if (config.controlPort === config.guestPort) fail("control and guest ports must be distinct");
     if (config.modules["local-model"] && config.modules["local-llama"]) fail("turn on either local-model or local-llama, not both");
-    if (new Set(config.templates.map(({ id }) => id)).size !== config.templates.length) fail("templates repeat an id");
   });
 
 export type Config = z.infer<typeof ConfigFile>;
@@ -110,6 +109,7 @@ export const validateConfig = (data: unknown): Config => {
   assertDirectory("stateRoot", config.stateRoot);
   assertDirectory("outputRoot", config.outputRoot);
   assertDirectory("piRoot", config.piRoot);
+  loadAgentFiles(config.agentsDir);
   const models = availableModels(config);
   if (!models.length) throw new Error("no models: turn on hosted-models, local-model, or local-llama");
   if (!unique(models.flatMap((model) => model.alias ?? []))) throw new Error("model aliases must be unique");

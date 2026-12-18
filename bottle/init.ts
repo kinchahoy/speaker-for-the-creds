@@ -1,7 +1,20 @@
 // `mise run init bottle`: first-time setup. Checks the host, asks speaker's URL and the model server, writes
 // ~/.bottle/config.json and prints the next steps (build, register, approve). Every question has a flag (`--help`).
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, statfsSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  statfsSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, platform, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import * as p from "@clack/prompts";
@@ -184,17 +197,27 @@ export async function initBottle(flags: BottleFlags) {
     // A 16 GB machine holding a local model has room for one VM beside it.
     if (totalmem() < 17 * 1024 ** 3) config.maxAgents = 1;
   } else delete config.modules["local-model"];
-  // The chosen model is every template's default: a fresh speaker holds no key for the hosted ones (-m picks those).
-  if (model) for (const template of config.templates) template.model ??= `local/${model}`;
   try {
     validateConfig(config);
   } catch (error) {
     fail(`these settings are not valid: ${(error as Error).message}`, "correct the answer");
   }
+  // The starter agent files, copied once: edit them freely. The chosen local model is each one's default (a fresh speaker holds no key for the hosted ones; -m picks those).
+  const agentsDir = join(home, "agents");
+  if (!existsSync(agentsDir) || !readdirSync(agentsDir).length) {
+    mkdirSync(agentsDir, { recursive: true });
+    for (const name of readdirSync(join(here, "agents"))) {
+      const text = readFileSync(join(here, "agents", name), "utf8");
+      writeFileSync(join(agentsDir, name), model ? text.replace(/^---\n/, `---\nmodel: local/${model}\n`) : text);
+    }
+  }
+  config.agentsDir = agentsDir;
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   // The shared folder the starter templates mount read-write into every agent.
   mkdirSync(join(homedir(), "agent-space"), { recursive: true });
-  ok(`Wrote ${configPath}; state and output are under ${home}. Each agent keeps its own folder under ~/agent-space.`);
+  ok(
+    `Wrote ${configPath} and the example agent files in ${agentsDir}; state and output are under ${home}. Each agent keeps its own folder under ~/agent-space.`,
+  );
   if (flags.link) linkCli();
 
   p.log.info(

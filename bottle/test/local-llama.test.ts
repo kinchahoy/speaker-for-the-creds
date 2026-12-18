@@ -113,7 +113,7 @@ test("local-llama discovers presets, locks on active slots and open agents, and 
     body: JSON.stringify({ model: "qwen27b" }),
   });
   assert.equal(lockedRes.status, 409);
-  await assert.rejects(f.agents.create({ template: f.config.templates[0]!.id, model: "qwen" }), /locked to flashnext/);
+  await assert.rejects(f.agents.create({ template: "work", model: "qwen" }), /locked to flashnext/);
 
   // Force overrides the lock.
   const forcedRes = await fetch(`${base}/api/local-model`, {

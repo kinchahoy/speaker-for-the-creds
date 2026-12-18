@@ -11,7 +11,7 @@ import { attach } from "./sandbox.ts";
 import { bottlePid, type ControlApi } from "./server.ts";
 import { registerHost } from "./speaker.ts";
 import { bottleHome, configPathFromEnv, controlOrigin, loadConfig, modelSwitcher, modules, availableModels, type Config } from "./config.ts";
-import { givenAtLaunch } from "./grants.ts";
+import { givenAtLaunch, loadAgentFiles } from "./grants.ts";
 import { loadCatalog } from "./pi.ts";
 import { closed, finishedAgents } from "./agents.ts";
 
@@ -194,7 +194,7 @@ program
   .description("Start an agent and attach to its Pi terminal (Ctrl-\\ detaches); with a prompt it runs once and archives when Pi writes /output/DONE")
   .argument("[prompt]", "what the agent should do; none opens Pi for you to type")
   .option("-d, --detach", "do not attach: print the attach command and return (the agent is unattended)")
-  .option("-t, --template <name>", "template (see `templates`): sealed, builder, or trusted", "builder")
+  .option("-t, --template <name>", "template (see `templates`); its file body is the prompt when none is given", "builder")
   .option("-m, --model <id|alias>", "model id or alias; default: the template's model")
   .option(
     "-f, --folder <share[:rw]>",
@@ -319,10 +319,14 @@ program
   .action(async ({ json }) => {
     const { config } = connect();
     const { extensions } = loadCatalog(config);
-    const templates = config.templates.map((template) => ({
+    const templates = loadAgentFiles(config.agentsDir).map((template) => ({
       id: template.id,
       label: template.label,
+      file: template.file,
       ...(template.model && { model: template.model }),
+      ...(template.schedule && { schedule: template.schedule, mode: template.mode }),
+      ...(template.compactAt && { compactAt: template.compactAt }),
+      ...(template.until && { until: template.until }),
       // What the template gives at launch without a speaker card; the Herdr launch form shows it.
       extensions: givenAtLaunch(template, extensions).map((id) => `ext:${id}`),
       want: template.want,

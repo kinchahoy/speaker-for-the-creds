@@ -8,8 +8,6 @@
     "proper-base": "0.8.6",
     "@juicesharp/rpiv-ask-user-question": "2.16.0",
     "pi-web-access": "0.48.0",
-    "pi-cc-loop": "0.15.2",
-    "pi-cc-monitor": "0.17.0",
     "pi-subagents": "0.90.0"
   }
 }
