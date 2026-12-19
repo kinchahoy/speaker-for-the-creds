@@ -36,6 +36,8 @@ services:
       - "127.0.0.1:${SSH_PORT:-2222}:${SSH_PORT:-2222}"
     volumes:
       - data:/data
+      # The unlock key's folder (UNLOCK_KEY_DIR, set by setup), at the same path so UNLOCK_KEY_FILE in .env works as is.
+      - ${UNLOCK_KEY_DIR:-/var/empty}:${UNLOCK_KEY_DIR:-/var/empty}:ro
     read_only: true
     # tini reaps Chromium's processes; SETUID and SETGID let the start script switch to the `node` and `browser` users.
     init: true

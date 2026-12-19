@@ -7,7 +7,9 @@ import { homedir, networkInterfaces } from 'node:os'
 import { join, resolve } from 'node:path'
 import { styleText } from 'node:util'
 import * as p from '@clack/prompts'
+import { randomBytes } from 'node:crypto'
 import { createCore, readConfig } from './core.ts'
+import { checkUnlock, saveUnlock, UNLOCK_PROMPT, type Unlock, unlockChoices, unlockEnv } from './unlock-setup.ts'
 
 const here = import.meta.dirname
 // Successes get their own check mark, so they cannot be mistaken for a question's diamond.
@@ -71,6 +73,7 @@ export type SpeakerFlags = {
   publicUrl?: string
   trustedProxy?: string
   passwordStdin?: boolean
+  unlock?: Unlock
   envPath: string
 }
 
@@ -120,6 +123,12 @@ export async function initSpeaker(flags: SpeakerFlags) {
   }
 
   const password = await ownerPassword(flags.passwordStdin, yes)
+  const unlock = await ask(flags.unlock, !!yes, 'password', () =>
+    p.select({ message: UNLOCK_PROMPT.message, options: [...UNLOCK_PROMPT.options], initialValue: 'password' }),
+  )
+  if (!unlockChoices.includes(unlock)) fail(`unknown unlock choice ${unlock}`, `use one of ${unlockChoices.join(', ')}`)
+  await checkUnlock(unlock)
+  if (unlock !== 'password') p.log.info(UNLOCK_PROMPT.after)
   const env = {
     DATA_DIR: dataDir,
     PORT: flags.port,
@@ -129,6 +138,7 @@ export async function initSpeaker(flags: SpeakerFlags) {
     PROXY_PORT: flags.proxyPort,
     SSH_PORT: flags.sshPort,
     ...(trustedProxy ? { TRUSTED_PROXY: trustedProxy } : {}),
+    ...unlockEnv(unlock),
   }
   const config = (() => {
     try {
@@ -140,9 +150,12 @@ export async function initSpeaker(flags: SpeakerFlags) {
 
   // The owner's store comes from speaker's own code: the same vault and password wrapping the first /admin visit makes.
   await mkdir(dataDir, { recursive: true, mode: 0o700 })
+  const key = randomBytes(32)
+  await saveUnlock(unlock, key, dataDir, publicUrl)
   const core = await createCore(config)
   try {
     await core.createOwnerStore(password)
+    if (unlock !== 'password') await core.unlocked().setAutoKey(key)
   } finally {
     await core.jump.stop()
   }
@@ -151,7 +164,7 @@ export async function initSpeaker(flags: SpeakerFlags) {
   await chmod(envFile, 0o600)
   ok(`Wrote ${envFile} and the encrypted store in ${dataDir}.`)
   p.log.info(
-    `Start speaker with: ${envFile === join(here, '.env') ? 'mise run speaker' : `cd ${here} && node --env-file=${envFile} server.ts`}\nThen sign in at ${publicUrl}/admin with the owner password. Speaker stays locked until the owner does, after every restart.`,
+    `Start speaker with: ${envFile === join(here, '.env') ? 'mise run speaker' : `cd ${here} && node --env-file=${envFile} server.ts`}\nThen sign in at ${publicUrl}/admin with the owner password. ${unlock === 'password' ? 'Speaker stays locked until the owner does, after every restart.' : `Speaker unlocks itself after a restart (${unlock}); the password still works.`}`,
   )
   if (trustedProxy)
     p.log.warn(

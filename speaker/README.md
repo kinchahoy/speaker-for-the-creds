@@ -29,6 +29,19 @@ printf '%s\n' "$PASSWORD" | mise run init speaker --yes --password-stdin --data-
 
 `--help` lists the other flags. Start speaker with `mise run speaker` and sign in at `PUBLIC_URL/admin` after every restart.
 
+## Unlocking after a restart
+
+_AI-drafted_
+
+Speaker stays locked after each restart until the owner signs in. Setup (`mise run init speaker`, or `--unlock password|keyfile|tpm|keychain`) can add a second way in: a random 32-byte unlock key that opens the same encrypted store. The password always keeps working. Speaker looks for the key file (`UNLOCK_KEY_FILE`) every 2 seconds while locked, and the admin Account tab shows "Unlocks itself: on" with the file's path.
+
+- **Password only:** most secure. Nothing on this machine can open the store, so sign in after each restart.
+- **Key file:** the key sits in `~/.config/speaker/unlock/unlock.key` (mode 600). It protects a copied data folder or backup, not someone who can read this user's files. Keep the key out of backups.
+- **TPM (Linux with systemd 250 or later):** the key is sealed to this machine's TPM in `/etc/credstore.encrypted/speaker-unlock`, and `speaker-unlock.service` (from `speaker/unlock/`) puts it in `/run/speaker/` (memory) at boot, before Docker. It protects copies and a pulled disk, not theft of the whole machine. Setup runs the `sudo` commands after showing them. The service gives the key to uid 1000, the user speaker's container runs as.
+- **Keychain (macOS, Linux desktop):** the key sits in the OS keychain, and a login item (`speaker/unlock.ts`) copies it to the key file at each login, waits until speaker unlocks, then deletes the file. Speaker unlocks when you log in. Windows and WSL are not supported; use the key file there.
+
+Docker mounts the key file's folder (`UNLOCK_KEY_DIR` in `.env`) read-only at the same path. The second slot changes only at a password sign-in. To turn it off, unset `UNLOCK_KEY_FILE` and sign in once: speaker drops the slot. A key that fails to open the store is logged once as `auto_unlock_failed` and speaker stays locked.
+
 ## Docker deployment
 
 _AI-drafted_

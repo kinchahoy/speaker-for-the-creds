@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { appendFileSync, renameSync, statSync, unwatchFile, watchFile } from 'node:fs'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, stat } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -226,6 +226,8 @@ export function readConfig(environment: NodeJS.ProcessEnv = process.env) {
           'TRUSTED_PROXY must be "fly" or a comma-separated list of IPs/hostnames',
         )
         .optional(),
+      // A file holding a 32-byte key that unlocks the store without the password (see the README).
+      UNLOCK_KEY_FILE: z.string().min(1).optional(),
       BROWSER_BROKER_URL: z.url().optional(),
       BROWSER_BROKER_TOKEN: z.string().min(32).optional(),
     })
@@ -795,10 +797,42 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       if (vault.state !== 'unset') throw new HTTPException(409, { message: 'The owner password is already set' })
       await unlock(await createStore(storeFile, password, await newVault()))
     })
+  // The unlock key file: 32 bytes, or undefined when no file is set. A set but unreadable file throws.
+  const unlockKey = async () =>
+    config.UNLOCK_KEY_FILE === undefined ? undefined : (await readFile(config.UNLOCK_KEY_FILE)).subarray(0, 32)
   const signIn = async (password: string) => {
     const opened = await openStore(storeFile, password)
     if (vault.state === 'locked') await unlock(opened)
+    // Keep the second slot in step with the config: this password sign-in is the only time it changes.
+    const live = unlocked()
+    const key = await unlockKey().catch(() => undefined)
+    if (key?.length === 32) {
+      await live.setAutoKey(key)
+      audit('auto_unlock_set', { file: config.UNLOCK_KEY_FILE })
+    } else if (config.UNLOCK_KEY_FILE === undefined && live.hasAuto) {
+      await live.setAutoKey(undefined)
+      audit('auto_unlock_removed')
+    }
   }
+  // While locked, look for the unlock key file every 2 s. A key that fails is reported once per file change.
+  let failedAt = 0
+  const autoTimer = setInterval(async () => {
+    if (vault.state === 'unlocked') return clearInterval(autoTimer)
+    if (vault.state !== 'locked' || !config.UNLOCK_KEY_FILE) return
+    try {
+      const { mtimeMs } = await stat(config.UNLOCK_KEY_FILE)
+      if (mtimeMs === failedAt) return
+      failedAt = mtimeMs
+      const opened = await openStore(storeFile, (await unlockKey())!)
+      if (vault.state === 'locked') {
+        await unlock(opened)
+        audit('auto_unlocked')
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') audit('auto_unlock_failed', { why: String(error) })
+      else failedAt = 0
+    }
+  }, 2_000).unref()
   const checkPassword = (password: string) => openStore(storeFile, password)
 
   const reload = async (now: { mtimeMs: number }) => {
@@ -882,6 +916,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     endAgent,
     async stop() {
       clearInterval(ownerTimer)
+      clearInterval(autoTimer)
       if (proxyTimer) clearInterval(proxyTimer)
       unwatchFile(configFile, reload)
       persistState()

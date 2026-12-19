@@ -18,6 +18,7 @@ program
   .option("--address <ip>", "address agents and VMs use to reach this machine (default: its LAN address)")
   .option("--public-url <url>", "URL opened in the browser, when speaker is behind a reverse proxy")
   .option("--trusted-proxy <ip>", "the reverse proxy's IP address or name")
+  .option("--unlock <how>", "how speaker unlocks after a restart: password, keyfile, tpm or keychain (default: password)")
   .option("--password-stdin", "read the owner password from standard input")
   .option("--env-path <file>", "where to write the settings", join(import.meta.dirname, "speaker", ".env"))
   .action(initSpeaker);

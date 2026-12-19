@@ -23,6 +23,7 @@ export type Setup = {
   live: Record<string, number>
   brokerReady: boolean
   push: boolean
+  autoUnlock?: string
   hosts: View['hosts']
   connected: Set<string>
   error?: string
@@ -1124,6 +1125,7 @@ const setupKindName: Record<string, string> = {
 export function setup({
   resources,
   push,
+  autoUnlock,
   compiled,
   kinds: kindMap,
   presets,
@@ -1307,6 +1309,7 @@ export function setup({
     <section class="panel" id="setup-password" role="tabpanel" aria-labelledby="tab-setup-password" hidden>
       <p class="intro">Configure admin controls</p>
       <details class="card"><summary class="summary"><b>Password</b></summary><div class="card-body"><form method="post" action="/admin/password"><div class="grid">${password('current', 'Current password', 'current-password')}${password('password', 'New password', 'new-password')}</div>${password('confirm', 'Repeat new password', 'new-password')}<div class="actions"><button class="primary">Update password</button></div></form></div></details>
+      <p class="hint"><small>Unlocks itself: ${autoUnlock ? `on (key at ${autoUnlock})` : 'off'}</small></p>
       ${push ? html`<div class="card device"><b>Approval alerts</b><button type="button" data-push-toggle aria-pressed="false">Turn on</button><button type="button" data-push-test hidden>Send test</button><small id="push-status"></small></div>` : ''}
     </section>
   </div>`

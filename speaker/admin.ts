@@ -416,6 +416,7 @@ self.addEventListener('notificationclick', (e) => {
       ),
       brokerReady: core.browser.ready,
       push: core.ownerConfig.features.push,
+      autoUnlock: core.config.UNLOCK_KEY_FILE,
       hosts: core.view().hosts.filter((h) => h.grant),
       connected: core.hostLink.online(),
       error: c.req.query('error'),

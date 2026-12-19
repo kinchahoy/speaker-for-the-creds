@@ -1,0 +1,18 @@
+# Installed by `mise run init speaker` (TPM choice). Decrypts the unlock key at boot, before Docker starts, and puts it in
+# /run/speaker (memory only) for speaker's container to read. The encrypted copy only decrypts on this machine's TPM.
+[Unit]
+Description=Speaker unlock key
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+LoadCredentialEncrypted=speaker-unlock:/etc/credstore.encrypted/speaker-unlock
+RuntimeDirectory=speaker
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0755
+# 1000 is the user speaker's container runs as.
+ExecStart=/usr/bin/install -m 600 -o 1000 -g 1000 ${CREDENTIALS_DIRECTORY}/speaker-unlock /run/speaker/unlock.key
+
+[Install]
+WantedBy=multi-user.target

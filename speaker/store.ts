@@ -19,7 +19,15 @@ export type Vault = {
   vapid?: { publicKey: string; privateKey: string }
   pushSubscriptions?: PushSubscriptionRecord[]
 }
-export type Store = { vault: Vault; save(): Promise<void>; setPassword(password: string): Promise<void> }
+export type Store = {
+  vault: Vault
+  // Whether the file has the second slot: the data key sealed under an unlock key (see UNLOCK_KEY_FILE).
+  hasAuto: boolean
+  save(): Promise<void>
+  setPassword(password: string): Promise<void>
+  // Seals the same data key under a 32-byte unlock key, or drops that slot. The password slot is untouched.
+  setAutoKey(key: Buffer | undefined): Promise<void>
+}
 export class WrongPassword extends Error {
   constructor() {
     super('Wrong password')
@@ -31,6 +39,9 @@ const Wrap = z.object({ salt: z.string(), key: Sealed })
 type Sealed = z.infer<typeof Sealed>
 type Wrap = z.infer<typeof Wrap>
 
+const fail = (): never => {
+  throw new Error('no unlock slot')
+}
 const derive = (password: string, salt: Buffer) =>
   new Promise<Buffer>((done, fail) =>
     scrypt(password.normalize('NFKC'), salt, 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 2 ** 20 }, (error, key) =>
@@ -53,12 +64,21 @@ const wrapKey = async (password: string, dataKey: Buffer): Promise<Wrap> => {
   return { salt: salt.toString('base64'), key: seal(await derive(password, salt), dataKey) }
 }
 
-function store(path: string, dataKey: Buffer, vault: Vault, wrap: Wrap): Store {
+function store(path: string, dataKey: Buffer, vault: Vault, wrap: Wrap, auto?: Sealed): Store {
   const save = () =>
-    writeFile(path, JSON.stringify({ ...wrap, vault: seal(dataKey, JSON.stringify(vault)) }, null, 2), { mode: 0o600 })
+    writeFile(path, JSON.stringify({ ...wrap, auto, vault: seal(dataKey, JSON.stringify(vault)) }, null, 2), {
+      mode: 0o600,
+    })
   return {
     vault,
     save,
+    get hasAuto() {
+      return auto !== undefined
+    },
+    async setAutoKey(key) {
+      auto = key && seal(key, dataKey)
+      await save()
+    },
     // Re-wraps the same data key under the new password; the sealed secrets are unchanged.
     async setPassword(password) {
       wrap = await wrapKey(password, dataKey)
@@ -74,14 +94,17 @@ export async function createStore(path: string, password: string, vault: Vault):
   return created
 }
 
-// Throws WrongPassword unless the password unwraps the data key.
-export async function openStore(path: string, password: string): Promise<Store> {
-  const file = Wrap.extend({ vault: Sealed }).parse(JSON.parse(await readFile(path, 'utf8')))
+// Throws WrongPassword unless the password (or the 32-byte unlock key) unwraps the data key.
+export async function openStore(path: string, secret: string | Buffer): Promise<Store> {
+  const file = Wrap.extend({ vault: Sealed, auto: Sealed.optional() }).parse(JSON.parse(await readFile(path, 'utf8')))
   let dataKey: Buffer
   try {
-    dataKey = open(await derive(password, Buffer.from(file.salt, 'base64')), file.key)
+    dataKey =
+      typeof secret === 'string'
+        ? open(await derive(secret, Buffer.from(file.salt, 'base64')), file.key)
+        : open(secret, file.auto ?? fail())
   } catch {
     throw new WrongPassword()
   }
-  return store(path, dataKey, JSON.parse(open(dataKey, file.vault).toString('utf8')) as Vault, file)
+  return store(path, dataKey, JSON.parse(open(dataKey, file.vault).toString('utf8')) as Vault, file, file.auto)
 }
