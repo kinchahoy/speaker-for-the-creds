@@ -18,7 +18,7 @@ n=$#
 while [ "$n" -gt 0 ]; do
   arg=$1; shift; n=$((n - 1))
   case $arg in
-    -h | --help) usage ;;
+    -h | --help) usage 2>&1 | grep -v "^speaker:"; exit 0 ;;
     --all) max=0 ;;
     -H | -d | --data-binary)
       [ "$n" -gt 0 ] || usage
