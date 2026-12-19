@@ -97,6 +97,8 @@ export async function createStore(path: string, password: string, vault: Vault):
 // Throws WrongPassword unless the password (or the 32-byte unlock key) unwraps the data key.
 export async function openStore(path: string, secret: string | Buffer): Promise<Store> {
   const file = Wrap.extend({ vault: Sealed, auto: Sealed.optional() }).parse(JSON.parse(await readFile(path, 'utf8')))
+  if (typeof secret !== 'string' && !file.auto)
+    throw new Error('no unlock key slot yet: sign in once with the password')
   let dataKey: Buffer
   try {
     dataKey =
