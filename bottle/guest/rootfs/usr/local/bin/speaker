@@ -1,17 +1,14 @@
 #!/bin/sh
-# speaker [--all] [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]: calls a speaker service. The door adds the credential.
+# speaker [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]: calls a speaker service. The door adds the credential.
 # Flags may come anywhere in the line. -d / --data-binary <body> is the same as the body argument; -H 'Content-Type: ...' replaces the JSON default.
-# The path is written as it is (spaces, brackets, any characters); this encodes it. A body is sent as JSON unless a -H sets Content-Type.
-# Output is cut at $SPEAKER_MAX bytes (default 6000; 0, --all or a redirect to a file: no cut). A cut response is saved whole to /tmp/speaker-*.txt. A failure is one line saying what happened.
+# The path is written as it is (spaces, brackets, any characters); this encodes it. A body is sent as JSON unless a -H sets Content-Type or an @file extension implies one.
+# Long output is cut by the Pi extension, not here. A failure is one line saying what happened.
 usage() {
-  echo "usage: speaker [--all] [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]" >&2
+  echo "usage: speaker [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]" >&2
   echo "example: speaker -H 'Content-Type: text/markdown' PUT notes/a.md @a.md" >&2
-  echo "example: speaker --all GET notes/a.md > a.md" >&2
+  echo "example: speaker GET notes/a.md > a.md" >&2
   exit 2
 }
-max=${SPEAKER_MAX:-6000}
-# Saved to a file (speaker GET a.md > a.md) it is never cut, so an edit-and-PUT cannot write back a cut copy.
-[ -f /dev/stdout ] && max=0
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 : >"$tmp/req"
 n=$#
@@ -19,7 +16,7 @@ while [ "$n" -gt 0 ]; do
   arg=$1; shift; n=$((n - 1))
   case $arg in
     -h | --help) usage 2>&1 | grep -v "^speaker:"; exit 0 ;;
-    --all) max=0 ;;
+    --all) ;;
     -H | -d | --data-binary)
       [ "$n" -gt 0 ] || usage
       if [ "$arg" = -H ]; then printf '%s\n' "$1" >>"$tmp/req"; else [ -z "${body+set}" ] || usage; body=$1; fi
@@ -35,20 +32,20 @@ path=$(printf %s "${1#/}" | jq -sRr '[explode[] | [.] | implode | if test("^[A-Z
 set -- -H "@$tmp/req"
 set -- "$@" -X "$method"
 if [ -n "${body+set}" ]; then
-  grep -qi '^content-type:' "$tmp/req" || set -- "$@" -H 'content-type: application/json'
+  if ! grep -qi '^content-type:' "$tmp/req"; then
+    case $body in
+      @*.md) type=text/markdown ;; @*.txt) type=text/plain ;; @*.html) type=text/html ;; @*.csv) type=text/csv ;;
+      *) type=application/json ;;
+    esac
+    set -- "$@" -H "content-type: $type"
+  fi
   set -- "$@" --data-binary "$body"
 fi
 code=$(curl -gsS -m 120 -D "$tmp/h" -o "$tmp/b" -w '%{http_code}' "$@" "$SPEAKER_URL/$path" 2>"$tmp/e") || { echo "speaker could not complete the call: $(cat "$tmp/e")"; exit 1; }
 header() { sed -n "s/^$1: *//Ip" "$tmp/h" | tr -d '\r' | tail -n 1; }
-note=$(header speaker-note); size=$(($(wc -c <"$tmp/b")))
+note=$(header speaker-note)
 case $code in
-  2*) if [ "$max" -gt 0 ] && [ "$size" -gt "$max" ]; then
-        full=$(mktemp /tmp/speaker-XXXXXX.txt); cp "$tmp/b" "$full"
-        head -c "$max" "$tmp/b"; echo
-        echo "[cut: $((size - max)) of $size bytes not shown; full response in $full (read or grep it)]"
-        [ -z "$note" ] || echo "Note: $note"
-      else cat "$tmp/b"; fi
-    exit 0 ;;
+  2*) cat "$tmp/b"; exit 0 ;;
 esac
 upstream=$(header speaker-upstream-path)
 if [ -n "$upstream" ]; then echo "the service itself answered $code for $upstream: $(head -c 300 "$tmp/b" | tr '\n' ' ')"

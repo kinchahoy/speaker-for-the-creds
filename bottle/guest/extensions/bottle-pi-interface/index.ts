@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { Type } from "@earendil-works/pi-ai";
-import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { defineTool, isBashToolResult, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   accessBlock,
   askList,
@@ -40,6 +41,8 @@ const CHANGE = "/etc/bottle/change.json";
 const REPORTED = "/work/.speaker/last-change-id";
 const APPLY_POLL_MS = 2_000;
 const APPLY_MAX_MS = 120_000;
+/** Bash output longer than this keeps its first and last half; the whole text goes to a file the agent can read or grep. */
+const CUT_BYTES = 6000;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 class SpeakerError extends Error {
@@ -93,6 +96,27 @@ export default async function (pi: ExtensionAPI) {
     void call(control, "POST", "guest/status", { busy, summary, title }).catch(() => undefined);
   // A run spans every model and tool step; Pi settles only when it will not continue on its own.
   let idle = true;
+  pi.on("tool_result", (event) => {
+    const part = event.content[0];
+    if (!isBashToolResult(event) || part?.type !== "text" || Buffer.byteLength(part.text) <= CUT_BYTES) return;
+    const whole = Buffer.from(part.text);
+    const half = CUT_BYTES / 2;
+    const head =
+      whole
+        .subarray(0, half)
+        .toString()
+        .replace(/[^\n]*$/, "") || whole.subarray(0, half).toString();
+    const tail =
+      whole
+        .subarray(whole.length - half)
+        .toString()
+        .replace(/^[^\n]*\n/, "") || whole.subarray(whole.length - half).toString();
+    const kept = Buffer.byteLength(head) + Buffer.byteLength(tail);
+    let path = event.details?.fullOutputPath;
+    if (!path) writeFileSync((path = `${tmpdir()}/bash-${event.toolCallId}.txt`), whole);
+    const marker = `[cut: ${whole.length - kept} of ${whole.length} bytes not shown; full output in ${path} (read or grep it)]`;
+    return { content: [{ ...part, text: `${head}${marker}\n${tail}` }] };
+  });
   pi.on("agent_start", () => {
     idle = false;
     report(true);
