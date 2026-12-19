@@ -932,10 +932,11 @@ export function agents(
 
   const cardHtml = (r: Card) => {
     const host = r.type === 'host'
+    const registering = r.items.some((i) => i.kind === 'host')
     const a = byId.get(r.subject)
-    const heldGrants = host ? [] : grants.filter((g) => g.subject === r.subject)
-    const reqPrivate = !host && r.items.some((i) => isPrivate(i.grant.resource))
-    const reqWeb = !host && r.items.some((i) => isWeb(i.kind))
+    const heldGrants = registering ? [] : grants.filter((g) => g.subject === r.subject)
+    const reqPrivate = !registering && r.items.some((i) => isPrivate(i.grant.resource))
+    const reqWeb = !registering && r.items.some((i) => isWeb(i.kind))
     const heldPrivate = heldGrants.some((g) => isPrivate(g.grant.resource))
     const heldWeb = heldGrants.some((g) => isWeb(g.kind, g.detail.reach))
     const combo =
@@ -979,11 +980,11 @@ export function agents(
         ? html`<select name="duration" aria-label="Duration">${r.durations.map((value) => html`<option value="${value}" ${raw(value === r.duration ? 'selected' : '')}>${labels[value] ?? value}</option>`)}</select>`
         : hidden('duration', r.durations[0])
 
-    const allowText = host
+    const allowText = registering
       ? 'Approve host'
       : `Allow ${r.duration === 'permanent' ? 'until revoked' : `for ${r.duration}`}`
 
-    return html`<section id="request-${r.id}" ${raw(host ? 'data-host' : '')} data-card-version="${JSON.stringify([r.reason, r.duration, r.items])}"><form method="post" action="/admin/requests/${r.id}/approve">
+    return html`<section id="request-${r.id}" ${raw(registering ? 'data-host' : '')} data-card-version="${JSON.stringify([r.reason, r.duration, r.items])}"><form method="post" action="/admin/requests/${r.id}/approve">
       ${r.items.map((i) => hidden('shown', i.key))}
       <div class="intro">
         <small class="age"><i>${local(r.createdAt, 'Requested ')}</i></small>
@@ -993,7 +994,7 @@ export function agents(
             ? registered({ source: r.who.source, registeredAt: r.who.at as number })
             : html`${r.who.source}${r.who.agent ? html` · <span>${r.who.agent}</span>` : ''}${a?.sandboxHost ? html` <span>[Bottle VM]</span>` : ''}${r.as ? html` · as <code>${r.as}</code>` : ''}`
         }</div>
-        ${host ? html`<p>Wants to register as a bottle host.</p>` : r.reason ? html`<p>“${r.reason}”</p>` : html`<p class="muted">No reason given</p>`}
+        ${registering ? html`<p>Wants to register as a bottle host.</p>` : host ? html`<p>The host itself asks, not an agent on it.</p>${r.reason ? html`<p>“${r.reason}”</p>` : ''}` : r.reason ? html`<p>“${r.reason}”</p>` : html`<p class="muted">No reason given</p>`}
         ${r.trigger ? html`<small>Triggered by <code>${r.trigger}</code></small>` : ''}
         ${twin(a)}
         ${combo ? html`<div class="notice">${combo}</div>` : ''}
@@ -1017,8 +1018,8 @@ export function agents(
         <p class="warn err" role="alert" data-decision-error hidden></p>
         ${durationControl}
         <span class="spacer"></span>
-        <button type="submit" formaction="/admin/requests/${r.id}/deny">${host ? 'Deny host' : 'Deny request'}</button>
-        <button type="submit" class="allow" ${raw(host ? '' : 'data-sync')}>${allowText}</button>
+        <button type="submit" formaction="/admin/requests/${r.id}/deny">${registering ? 'Deny host' : 'Deny request'}</button>
+        <button type="submit" class="allow" ${raw(registering ? '' : 'data-sync')}>${allowText}</button>
       </footer>
     </form></section>`
   }
@@ -1091,7 +1092,7 @@ export function agents(
   const rest = all.filter(idle)
   const downHosts = hosts.filter((h) => h.grant && !connected.has(h.id))
   const hostRow = (h: View['hosts'][number]) =>
-    html`<details class="agent" id="host-grant-${h.id}"><summary><b>${h.name}</b><span class="tbadge">Bottle host</span>${connected.has(h.id) ? '' : html`<span class="warn-pill">Not connected</span>`}<small>${connected.has(h.id) ? 'Connected' : 'Not connected'}</small></summary><div class="agent-body"><div class="grant"><div><b>host:${h.id}</b><br><small>Until revoked</small></div><div class="grant-actions">${postBtn(`/admin/hosts/${h.id}/remove`, '', 'Revoke', `Revoke bottle host ${h.name}? Its agents end.`)}</div></div></div></details>`
+    html`<details class="agent" id="host-grant-${h.id}"><summary><b>${h.name}</b><span class="tbadge">Bottle host</span>${connected.has(h.id) ? '' : html`<span class="warn-pill">Not connected</span>`}<small>${connected.has(h.id) ? 'Connected' : 'Not connected'}</small></summary><div class="agent-body"><div class="grant"><div><b>host:${h.id}</b><br><small>Until revoked</small></div><div class="grant-actions">${postBtn(`/admin/hosts/${h.id}/remove`, '', 'Revoke', `Revoke bottle host ${h.name}? Its agents end.`)}</div></div>${grants.filter((g) => g.subject === h.id).map((g) => html`<div class="grant"><div><b>${compiled[g.grant.resource]?.title ?? g.key}</b><br><small>${g.key} · ${g.expiresAt ? html`${local(Date.parse(g.expiresAt), 'Expires ')} left` : 'Until revoked'}</small></div><div class="grant-actions">${postBtn('/admin/grants/revoke', hidden('id', g.id), 'Revoke', `Revoke ${g.key} for bottle host ${h.name}?`)}</div></div>`)}</div></details>`
   const approvedHosts = hosts.filter((h) => h.grant)
 
   return String(

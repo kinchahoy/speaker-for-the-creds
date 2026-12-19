@@ -582,3 +582,28 @@ test('schedule: an agent asks to become a scheduled agent; host approvals surviv
     201,
   )
 })
+
+test('host self-request: an approved host asks for an http resource for itself and calls it with its host token', async (t) => {
+  const f = await start(t)
+  await f.signIn()
+  assert.equal((await f.saveHttp('wake', { readPolicy: 'open' }, KEY)).status, 303)
+  await sandbox(f)
+  const host = { authorization: 'Bearer host-token', 'content-type': 'application/json' }
+  const ask = (want: string[]) =>
+    f.call('/_speaker/requests', f.json({ want, reason: 'wake the GPU box', duration: '30d' }, host))
+  assert.equal((await ask(['site:localhost'])).status, 400)
+  const wake = () => f.call('/wake/trigger', { method: 'POST', headers: host, body: '{}' })
+  assert.equal(await error(await wake()), 'approval_required')
+  const asked = await ask(['wake.write'])
+  assert.equal(asked.status, 202)
+  const id = (await body(asked)).id
+  const page = await (await f.call('/admin', { headers: { cookie: f.cookie() } })).text()
+  assert.match(page, /Bottle host box/)
+  assert.match(page, /The host itself asks/)
+  await f.decide(id, 'approve')
+  assert.equal((await f.call(`/_speaker/requests/${id}`, { headers: host })).status, 200)
+  const called = await wake()
+  assert.equal(called.status, 200)
+  assert.equal(f.seen.at(-1)?.headers.authorization, `Bearer ${KEY}`)
+  assert.ok((await f.audit()).some((e) => e.event === 'proxy' && e.host && !e.agent))
+})

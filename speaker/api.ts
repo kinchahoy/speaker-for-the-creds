@@ -209,6 +209,27 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
     return core.engine.serial(() => outcome(c, request))
   }
 
+  // A host asks for itself, only for kinds speaker proxies as a service.
+  async function askAsHost(c: Context<Env>, host: Host, input: z.infer<typeof requestSchema>) {
+    const compiledMap = core.compiledResources()
+    const grants = core.parseWants(input.want).filter((g, i, all) => {
+      const compiled = compiledMap[g.resource]
+      if (!compiled) throw invalid(`Unknown resource "${g.resource}"`, undefined, 400, catalogHint)
+      if (!['http', 'secret'].includes(compiled.kind)) throw invalid(say('host_self_kinds', { item: g.resource }))
+      return (
+        all.findIndex(
+          (o) => canonicalGrantKey(o, compiledMap[o.resource].params) === canonicalGrantKey(g, compiled.params),
+        ) === i
+      )
+    })
+    const held = grants.flatMap((g) => core.engine.coveringGrant(host.id, g) ?? [])
+    const fresh = grants.filter((g) => !core.engine.coveringGrant(host.id, g))
+    if (!fresh.length) return { id: 'held', status: 'granted' as const, granted: held.map((a) => a.key), denied: [] }
+    const request = core.engine.request('host', host.id, fresh, { reason: input.reason, duration: input.duration })
+    await hold(c, () => settled(request))
+    return core.engine.serial(() => outcome(c, request))
+  }
+
   async function requestInline(
     c: Context<Env>,
     agent: Agent,
@@ -411,6 +432,11 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       const caller = c.get('caller')
       const input = requestBody.parse(await c.req.json())
       let agent: Agent | undefined
+      if (caller.role === 'host' && !input.agentId) {
+        if (input.template) throw invalid(say('host_template'))
+        const result = await askAsHost(c, caller.host, input)
+        return c.json(result, result.status === 'pending' ? 202 : 200)
+      }
       if (caller.role === 'host') {
         agent = input.agentId ? core.agentById(input.agentId) : undefined
         if (agent?.host !== caller.host.id) throw invalid(say('agent_not_found'), undefined, 404)
@@ -428,7 +454,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       const mine =
         request !== undefined &&
         (caller.role === 'host'
-          ? core.agentById(request.subject)?.host === caller.host.id
+          ? request.subject === caller.host.id || core.agentById(request.subject)?.host === caller.host.id
           : request.subject === caller.agent.id)
       if (!request || !mine) throw invalid(say('no_request'), undefined, 404, say('no_request_next'))
       await hold(c, () => settled(request))
@@ -448,11 +474,14 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       const [resourceId, ...parts] = incoming.pathname.slice(1).split('/')
       const compiled = core.compiled.get(resourceId)
       const http = compiled?.http
-      const agent = agentCaller(c)
+      const caller = c.get('caller')
+      const agent = caller.role === 'agent' ? caller.agent : undefined
+      const subject = caller.role === 'agent' ? caller.agent : caller.host
+      const blockedTally = (message: string) => agent && core.tally(agent, 'blocked', message)
       const baseUrl = http?.config.baseUrl
       if (!baseUrl || !http || !compiled) {
-        const seen = visibleHttpResources(core, agent).map((r) => r.id)
-        const held = seen.filter((id) => core.engine.grants(agent.id).some((g) => g.grant.resource === id))
+        const seen = agent ? visibleHttpResources(core, agent).map((r) => r.id) : []
+        const held = seen.filter((id) => core.engine.grants(subject.id).some((g) => g.grant.resource === id))
         const typed = resourceId.toLowerCase()
         const near = typed && seen.find((id) => id.includes(typed) || typed.includes(id))
         return agentError(c, 404, 'not_found', say('no_such_service', { serviceId: resourceId, near }), {
@@ -462,7 +491,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       const cfg = http.config
       const method = c.req.method.toUpperCase()
       const path = `/${parts.join('/')}`
-      const liveGrants = core.engine.grants(agent.id).filter((g) => g.grant.resource === resourceId)
+      const liveGrants = core.engine.grants(subject.id).filter((g) => g.grant.resource === resourceId)
       const needsBody = !['GET', 'HEAD'].includes(method) && http.needsBody(liveGrants)
 
       let body: RequestInit['body'] = ['GET', 'HEAD'].includes(method) ? null : c.req.raw.body
@@ -497,11 +526,11 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
 
       const pre = http.match(undefined, call)
       if (!pre.ok && pre.reason === 'path_hygiene') {
-        core.tally(agent, 'blocked', `${method} ${resourceId}: ${say('scope_encoded_path')}`)
+        blockedTally(`${method} ${resourceId}: ${say('scope_encoded_path')}`)
         return agentError(c, 403, 'denied', say('scope_encoded_path'))
       }
       if (!pre.ok && pre.reason === 'policy') {
-        core.tally(agent, 'blocked', `${method} ${resourceId}: ${pre.failed ?? path}`)
+        blockedTally(`${method} ${resourceId}: ${pre.failed ?? path}`)
         return agentError(c, 403, 'denied', say('policy_refused', { failed: pre.failed ?? path }), {
           failed: pre.failed,
         })
@@ -515,12 +544,12 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       if (admission.to === 'never') {
         const item = `${resourceId}.${action}`
         const why = say('owner_blocks', { item })
-        core.tally(agent, 'blocked', `${method} ${resourceId}: ${why}`)
+        blockedTally(`${method} ${resourceId}: ${why}`)
         return agentError(c, 403, 'denied', `${why[0].toUpperCase()}${why.slice(1)}`, { item })
       }
 
       const scopeRefusal = (held: GrantSpec, res: Extract<MatchResult, { ok: false }>) => {
-        core.tally(agent, 'blocked', `${method} ${resourceId}: ${res.failed ?? res.reason}`)
+        blockedTally(`${method} ${resourceId}: ${res.failed ?? res.reason}`)
         return c.json(httpRefusal(held, res), 403)
       }
 
@@ -553,6 +582,10 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
           ;({ grant, auth: resolvedAuth, ambient = false } = match)
         } else if (match && 'refusal' in match) {
           return scopeRefusal(match.refusal.held, match.refusal.res)
+        } else if (!agent) {
+          return agentError(c, 403, 'approval_required', say('needs_approval', { item: `${resourceId}.${action}` }), {
+            next: say('host_self_next'),
+          })
         } else {
           const wantSpec = { resource: resourceId, action, params: {} }
           const gated = await requestInline(
@@ -582,7 +615,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       target.search = incoming.search
 
       if (grant) consumeHttpGrant(grant, ambient, () => core.useOf(grant))
-      core.useOf(agent)
+      if (agent) core.useOf(agent)
 
       const headers = new Headers(c.req.raw.headers)
       const connectionHeaders = (headers.get('connection') ?? '')
@@ -619,8 +652,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         return undefined
       })
       core.audit('proxy', {
-        agent: agent.id,
-        as: selfName(c),
+        ...(agent ? { agent: agent.id, as: selfName(c) } : { host: subject.id }),
         service: resourceId,
         method,
         path,

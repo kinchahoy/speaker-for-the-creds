@@ -694,13 +694,13 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     cards: engine.cards(),
     grants: engine
       .grants()
-      .filter((grant) => grant.subjectType === 'agent')
+      .filter((grant) => grant.subjectType === 'agent' || grant.kind !== 'host')
       .map((grant) => {
         const agent = agentById(grant.subject)
         return {
           ...grant,
           item: grant.key,
-          label: agent?.label ?? '',
+          label: agent?.label ?? hosts.get(grant.subject)?.name ?? '',
           agent: agent?.agent ?? '',
           enforcement: hostLink.enforcement(grant),
           detail: engine.describe(grant),

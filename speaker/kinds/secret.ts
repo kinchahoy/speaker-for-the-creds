@@ -50,23 +50,27 @@ export const secretKind: ResourceKind<SecretConfig> = {
   },
 }
 
-function registerSecretRoutes(app: Hono<Env>, { core, agentCaller, selfName }: AgentRouteContext) {
+function registerSecretRoutes(app: Hono<Env>, { core, selfName }: AgentRouteContext) {
   app.get('/_speaker/secrets/:id', (c) => {
-    const agent = agentCaller(c)
+    const caller = c.get('caller')
+    const who = caller.role === 'agent' ? caller.agent : caller.host
     const id = c.req.param('id')
     const compiled = core.compiled.get(id)
     const value = core.secretsOf(id).value
     if (compiled?.kind !== 'secret' || !value)
       return agentError(c, 404, 'not_found', say('unknown_route'), { next: say('secrets_next') })
-    const grant = core.engine.coveringGrant(agent.id, { resource: id, action: 'read', params: {} })
+    const grant = core.engine.coveringGrant(who.id, { resource: id, action: 'read', params: {} })
     if (!grant)
       return agentError(c, 403, 'denied', say('secret_not_granted', { name: id }), { next: say('catalog_hint') })
     if (grant.remaining !== undefined && grant.remaining <= 0)
       return agentError(c, 403, 'denied', say('scope_max', { max: grant.grant.max ?? 0 }))
     if (grant.remaining !== undefined) grant.remaining--
     core.useOf(grant)
-    core.useOf(agent)
-    core.audit('secret_released', { agent: agent.id, as: selfName(c), secret: id })
+    if (caller.role === 'agent') core.useOf(caller.agent)
+    core.audit('secret_released', {
+      ...(caller.role === 'agent' ? { agent: who.id, as: selfName(c) } : { host: who.id }),
+      secret: id,
+    })
     return c.text(value, 200, { 'cache-control': 'no-store' })
   })
 }

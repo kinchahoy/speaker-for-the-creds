@@ -5,7 +5,7 @@ import writeFile from 'write-file-atomic'
 import type { Agent, Host } from './core.ts'
 import type { Approval, Engine } from './engine.ts'
 import type { Feature } from './features.ts'
-import { hostPatternSchema, idSchema } from './grants.ts'
+import { durationNames, hostPatternSchema, idSchema } from './grants.ts'
 import type { CompiledResource, GrantSpec, HostCatalog, KindEnv } from './kinds/types.ts'
 
 export function createHostLink(env: {
@@ -160,13 +160,13 @@ export function createHostLink(env: {
       for (const id of hosts.keys()) if (!grantOf(id)) ask(id)
     },
     subject: {
-      durations: ['permanent' as const],
+      durations: [...durationNames, 'permanent'] as const,
       wait: Number.POSITIVE_INFINITY,
       field: 'host' as const,
       exists: (id: string) => hosts.has(id),
       who(id: string) {
         const host = hosts.get(id)
-        return { label: `Sandbox host ${host?.name ?? id}`, source: host?.source ?? '', at: host?.registeredAt }
+        return { label: `Bottle host ${host?.name ?? id}`, source: host?.source ?? '', at: host?.registeredAt }
       },
     },
     cardExtra(approval: Approval) {

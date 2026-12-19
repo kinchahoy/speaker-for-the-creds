@@ -80,6 +80,10 @@ This token is already enrolled. Ask with POST /_speaker/requests, or make a new 
 Agent not found
 {% when "host_route" -%}
 This route is for sandbox host tokens
+{% when "host_self_kinds" -%}
+A sandbox host may ask for itself only for http and secret resources; {{ item }} is not one
+{% when "host_self_next" -%}
+Ask first: POST /_speaker/requests with the host token and no agentId, then retry after the owner approves
 {% when "only_itself" -%}
 An agent requests only for itself
 {% when "host_template" -%}
