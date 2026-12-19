@@ -40,7 +40,7 @@ const runHere = (file: string, args: string[]) => {
 const home = bottleHome();
 const logFile = join(home, "bottle.log");
 const START_WAIT_MS = 60_000;
-const ATTACHABLE = ["starting", "idle", "busy", "reconfiguring"];
+const ATTACHABLE = ["starting", "idle", "busy", "reconfiguring", "pi-exited"];
 const attachCommand = (id: string) => (SELF === "bottle" ? `bottle attach ${id}` : `cd '${root}' && ${SELF} attach ${id}`);
 
 /** What the owner reads after Pi quits: the agent (its VM, files, and grants) is still up; only Pi is not. */

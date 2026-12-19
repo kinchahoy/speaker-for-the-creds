@@ -18,7 +18,7 @@ import { speakerCa, speakerClient, watchGrants, type Grant, type Snapshot } from
 /**
  * An agent's lifecycle. `starting` until Pi first runs, or `awaiting-grant` while a one-shot agent waits for its hosted
  * model's speaker service grant (Pi has not started); then `idle` and `busy` as the guest reports; `reconfiguring` while Pi restarts with
- * new MCP servers or extensions; `closing` while it is archived. `start-failed` means Pi never started; `pi-down` means
+ * new MCP servers or extensions; `closing` while it is archived. `start-failed` means Pi never started; `pi-exited` means Pi quit on its own and attach restarts it; `pi-down` means
  * a restart failed after Pi had run, so it has a transcript to export. A failed close ends in `failed-archive` with the
  * work tree kept.
  */
@@ -29,24 +29,25 @@ export type AgentState =
   | "busy"
   | "reconfiguring"
   | "pi-down"
+  | "pi-exited"
   | "start-failed"
   | "closing"
   | "archived"
   | "failed-archive";
-type AgentEvent = "ready" | "wait" | "start" | "work" | "rest" | "reconfigure" | "fail" | "close" | "archive" | "archiveFailed";
+type AgentEvent = "ready" | "wait" | "start" | "work" | "rest" | "reconfigure" | "fail" | "exit" | "resume" | "close" | "archive" | "archiveFailed";
 const agentTable: Table<AgentState, AgentEvent> = {
   starting: { ready: "idle", wait: "awaiting-grant", fail: "start-failed", close: "closing" },
   "awaiting-grant": { start: "starting", close: "closing" },
-  idle: { work: "busy", rest: "idle", reconfigure: "reconfiguring", close: "closing" },
-  busy: { work: "busy", rest: "idle", close: "closing" },
+  idle: { work: "busy", rest: "idle", reconfigure: "reconfiguring", exit: "pi-exited", close: "closing" },
+  busy: { work: "busy", rest: "idle", exit: "pi-exited", close: "closing" },
   reconfiguring: { ready: "idle", fail: "pi-down", close: "closing" },
   "pi-down": { close: "closing" },
+  "pi-exited": { resume: "idle", close: "closing" },
   "start-failed": { close: "closing" },
   closing: { archive: "archived", archiveFailed: "failed-archive" },
   archived: {},
   "failed-archive": {},
 };
-const piExited = "Pi exited; attach to restart it on the same session";
 export const closed = (agent: Pick<Agent, "state">) => ["closing", "archived", "failed-archive"].includes(agent.state);
 
 const ArchivedAgent = z.object({
@@ -505,11 +506,11 @@ export class Agents {
     // Pi can exit on its own (a crash, /quit) and then reports nothing, so an agent would stay busy forever: check, and say so.
     agent.timers.add(
       setInterval(async () => {
-        const watching = () => (agent.state === "idle" || agent.state === "busy") && !agent.jobs.restart && agent.lastMessage !== piExited;
+        const watching = () => (agent.state === "idle" || agent.state === "busy") && !agent.jobs.restart;
         if (!watching() || (await pi.running(guest).catch(() => true)) || !watching()) return; // a restart or close during the await owns the agent
         note(live, "Pi exited");
-        agent.lastMessage = piExited;
-        this.#move(agent, "rest");
+        agent.lastMessage = "Pi exited; attach to restart it on the same session";
+        this.#move(agent, "exit");
       }, 30_000).unref(),
     );
     agent.timers.add(
@@ -730,10 +731,13 @@ export class Agents {
 
   /** Starts Pi again on the agent's session when the owner had quit it; true when it had to. */
   async resume(agent: Agent) {
-    if (!["idle", "busy"].includes(agent.state)) throw new StatusError(409, `agent ${agent.id} is ${agent.state}`);
+    if (!["idle", "busy", "pi-exited"].includes(agent.state)) throw new StatusError(409, `agent ${agent.id} is ${agent.state}`);
     if (await pi.running(agent.guest)) return false;
     await pi.restart(agent.guest);
-    if (agent.lastMessage === piExited) agent.lastMessage = undefined;
+    if (agent.state === "pi-exited") {
+      this.#move(agent, "resume");
+      agent.lastMessage = undefined;
+    }
     note(agent.live, "Pi restarted after the owner quit it");
     return true;
   }
