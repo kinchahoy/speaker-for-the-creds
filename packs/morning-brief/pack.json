@@ -1,0 +1,6 @@
+{
+  "title": "Morning brief",
+  "description": "A weekday-morning digest of what is new on a topic, written to the agent space. Uses public web research, so it needs no resource. To brief from a local model that sleeps, set `wake` on the local-model plugin so bottle starts the server before the 7:30 run.",
+  "plugins": [],
+  "resources": {}
+}

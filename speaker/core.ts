@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { appendFileSync, renameSync, statSync, unwatchFile, watchFile } from 'node:fs'
-import { mkdir, readFile, stat } from 'node:fs/promises'
+import { mkdir, readdir, readFile, stat } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -203,6 +203,8 @@ export function readConfig(environment: NodeJS.ProcessEnv = process.env) {
   return z
     .object({
       DATA_DIR: z.string().default('./data'),
+      // Where the owner's config.json lives, if not in DATA_DIR: the install folder's speaker/ directory.
+      CONFIG_FILE: z.string().optional(),
       PORT: z.coerce.number().int().min(1).max(65535).default(3000),
       BIND: z.enum(['127.0.0.1', '0.0.0.0']).default('127.0.0.1'),
       PUBLIC_URL: urlSchema,
@@ -243,7 +245,8 @@ async function optionalFile(path: string | URL): Promise<string | undefined> {
     throw error
   }
 }
-export const save = (path: string, value: unknown) => writeFile(path, JSON.stringify(value, null, 2), { mode: 0o600 })
+export const save = (path: string, value: unknown, mode = 0o600) =>
+  writeFile(path, JSON.stringify(value, null, 2), { mode })
 export const agentError = (
   c: Context,
   status: ContentfulStatusCode,
@@ -291,11 +294,18 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     return text === undefined ? undefined : JSON.parse(text)
   }
 
+  // Setup's preset picker: presets.json plus the http resources of every pack (packs/*/pack.json).
   const presets = ((await json(new URL('./presets.json', import.meta.url))) ?? {}) as Record<
     string,
     Record<string, unknown>
   >
-  const configFile = file('config.json')
+  const packsDir = new URL('../packs/', import.meta.url)
+  for (const pack of await readdir(packsDir, { withFileTypes: true }))
+    for (const [id, resource] of Object.entries(
+      (await json(new URL(`${pack.name}/pack.json`, packsDir)))?.resources ?? {},
+    ))
+      if ((resource as { kind?: string }).kind === 'http') presets[id] = resource as Record<string, unknown>
+  const configFile = config.CONFIG_FILE ? resolve(config.CONFIG_FILE) : file('config.json')
   const starter = async () => {
     const example = await json(new URL('./config.example.json', import.meta.url))
     if (example.resources?.demo) example.resources.demo.baseUrl = `http://127.0.0.1:${config.PORT}/_demo-upstream`
@@ -310,7 +320,8 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     compiled = next.compiled
   }
   installResources(initial)
-  const saveConfig = () => save(configFile, ownerConfig)
+  // 0644: no secrets in it, and the owner edits it by hand from the install folder.
+  const saveConfig = () => save(configFile, ownerConfig, 0o644)
   if (!stored) await saveConfig()
   const { groups } = ownerConfig
   const resourcesMap = (): Record<string, CompiledResource> => Object.fromEntries(compiled)

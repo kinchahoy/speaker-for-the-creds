@@ -1,0 +1,23 @@
+{
+  "title": "Local folder",
+  "description": "The starter pack: gives an agent one folder on this machine over SFTP. The agent asks for shared-folder.read or shared-folder.write, the owner approves, and the folder appears in its VM. Also installs the builder, trusted and sealed agent files.",
+  "plugins": [],
+  "resources": {
+    "this-machine": {
+      "kind": "ssh",
+      "title": "This machine (SFTP)",
+      "host": "127.0.0.1",
+      "port": 22,
+      "account": "owner",
+      "hostKey": "ssh-ed25519 replaced-by-init",
+      "from": "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    },
+    "shared-folder": {
+      "kind": "folder",
+      "title": "Shared folder",
+      "target": "this-machine",
+      "path": "/replaced/by/init",
+      "notes": "One folder on the owner's machine, shared over SFTP. In a bottle VM it is mounted once the owner approves: read-only at /input/shared-folder, writable at /space/shared-folder.\n- Read a file: cat /input/shared-folder/<file>\n- Write a file: ask for shared-folder.write, then write /space/shared-folder/<file>\nA direct agent mounts it with sshfs using the key it sent with its request."
+    }
+  }
+}

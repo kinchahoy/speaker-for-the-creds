@@ -3,7 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Command } from "commander";
 import { initBottle } from "./bottle/init.ts";
-import { initSpeaker } from "./speaker/init.ts";
+import { initPacks } from "./speaker/packs.ts";
+import { initSpeaker, installDir } from "./speaker/init.ts";
 
 const program = new Command("mise run init").description("First-time setup, once per machine: speaker, then bottle. Scripts pass --yes and the flags.");
 
@@ -20,8 +21,18 @@ program
   .option("--trusted-proxy <ip>", "the reverse proxy's IP address or name")
   .option("--unlock <how>", "how speaker unlocks after a restart: password, keyfile, tpm or keychain (default: password)")
   .option("--password-stdin", "read the owner password from standard input")
-  .option("--env-path <file>", "where to write the settings", join(import.meta.dirname, "speaker", ".env"))
+  .option("--env-path <file>", "where to write the settings", join(installDir(), ".env"))
   .action(initSpeaker);
+
+program
+  .command("packs")
+  .description("install packs (agent files, speaker resources, bottle plugins) into the install folder (SPEAKER_HOME, default ~/speaker)")
+  .option("--yes", "take every default: the local-folder pack, sharing <install folder>/shared")
+  .option("--dir <dir>", "the install folder")
+  .option("--packs <ids>", "comma-separated pack ids, such as local-folder,obsidian")
+  .option("--folder <dir>", "local-folder pack: the folder to share")
+  .option("--address <ip>", "local-folder pack: this machine's address as speaker reaches it (default: its LAN address)")
+  .action(initPacks);
 
 program
   .command("bottle")

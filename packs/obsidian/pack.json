@@ -1,0 +1,29 @@
+{
+  "title": "Obsidian",
+  "description": "Let an agent read an Obsidian vault over the Local REST API, or one folder of it, and write notes with the owner approving.",
+  "plugins": [],
+  "resources": {
+    "obsidian": {
+      "kind": "http",
+      "title": "Obsidian Local REST API",
+      "notes": "The owner's Obsidian vault, over the Local REST API. Paths are under /vault/ and notes are markdown.\n- List a folder: speaker obsidian/vault/<folder>/\n  Returns {\"files\": [...]}; folders end in \"/\". The root is obsidian/vault/\n- Read a note: speaker obsidian/vault/<folder>/<note>.md > <local file>\n- Search: speaker POST 'obsidian/search/simple/?query=<text>'\n  Returns a list of {filename, score, matches}.\n- Replace or create a note: speaker PUT obsidian/vault/<folder>/<note>.md @<local file>\n- Add to the end of a note: speaker POST obsidian/vault/<folder>/<note>.md @<local file>\nEdit a note by reading it to a file, changing the file, then PUT it back whole.",
+      "baseUrl": "https://obsidian.example.com",
+      "auth": {
+        "type": "bearer"
+      },
+      "read": [
+        "GET **",
+        "POST /search/**"
+      ],
+      "scopes": {
+        "folder": {
+          "type": "slug",
+          "example": "projects",
+          "allow": [
+            "/vault/{folder}/**"
+          ]
+        }
+      }
+    }
+  }
+}

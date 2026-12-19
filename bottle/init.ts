@@ -1,27 +1,14 @@
 // `mise run init bottle`: first-time setup. Checks the host, asks speaker's URL and the model server, writes
-// ~/.bottle/config.json and prints the next steps (build, register, approve). Every question has a flag (`--help`).
+// <install folder>/bottle/config.json and prints the next steps (build, register, approve). Every question has a flag (`--help`).
 import { spawnSync } from "node:child_process";
-import {
-  accessSync,
-  constants,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  statfsSync,
-  statSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, statfsSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, platform, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import * as p from "@clack/prompts";
 import { z } from "zod";
-import { bottleHome, configPathFromEnv, microsandboxHome, validateConfig } from "./src/config.ts";
+import { bottleHome, configPathFromEnv, installHome, microsandboxHome, validateConfig } from "./src/config.ts";
 // After config.ts: local-model.ts imports config.ts, which registers local-model.ts.
-import { localModelProblem } from "./src/modules/local-model.ts";
+import { localModelProblem } from "./src/plugins/local-model.ts";
 import { answered, ask, fail, ok } from "../speaker/init.ts";
 
 export type BottleFlags = { yes?: boolean; speakerUrl?: string; modelEndpoint?: string; modelApiKey?: string; model?: string; link?: boolean };
@@ -187,37 +174,30 @@ export async function initBottle(flags: BottleFlags) {
 
   const example = JSON.parse(readFileSync(join(here, "config.example.json"), "utf8"));
   const config = { ...example, bindHost: "127.0.0.1", speaker: { ...example.speaker, url: speakerUrl }, stateRoot, outputRoot, piRoot };
-  const local = example.modules["local-model"];
+  const local = example.plugins["local-model"];
   const known = local.models.some((entry: { id: string }) => entry.id === model);
   if (model) {
     const window = await contextWindow(endpoint, model, picked?.apiKey);
     if (!window) p.log.warn(`${endpoint} did not report a context size: set contextWindow on the model in config.json, or Pi assumes 128k.`);
     const entry = known ? local.models.find((m: { id: string }) => m.id === model) : { id: model, label: model };
-    config.modules["local-model"] = { upstream: endpoint, models: [{ ...entry, contextWindow: window }], apiKey: picked?.apiKey };
+    config.plugins["local-model"] = { upstream: endpoint, models: [{ ...entry, contextWindow: window }], apiKey: picked?.apiKey };
     // A 16 GB machine holding a local model has room for one VM beside it.
     if (totalmem() < 17 * 1024 ** 3) config.maxAgents = 1;
-  } else delete config.modules["local-model"];
+  } else delete config.plugins["local-model"];
   try {
     validateConfig(config);
   } catch (error) {
     fail(`these settings are not valid: ${(error as Error).message}`, "correct the answer");
   }
-  // The starter agent files, copied once: edit them freely. The chosen local model is each one's default (a fresh speaker holds no key for the hosted ones; -m picks those).
-  const agentsDir = join(home, "agents");
-  if (!existsSync(agentsDir) || !readdirSync(agentsDir).length) {
-    mkdirSync(agentsDir, { recursive: true });
-    for (const name of readdirSync(join(here, "agents"))) {
-      const text = readFileSync(join(here, "agents", name), "utf8");
-      writeFileSync(join(agentsDir, name), model ? text.replace(/^---\n/, `---\nmodel: local/${model}\n`) : text);
-    }
-  }
+  // Agent files come from packs (`mise run init packs`); the folder is where bottle looks for them.
+  const agentsDir = join(installHome(), "agents");
+  mkdirSync(agentsDir, { recursive: true });
   config.agentsDir = agentsDir;
+  mkdirSync(dirname(configPath), { recursive: true });
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   // The shared folder the starter templates mount read-write into every agent.
   mkdirSync(join(homedir(), "agent-space"), { recursive: true });
-  ok(
-    `Wrote ${configPath} and the example agent files in ${agentsDir}; state and output are under ${home}. Each agent keeps its own folder under ~/agent-space.`,
-  );
+  ok(`Wrote ${configPath}; agent files go in ${agentsDir}; state and output are under ${home}. Each agent keeps its own folder under ~/agent-space.`);
   if (flags.link) linkCli();
 
   p.log.info(
@@ -226,7 +206,8 @@ export async function initBottle(flags: BottleFlags) {
       "  1. mise run bottle build      builds the guest image and Pi (about 10 GiB and several minutes the first time)",
       "  2. mise run bottle register   registers this machine with speaker (speaker must be running and signed in)",
       `  3. approve the sandbox host at ${speakerUrl}/admin (register prints the link)`,
-      `  4. mise run bottle run${model ? "" : " -m openrouter/<model>"} "<prompt>"   bottle starts on demand and stops 10 minutes after its last agent`,
+      "  4. mise run init packs        asks which packs to install: their agent files and speaker resources",
+      `  5. mise run bottle run${model ? "" : " -m openrouter/<model>"} "<prompt>"   bottle starts on demand and stops 10 minutes after its last agent`,
       `The agent works in a VM; its /output is ${outputRoot}/<date>--<template>--<id>/artifacts on this machine.`,
       "A run with a prompt ends when the agent writes /output/DONE; one without waits for `mise run bottle stop`.",
     ].join("\n"),

@@ -50,6 +50,8 @@ COPY --from=dependencies /app/speaker/node_modules ./node_modules
 COPY speaker/package.json speaker/*.ts speaker/castle.png speaker/config.example.json speaker/presets.json speaker/messages.md ./
 COPY speaker/kinds ./kinds
 COPY speaker/speaker-creds ./speaker-creds
+# Setup's preset picker reads the packs; `../packs/` from /app is /packs.
+COPY packs /packs
 EXPOSE 3000
 # Starts as root holding only SETUID and SETGID (compose.yaml) and drops at once to the two users.
 CMD ["speaker-start"]

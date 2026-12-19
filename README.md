@@ -82,10 +82,10 @@ The path below puts everything on one machine: speaker in its container, bottle 
 mise trust && mise install
 ```
 
-**2. Speaker.** Copy the settings as they are (speaker on `localhost:3000`, reachable only from this machine) and start the container:
+**2. Speaker.** Copy the settings as they are (speaker on `localhost:3000`, reachable only from this machine) into the [install folder](#install-folder) and start the container:
 
 ```sh
-cp speaker/.env.example speaker/.env
+mkdir -p ~/speaker && cp speaker/.env.example ~/speaker/.env
 mise run speaker:up            # builds the image the first time (a few minutes)
 ```
 
@@ -110,7 +110,7 @@ Open http://localhost:3000/admin and choose the owner password. Speaker keeps ev
 
 - **Hosted:** no local server. Answer `none` in step 4, then add the `openrouter` preset and your key in `/admin` Setup, and launch with `-m kimi`.
 
-**4. Bottle.** It checks the machine, writes `~/.bottle/config.json`, loads the VM image and introduces itself to speaker:
+**4. Bottle.** It checks the machine, writes `~/speaker/bottle/config.json`, loads the VM image and introduces itself to speaker:
 
 ```sh
 mise run init bottle --speaker-url http://127.0.0.1:3000 --model-endpoint 127.0.0.1:9931   # 8080 for llama-server, none for hosted
@@ -118,7 +118,13 @@ mise run bottle pull           # pulls prebuilt VM image & Pi tree from GHCR (or
 mise run bottle register       # prints a link: approve this machine in /admin
 ```
 
-**5. A first agent.**
+**5. Packs.** Install the starter pack, which gives agents one folder of yours and adds the `sealed`, `builder` and `trusted` agent files (more in [Plugins and packs](#plugins-and-packs)):
+
+```sh
+mise run init packs            # asks which packs; local-folder is preselected
+```
+
+**6. A first agent.**
 
 ```sh
 mise run bottle run -t sealed "Write a haiku about bottles to /output/haiku.txt, then write /output/DONE"
@@ -131,13 +137,40 @@ Pi, the agent, opens in the terminal and works in a throwaway Linux VM with no n
 **Next.**
 
 1. **Phone:** `/admin` installs as a Home Screen app with push alerts once speaker has an HTTPS address (`PUBLIC_URL` in `speaker/.env`); see [speaker's README](speaker/README.md).
-2. In **Setup**, add resources from `speaker/presets.json` or custom JSON (`http`, `ssh`, `folder`, `browser`, `secret`), plus groups.
+2. In **Setup**, add resources from the preset picker (`speaker/presets.json` and the packs) or custom JSON (`http`, `ssh`, `folder`, `browser`, `secret`), plus groups.
 3. **Direct agent** (Claude Code, Codex, any agent with `curl`): give it `SPEAKER_URL` and tell it to read `$SPEAKER_URL/`, as in [Try it in two minutes](#try-it-in-two-minutes).
 4. **Herdr (optional):** install the mod as in [speaker's README](speaker/README.md#owner-api-and-the-herdr-mod).
 
 For an existing installation, see [how to update Speaker and Bottle](speaker/README.md#updating-an-existing-install).
 
-**Remove everything:** `docker compose -f speaker/compose.yaml down -v` (speaker and its stored keys), `rm -rf ~/.bottle ~/agent-space`, and `docker rmi bottle-guest`. Downloaded models stay in the Hugging Face or llama.cpp cache; delete them there.
+**Remove everything:** `docker compose -f speaker/compose.yaml down -v` (speaker and its stored keys), `rm -rf ~/.bottle ~/agent-space ~/speaker`, and `docker rmi bottle-guest`. Downloaded models stay in the Hugging Face or llama.cpp cache; delete them there.
+
+## `✧` Install folder
+
+One folder holds everything a person edits. It is `~/speaker/`, or `$SPEAKER_HOME`:
+
+```text
+~/speaker/
+  .env                   how speaker runs: ports, PUBLIC_URL, TRUSTED_PROXY
+  speaker/config.json    what speaker offers: resources (with notes), groups, tiers; no secrets
+  bottle/config.json     bottle's host settings and plugins
+  agents/                agent files, one <id>.md per launch template
+```
+
+Docker mounts `.env` and `speaker/` into the speaker container, so `speaker/config.json` is the file speaker reads and /admin Setup saves to. Speaker reloads it within 2 seconds of an edit. What nobody edits by hand stays out of the folder: the encrypted keystore (secrets, grants, approvals) and the audit log live in Docker's `speaker_data` volume, and bottle keeps run archives, sessions and VM disks in `~/.bottle`. Backing up the install folder is copying one folder. Secrets never sit in it.
+
+## `✧` Plugins and packs
+
+A **plugin** is code that adds an ability: a Pi extension or MCP server that runs in the VM, or a bottle plugin on the host (a model source, the Herdr tab hook; see [bottle's README](bottle/README.md#plugins)). A **pack** is configuration that uses plugins: speaker resources with usage notes, agent files, and the plugins they need. Packs live in `packs/<id>/` as a `pack.json` (`title`, `description`, `plugins`, `resources`) and optional `agents/*.md`.
+
+| Pack | Gives agents |
+| --- | --- |
+| `local-folder` | One folder on this machine over SFTP (`shared-folder.read` / `.write`), and the `sealed`, `builder`, `trusted` and `folder-notes` agent files. Start here: it shows how a grant works. |
+| `home-assistant` | Home Assistant to-do lists and the `homeassistant` API, and a `life` agent that checks in every three hours. |
+| `obsidian` | An Obsidian vault over the Local REST API. |
+| `morning-brief` | A weekday-morning digest agent (`brief`). |
+
+`mise run init packs` asks which to install (`--packs a,b` and `--yes` skip the question). It adds their resources to `speaker/config.json`, copies their agent files into `agents/`, switches on the plugins they list in `bottle/config.json`, and prints where each file went. A resource or agent file that already exists is left alone. An agent that calls speaker directly needs no pack and nothing installed.
 
 ## Where configuration lives
 
@@ -145,9 +178,9 @@ _AI-drafted_
 
 | What | Where | Holds |
 | --- | --- | --- |
-| How speaker runs | `speaker/.env` (from `speaker/.env.example`) | Ports, `PUBLIC_URL`, `DATA_DIR`, `TRUSTED_PROXY` |
-| What speaker offers | `/admin` Setup (`speaker/presets.json` for starters) | Unified `resources` (`http`, `ssh`, `folder`, `browser`, `secret`), `groups`, and `tiers` (`DATA_DIR/store.json` encrypted `credentials`; `DATA_DIR/config.json` plain, hot-reloaded) |
-| bottle | `~/.bottle/config.json` (from `bottle/config.example.json`) | Host, ports, speaker's URL, `modules`, `agentsDir` (agent files: template fields such as `limits.maxModelTokens` and `want`, plus the default prompt) |
+| How speaker runs | `~/speaker/.env` (from `speaker/.env.example`) | Ports, `PUBLIC_URL`, `DATA_DIR`, `CONFIG_FILE`, `TRUSTED_PROXY` |
+| What speaker offers | `~/speaker/speaker/config.json`, or /admin Setup (presets from `speaker/presets.json` and `packs/`) | Unified `resources` (`http`, `ssh`, `folder`, `browser`, `secret`), `groups`, and `tiers` (plain, hot-reloaded; `DATA_DIR/store.json` holds the encrypted `credentials`) |
+| bottle | `~/speaker/bottle/config.json` (from `bottle/config.example.json`) | Host, ports, speaker's URL, `plugins`, `agentsDir` (agent files: template fields such as `limits.maxModelTokens` and `want`, plus the default prompt) |
 | bottle's runs | `~/.bottle/output/`, `~/agent-space/`, `~/.bottle/microsandbox/` | One folder per finished agent; agents' persistent folders; the VM image and disks |
 | Extensions and in-VM MCPs | `bottle/catalog.json` | Must match the Pi tree built from `bottle/guest/` |
 | Guest tools | `bottle/guest/locally-available-tools.md` | One line per tool in the guest image |

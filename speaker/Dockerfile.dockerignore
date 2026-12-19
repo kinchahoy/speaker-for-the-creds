@@ -12,3 +12,4 @@
 !speaker/config.example.json
 !speaker/messages.md
 !speaker/speaker-creds
+!packs/*/pack.json

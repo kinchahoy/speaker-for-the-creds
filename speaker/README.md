@@ -49,12 +49,12 @@ _AI-drafted_
 `speaker/compose.yaml` builds the image from the repository root, keeps state in a named volume at `/data`, and runs read-only with `no-new-privileges` and all capabilities dropped except `SETUID` and `SETGID` (to run the browser broker and speaker as two users) and `SYS_CHROOT` (Chromium's own sandbox). `chrome-seccomp.json` is Docker's default profile plus `clone`, `unshare` and `setns`, so Chromium keeps its full sandbox.
 
 ```sh
-cd speaker
-cp .env.example .env && chmod 600 .env   # set PUBLIC_URL first
-docker compose up --build -d              # or: mise run speaker:up
-docker compose logs --tail=100 speaker
+mkdir -p ~/speaker && cp speaker/.env.example ~/speaker/.env && chmod 600 ~/speaker/.env   # set PUBLIC_URL first
+mise run speaker:up                       # docker compose --env-file ~/speaker/.env up -d --build, from speaker/
+cd speaker && docker compose --env-file ~/speaker/.env logs --tail=100 speaker
 ```
 
+- The install folder (`~/speaker`, or `SPEAKER_HOME`) holds `.env` and `speaker/config.json`; compose mounts the `speaker/` folder (not the single file, so saving by rename works) at `/config` and sets `CONFIG_FILE=/config/config.json`. The container runs as uid 1000, so on Linux that folder should be owned by uid 1000, as a first user's home usually is. Every `docker compose` command here needs `--env-file ~/speaker/.env`. The keystore, grants and audit log stay in the `data` volume.
 - `PUBLIC_URL` is the exact URL opened in the browser, with scheme and any nonstandard port: `http://localhost:3000` locally, `https://speaker.example.com` behind a proxy. After changing `.env`, run `docker compose up -d --force-recreate`; a plain restart does not reload it.
 - Compose binds `PORT` and `PROXY_PORT` to `127.0.0.1` and publishes `SSH_PORT` on every address. **When bottle runs on another machine**, publish `PROXY_PORT` on an address it can reach too (edit its `ports` line, as `compose.yaml`'s header shows), and keep both off the public internet. The SSH port never goes through a web reverse proxy.
 - The image installs the newest release of each dependency; `docker compose build --build-arg LOCKED=1` installs the tested set in `pnpm-lock.yaml` instead. Chromium adds about 740 MB.
@@ -75,9 +75,9 @@ _AI-drafted_
 
 All configuration and encrypted credentials use one unified layout:
 
-- **`DATA_DIR/config.json`** (plain JSON, hot-reloaded): holds `resources`, `groups`, `tiers`, and `features` (optional parts; today only `{ "push": false }` to turn Web Push off).
+- **`config.json`** (plain JSON, hot-reloaded; `CONFIG_FILE`, else `DATA_DIR/config.json`; Docker mounts the install folder's `speaker/` at `/config`): holds `resources`, `groups`, `tiers`, and `features` (optional parts; today only `{ "push": false }` to turn Web Push off).
 - **`DATA_DIR/store.json`** (encrypted): holds `credentials` (keyed by `resourceCfg.credential ?? resourceId` so multiple resources on one account can share a token or rotating OAuth refresh token), speaker's `ssh` key, the proxy `ca`, and Web Push keys/subscriptions.
-- **`speaker/presets.json`**: starter resource configs (`github`, `gitlab`, `slack`, `gcal`, `homeassistant`, `homeassistant-todo`, `obsidian`, `linear`, `anthropic`, `openai`, `openrouter`, `context7`).
+- **`speaker/presets.json`** and the `http` resources in `packs/*/pack.json`: starter resource configs for Setup's picker (`github`, `gitlab`, `slack`, `gcal`, `linear`, `anthropic`, `openai`, `openrouter`, `context7`).
 
 Each entry in `resources` declares a `kind` implemented by a self-contained `ResourceKind` module in `speaker/kinds/`:
 

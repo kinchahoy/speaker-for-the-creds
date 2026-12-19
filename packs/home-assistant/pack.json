@@ -1,0 +1,42 @@
+{
+  "title": "Home Assistant",
+  "description": "Let an agent read and change Home Assistant to-do lists, with the owner approving each write. The life agent checks in every three hours and keeps its notes in its space.",
+  "plugins": [],
+  "resources": {
+    "homeassistant-todo": {
+      "kind": "http",
+      "title": "Home Assistant To-Do Lists",
+      "notes": "The owner's Home Assistant to-do lists. Every call is a POST with the list in the body as entity_id.\n- Show items: speaker POST 'homeassistant-todo/get_items?return_response' '{\"entity_id\":\"todo.<list>\"}'\n  Items are under service_response[\"todo.<list>\"].items, each with summary, uid and status.\n- Add item: speaker POST homeassistant-todo/add_item '{\"entity_id\":\"todo.<list>\",\"item\":\"<text>\"}'\n- Check off: speaker POST homeassistant-todo/update_item '{\"entity_id\":\"todo.<list>\",\"item\":\"<text>\",\"status\":\"completed\"}'\n- Remove item: speaker POST homeassistant-todo/remove_item '{\"entity_id\":\"todo.<list>\",\"item\":\"<text>\"}'\nItems are matched by their exact summary text; update_item also takes rename and due_date. Other Home Assistant services are out of reach.",
+      "baseUrl": "https://homeassistant.example.com/api/services/todo",
+      "auth": {
+        "type": "bearer"
+      },
+      "read": [
+        "POST /get_items"
+      ],
+      "scopes": {
+        "list": {
+          "type": "atom",
+          "example": "todo.shopping",
+          "allow": [
+            "/**",
+            "body.entity_id={list}",
+            "body.area_id=!",
+            "body.device_id=!",
+            "body.label_id=!"
+          ]
+        }
+      }
+    },
+    "homeassistant": {
+      "kind": "http",
+      "title": "Home Assistant",
+      "baseUrl": "https://homeassistant.example.com/api",
+      "auth": {
+        "type": "bearer"
+      },
+      "readPolicy": "ask",
+      "writePolicy": "ask"
+    }
+  }
+}

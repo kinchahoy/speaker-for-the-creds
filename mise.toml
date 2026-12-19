@@ -47,7 +47,7 @@ run = "pnpm --recursive --workspace-concurrency=1 exec sh -c 'node --test --test
 [tasks.speaker]
 description = "Run speaker with live reload"
 dir = "speaker"
-run = "node --watch --env-file-if-exists=.env server.ts"
+run = 'node --watch --env-file-if-exists="${SPEAKER_HOME:-$HOME/speaker}/.env" server.ts'
 
 [tasks.bottle]
 description = "Run bottle: mise run bottle run|ls|attach|stop|down|serve|build|register (mise run bottle help)"
@@ -55,9 +55,14 @@ dir = "bottle"
 run = "node src/cli.ts"
 
 [tasks."speaker:up"]
-description = "Build and run speaker in its hardened container (needs speaker/.env)"
+description = "Build and run speaker in its hardened container (needs the install folder's .env, ~/speaker/.env)"
 dir = "speaker"
-run = "docker compose up -d --build"
+# The folder is made here so Docker does not create it as root.
+run = '''
+H="${SPEAKER_HOME:-$HOME/speaker}"
+mkdir -p "$H/speaker"
+docker compose --env-file "$H/.env" up -d --build
+'''
 
 [tasks."bottle:logs"]
 description = "Follow bottle's log"

@@ -4,7 +4,7 @@ import { text } from 'node:stream/consumers'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, writeFile } from 'node:fs/promises'
 import { homedir, networkInterfaces } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { styleText } from 'node:util'
 import * as p from '@clack/prompts'
 import { randomBytes } from 'node:crypto'
@@ -12,6 +12,8 @@ import { createCore, readConfig } from './core.ts'
 import { checkUnlock, saveUnlock, UNLOCK_PROMPT, type Unlock, unlockChoices, unlockEnv } from './unlock-setup.ts'
 
 const here = import.meta.dirname
+// The folder holding everything a person edits: SPEAKER_HOME, else ~/speaker (.env, speaker/config.json, bottle/config.json, agents/).
+export const installDir = () => process.env.SPEAKER_HOME || join(homedir(), 'speaker')
 // Successes get their own check mark, so they cannot be mistaken for a question's diamond.
 export const ok = (message: string) => p.log.message(message, { symbol: styleText('green', '✓') })
 export const fail = (what: string, fix: string): never => {
@@ -33,7 +35,7 @@ export const ask = async <T, F extends T | undefined>(
   prompt: () => Promise<NoInfer<T> | symbol>,
 ): Promise<T | F> => given ?? (yes ? fallback : (answered(await prompt()) as T))
 
-const lanAddress = () =>
+export const lanAddress = () =>
   Object.values(networkInterfaces())
     .flat()
     .find(
@@ -131,6 +133,7 @@ export async function initSpeaker(flags: SpeakerFlags) {
   if (unlock !== 'password') p.log.info(UNLOCK_PROMPT.after)
   const env = {
     DATA_DIR: dataDir,
+    CONFIG_FILE: join(installDir(), 'speaker', 'config.json'),
     PORT: flags.port,
     PUBLIC_URL: publicUrl,
     // Other machines and VMs reach speaker only when it listens beyond this machine.
@@ -150,6 +153,7 @@ export async function initSpeaker(flags: SpeakerFlags) {
 
   // The owner's store comes from speaker's own code: the same vault and password wrapping the first /admin visit makes.
   await mkdir(dataDir, { recursive: true, mode: 0o700 })
+  await mkdir(dirname(env.CONFIG_FILE), { recursive: true })
   const key = randomBytes(32)
   await saveUnlock(unlock, key, dataDir, publicUrl)
   const core = await createCore(config)
@@ -159,12 +163,13 @@ export async function initSpeaker(flags: SpeakerFlags) {
   } finally {
     await core.jump.stop()
   }
+  await mkdir(dirname(envFile), { recursive: true })
   const lines = Object.entries(env).map(([k, v]) => `${k}=${v}`)
   await writeFile(envFile, `# Written by \`mise run init speaker\`.\n${lines.join('\n')}\n`, { mode: 0o600 })
   await chmod(envFile, 0o600)
   ok(`Wrote ${envFile} and the encrypted store in ${dataDir}.`)
   p.log.info(
-    `Start speaker with: ${envFile === join(here, '.env') ? 'mise run speaker' : `cd ${here} && node --env-file=${envFile} server.ts`}\nThen sign in at ${publicUrl}/admin with the owner password. ${unlock === 'password' ? 'Speaker stays locked until the owner does, after every restart.' : `Speaker unlocks itself after a restart (${unlock}); the password still works.`}`,
+    `Start speaker with: ${envFile === join(installDir(), '.env') ? 'mise run speaker' : `cd ${here} && node --env-file=${envFile} server.ts`}\nThen sign in at ${publicUrl}/admin with the owner password. ${unlock === 'password' ? 'Speaker stays locked until the owner does, after every restart.' : `Speaker unlocks itself after a restart (${unlock}); the password still works.`}`,
   )
   if (trustedProxy)
     p.log.warn(

@@ -15,7 +15,7 @@ mise trust && mise install   # once, from the repository root
 mise run init bottle
 ```
 
-`init` runs once. It checks the host, asks for speaker's URL and the model server (`host:port`, then the model), writes `~/.bottle/config.json` from `config.example.json` and prints the next steps. If `config.json` exists, init stops: edit it, or delete it to start over. If speaker is on another machine, run `mise run init speaker` there first. For scripts:
+`init` runs once. It checks the host, asks for speaker's URL and the model server (`host:port`, then the model), writes `bottle/config.json` in the install folder (`~/speaker`, or `$SPEAKER_HOME`) from `config.example.json` and prints the next steps. Agent files come from packs: `mise run init packs`. If `config.json` exists, init stops: edit it, or delete it to start over. If speaker is on another machine, run `mise run init speaker` there first. For scripts:
 
 ```sh
 mise run init bottle --yes --speaker-url http://192.168.1.10:3000 --model-endpoint 192.168.1.20:8080 --model my-model
@@ -23,7 +23,7 @@ mise run init bottle --yes --speaker-url http://192.168.1.10:3000 --model-endpoi
 
 `--model` is needed under `--yes` when the server lists several; `--link` links `bottle` into `~/.local/bin`.
 
-Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME` (short: microsandbox keeps unix sockets under it, so `<BOTTLE_HOME>/microsandbox` or `MSB_HOME` must be at most 50 characters): `config.json`; `state/` (`speaker.token`, this host's login, and running agents' work folders); `output/` (one archive per finished agent); `pi/` (the Pi tree, below); `microsandbox/` (guest image, VM disks; `MSB_HOME` moves these roughly 20 GiB); `bottle.log`. `BOTTLE_CONFIG` selects another config file. The repository holds only code, `catalog.json` and the guest image recipe.
+Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME` (short: microsandbox keeps unix sockets under it, so `<BOTTLE_HOME>/microsandbox` or `MSB_HOME` must be at most 50 characters): `state/` (`speaker.token`, this host's login, and running agents' work folders); `output/` (one archive per finished agent); `pi/` (the Pi tree, below); `microsandbox/` (guest image, VM disks; `MSB_HOME` moves these roughly 20 GiB); `bottle.log`. The config is `<install folder>/bottle/config.json` (`BOTTLE_CONFIG` selects another file). The repository holds only code, `catalog.json` and the guest image recipe.
 
 ### config.json
 
@@ -37,15 +37,15 @@ Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME` (short: 
 | `piRoot` | Existing absolute directory holding the Pi tree (`bottle build pi` writes it; see Guest image). bottle mounts it read-only at `/opt/pi` in every VM and reads `plugins.manifest` from it. |
 | `agentSpace` | Optional folder holding each agent's persistent space; see Folders under Templates and grants. |
 | `modelHost` | The name the VM reaches every model at (`model.internal`); the model door behind it serves each model source. |
-| `modules` | The optional parts this bottle runs, one block each; a module is on when its block is there. See Modules. |
-| `agentsDir` | Folder of agent files, one `<id>.md` per launch template; default `~/.bottle/agents`. See below. |
+| `plugins` | The optional parts this bottle runs, one block each; a plugin is on when its block is there. See Plugins. |
+| `agentsDir` | Folder of agent files, one `<id>.md` per launch template; default `<install folder>/agents`. See below. |
 | `idleStopMinutes` | Default 10. A service that `bottle run` started stops after this long with no open agents. |
 
-### Modules
+### Plugins
 
-Each module is one file in `src/modules/`. It can add a model source (the models it offers, Pi's provider entry, where the model door sends its calls, the speaker grant a model needs) and hook lifecycle points: `service:start|stop`, `agent:launch:before|after`, `agent:archive:before|after` and, in the CLI, `client:detached`. A `before` hook that throws stops the action. Hooks run through [hookable](https://github.com/unjs/hookable). Modules always run in one fixed order, whatever the order in `config.json`: hosted-models, local-model, local-llama, herdr, transcript-export.
+A plugin is code that adds an ability. The ones here run on the host; the Pi extensions and MCP servers that run in the VM are plugins too (`ext:` and `mcp:` items in `catalog.json`, since Pi calls them extensions). A [pack](../README.md#plugins-and-packs) is configuration that lists the plugins it needs. Each bottle plugin is one file in `src/plugins/`. It can add a model source (the models it offers, Pi's provider entry, where the model door sends its calls, the speaker grant a model needs) and hook lifecycle points: `service:start|stop`, `agent:launch:before|after`, `agent:archive:before|after` and, in the CLI, `client:detached`. A `before` hook that throws stops the action. Hooks run through [hookable](https://github.com/unjs/hookable). Plugins always run in one fixed order, whatever the order in `config.json`: hosted-models, local-model, local-llama, herdr, transcript-export.
 
-| Module | Options | What it does |
+| Plugin | Options | What it does |
 | --- | --- | --- |
 | `hosted-models` | `providers: [{ id, service, models, api, modelScoped }]` | Hosted models through speaker `http` resources; `api` is `openai-completions` (default) or `anthropic-messages`. `modelScoped: true` requests `{ resource, action: "write", model }` instead of `<service>.write`. An OpenRouter model may carry `openRouterRouting` (a preference Pi sends; not enforced). |
 | `local-model` | `upstream`, `models`, optional `wake` | A model server on the owner's machines. `upstream` is a literal loopback, RFC1918 or Tailscale IPv4 `host:port` (or `localhost`). Before a launch on it, no `/v1/models` answer in 2 seconds fails the launch. `wake: { command, waitSeconds: 180 }` runs the command once for a server that sleeps (for example a Home Assistant webhook) and waits; it also runs when a call cannot reach the server. `apiKey` is sent as a bearer token to a server that demands one (Unsloth Studio, `llama-server --api-key`); it stays on the host, in `config.json`. Needs no grant. |
@@ -53,7 +53,7 @@ Each module is one file in `src/modules/`. It can add a model source (the models
 | `transcript-export` | `{}` | Pi's HTML transcript in the archive's `_control`. |
 | `herdr` | `{}` | A detached agent opens as a tab in the Herdr app (see Build and run). Needs `hc` on `PATH`. |
 
-A model entry has `id`, `label`, an optional `alias` (lowercase letters, digits, dashes, unique across modules) and an optional `contextWindow` when the real window differs from Pi's 128k default.
+A model entry has `id`, `label`, an optional `alias` (lowercase letters, digits, dashes, unique across plugins) and an optional `contextWindow` when the real window differs from Pi's 128k default.
 
 ## Build and run
 
@@ -107,7 +107,7 @@ WantedBy=default.target
 
 Then `systemctl --user enable --now bottle` and `loginctl enable-linger $USER`; logs with `journalctl --user -u bottle -f`.
 
-**In the Herdr app.** With the `herdr` module on, a detached agent opens as a tab in a **bottle** space (`hc run --bg --no-parent --name pi-<id> … -- bottle attach <id>`) that closes with the agent. Herdr names a new space after its first terminal's folder, so rename it "bottle" once. If Herdr runs on another machine (such as WSL seen from Windows), name it (`hc machine ls`) in the speaker mod's Settings. For the + menu, add to `~/.config/herdr-app/programs.json`:
+**In the Herdr app.** With the `herdr` plugin on, a detached agent opens as a tab in a **bottle** space (`hc run --bg --no-parent --name pi-<id> … -- bottle attach <id>`) that closes with the agent. Herdr names a new space after its first terminal's folder, so rename it "bottle" once. If Herdr runs on another machine (such as WSL seen from Windows), name it (`hc machine ls`) in the speaker mod's Settings. For the + menu, add to `~/.config/herdr-app/programs.json`:
 
 ```json
 { "programs": { "bottle": { "name": "Pi (sandbox)", "run": ["bottle", "run"] } } }
@@ -117,7 +117,7 @@ Then `systemctl --user enable --now bottle` and `loginctl enable-linger $USER`; 
 
 _AI-drafted_
 
-Each launch template is an agent file, `<id>.md` in `agentsDir` (`mise run init bottle` copies the examples from `bottle/agents/`). Its YAML frontmatter holds `label`, `limits`, `want`, `duration`, optional `model` (id or alias); the id is the filename. The body is the default prompt: `bottle run -t <id>` with no prompt argument uses it. Optional standing-agent fields, checked at startup: `schedule` (5-field cron), `mode` (`fresh` or `resume`), `compactAt` (tokens), `until` (date). `bottle templates` re-reads the files each time; a bad file stops bottle at startup, naming it. `want` lists items (`site:pypi.org`, `ext:<id>`, `notes.read`, `<share>.read`, `group:<name>`, or structured JSON grants such as `{ "resource": "gitlab", "action": "write", "project": "myorg/app" }` from speaker's config); with `label` and `duration` it becomes the agent's first request, one card. `limits` sets CPU, memory, disk, `maxRuntimeHours` (the deadline), optional `maxModelRequests`, and optional `maxModelTokens` (429 past either). `workGiB` is only a launch-time free-space check; enforce quotas on the host filesystem.
+Each launch template is an agent file, `<id>.md` in `agentsDir` (`mise run init packs` copies them from the packs). Its YAML frontmatter holds `label`, `limits`, `want`, `duration`, optional `model` (id or alias); the id is the filename. The body is the default prompt: `bottle run -t <id>` with no prompt argument uses it. Optional standing-agent fields, checked at startup: `schedule` (5-field cron), `mode` (`fresh` or `resume`), `compactAt` (tokens), `until` (date). `bottle templates` re-reads the files each time; a bad file stops bottle at startup, naming it. `want` lists items (`site:pypi.org`, `ext:<id>`, `notes.read`, `<share>.read`, `group:<name>`, or structured JSON grants such as `{ "resource": "gitlab", "action": "write", "project": "myorg/app" }` from speaker's config); with `label` and `duration` it becomes the agent's first request, one card. `limits` sets CPU, memory, disk, `maxRuntimeHours` (the deadline), optional `maxModelRequests`, and optional `maxModelTokens` (429 past either). `workGiB` is only a launch-time free-space check; enforce quotas on the host filesystem.
 
 | Shipped template | Adds |
 | --- | --- |
