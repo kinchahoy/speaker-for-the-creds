@@ -147,9 +147,12 @@ p.warn,.host-warn{padding:9px 13px;border-radius:8px;background:var(--danger-bg)
 #roster h2{font-size:15px;margin:16px 0 6px}
 .active-list{display:grid;gap:0}
 #roster details.agent{border-top:1px solid var(--line)}
-#roster details.agent>summary{display:block;padding:8px 0;list-style:none;cursor:pointer;overflow-wrap:anywhere}
+#roster details.agent>summary{display:flex;align-items:stretch;gap:10px;padding:8px 0;list-style:none;cursor:pointer;overflow-wrap:anywhere}
 #roster details.agent>summary::-webkit-details-marker{display:none}
 #roster details.agent>summary small{display:block}
+#roster details.agent>summary>div{min-width:0;flex:1}
+.ktag{flex:none;display:grid;place-items:center;width:4.4em;white-space:nowrap;overflow-wrap:normal;border-radius:7px;border:1px solid var(--line);background:var(--surface-2);color:var(--muted);font-size:11px;font-weight:650;letter-spacing:.02em}
+.ktag.host{color:var(--accent);background:var(--tint)}
 #roster .agent-body{padding:2px 0 12px}
 #roster .grant{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 #roster .grant-actions,#roster .agent-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -1058,7 +1061,7 @@ export function agents(
       .filter(Boolean)
       .join(' · ')
 
-    return html`<details class="agent" id="agent-${a.id}"><summary>${shortestEl}<b>${a.label}</b>${a.template ? html`<span class="tbadge">${a.template}</span>` : ''}${hasOffline ? html`<span class="warn-pill" title="Host unavailable; enforcement unconfirmed">offline</span>` : ''}${hasUnconfirmed ? html`<span class="warn-pill" title="Some access is not yet confirmed in force">not confirmed</span>` : ''}${refused ? html`<span class="warn-pill" title="${c.lastRefusal ?? ''}">${refused}</span>` : ''}${open.length ? html`<span class="warn-pill">live SSH</span>` : ''}${waiting.length ? html`<span class="warn-pill">request waiting</span>` : ''}<small>${resNames.join(' · ') || 'No active grants'}</small></summary><div class="agent-body"><small>${a.source} · ${a.agent}${a.sandboxHost ? ` [Bottle VM · ${a.sandboxHost}]` : ''}${a.title ? ` · ${a.title}` : ''} · id <code>${a.id}</code> · enrolled ${local(a.createdAt)}${a.lastUsedAt ? html` · last used ${local(a.lastUsedAt)}` : ''}</small>${mine.map(
+    return html`<details class="agent" id="agent-${a.id}"><summary><span class="ktag">${a.sandboxHost ? 'VM' : 'Agent'}</span><div>${shortestEl}<b>${a.label}</b>${a.template && a.template !== a.label ? html`<span class="tbadge">${a.template}</span>` : ''}${hasOffline ? html`<span class="warn-pill" title="Host unavailable; enforcement unconfirmed">offline</span>` : ''}${hasUnconfirmed ? html`<span class="warn-pill" title="Some access is not yet confirmed in force">not confirmed</span>` : ''}${refused ? html`<span class="warn-pill" title="${c.lastRefusal ?? ''}">${refused}</span>` : ''}${open.length ? html`<span class="warn-pill">live SSH</span>` : ''}${waiting.length ? html`<span class="warn-pill">request waiting</span>` : ''}<small>${resNames.join(' · ') || 'No active grants'}</small></div></summary><div class="agent-body"><small>${a.source} · ${a.agent}${a.sandboxHost ? ` [Bottle VM · ${a.sandboxHost}]` : ''}${a.title ? ` · ${a.title}` : ''} · id <code>${a.id}</code> · enrolled ${local(a.createdAt)}${a.lastUsedAt ? html` · last used ${local(a.lastUsedAt)}` : ''}</small>${mine.map(
       (g) => {
         const gTitle =
           g.kind === 'site'
@@ -1092,7 +1095,7 @@ export function agents(
   const rest = all.filter(idle)
   const downHosts = hosts.filter((h) => h.grant && !connected.has(h.id))
   const hostRow = (h: View['hosts'][number]) =>
-    html`<details class="agent" id="host-grant-${h.id}"><summary><b>${h.name}</b><span class="tbadge">Bottle host</span>${connected.has(h.id) ? '' : html`<span class="warn-pill">Not connected</span>`}<small>${connected.has(h.id) ? 'Connected' : 'Not connected'}</small></summary><div class="agent-body"><div class="grant"><div><b>host:${h.id}</b><br><small>Until revoked</small></div><div class="grant-actions">${postBtn(`/admin/hosts/${h.id}/remove`, '', 'Revoke', `Revoke bottle host ${h.name}? Its agents end.`)}</div></div>${grants.filter((g) => g.subject === h.id).map((g) => html`<div class="grant"><div><b>${compiled[g.grant.resource]?.title ?? g.key}</b><br><small>${g.key} · ${g.expiresAt ? html`${local(Date.parse(g.expiresAt), 'Expires ')} left` : 'Until revoked'}</small></div><div class="grant-actions">${postBtn('/admin/grants/revoke', hidden('id', g.id), 'Revoke', `Revoke ${g.key} for bottle host ${h.name}?`)}</div></div>`)}</div></details>`
+    html`<details class="agent" id="host-grant-${h.id}"><summary><span class="ktag host">Host</span><div><b>${h.name}</b>${connected.has(h.id) ? '' : html`<span class="warn-pill">Not connected</span>`}<small>${connected.has(h.id) ? 'Connected' : 'Not connected'}</small></div></summary><div class="agent-body"><div class="grant"><div><b>host:${h.id}</b><br><small>Until revoked</small></div><div class="grant-actions">${postBtn(`/admin/hosts/${h.id}/remove`, '', 'Revoke', `Revoke bottle host ${h.name}? Its agents end.`)}</div></div>${grants.filter((g) => g.subject === h.id).map((g) => html`<div class="grant"><div><b>${compiled[g.grant.resource]?.title ?? g.key}</b><br><small>${g.key} · ${g.expiresAt ? html`${local(Date.parse(g.expiresAt), 'Expires ')} left` : 'Until revoked'}</small></div><div class="grant-actions">${postBtn('/admin/grants/revoke', hidden('id', g.id), 'Revoke', `Revoke ${g.key} for bottle host ${h.name}?`)}</div></div>`)}</div></details>`
   const approvedHosts = hosts.filter((h) => h.grant)
 
   return String(
