@@ -31,7 +31,6 @@ program
   .option("--dir <dir>", "the install folder")
   .option("--packs <ids>", "comma-separated pack ids, such as local-folder,obsidian")
   .option("--folder <dir>", "local-folder pack: the folder to share")
-  .option("--address <ip>", "local-folder pack: this machine's address as speaker reaches it (default: its LAN address)")
   .action(initPacks);
 
 program

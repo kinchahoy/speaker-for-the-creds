@@ -1,11 +1,20 @@
 // `mise run init packs`: installs packs (packs/<id>/pack.json) into the install folder: their resources into
 // speaker/config.json, their agent files into agents/, their plugins into bottle/config.json. Every question has a flag.
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir, userInfo } from 'node:os'
+import {
+  appendFileSync,
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
+import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import * as p from '@clack/prompts'
-import { answered, ask, fail, installDir, lanAddress, ok } from './init.ts'
+import { answered, ask, fail, installDir, ok } from './init.ts'
 
 type Pack = {
   title: string
@@ -13,13 +22,14 @@ type Pack = {
   plugins: string[]
   resources: Record<string, Record<string, unknown>>
 }
-export type PackFlags = { yes?: boolean; dir?: string; packs?: string; folder?: string; address?: string }
+export type PackFlags = { yes?: boolean; dir?: string; packs?: string; folder?: string }
 
 const packsDir = join(import.meta.dirname, '..', 'packs')
 const readJson = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 const writeJson = (path: string, value: unknown) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
 
-// The local-folder pack: point its SFTP target at this machine and its share at the chosen folder.
+// The local-folder pack: its SFTP server runs inside speaker's container (plugins/local-shared-folder). Make the
+// shared folder, an sshd host key (pinned in the resource, mounted into the container) and turn the plugin on in .env.
 async function placeFolder(pack: Pack, flags: PackFlags, dir: string) {
   const fallback = join(dir, 'shared')
   const path = resolve(
@@ -33,25 +43,25 @@ async function placeFolder(pack: Pack, flags: PackFlags, dir: string) {
       )
     ).replace(/^~(?=\/|$)/, homedir()),
   )
-  const address = flags.address ?? lanAddress() ?? fail('no LAN address found', 'pass --address <ip or hostname>')
-  // Fast fail: the host key is read from this machine's SSH server, which the folder is shared through.
-  const scan = spawnSync('ssh-keyscan', ['-t', 'ed25519', address], { encoding: 'utf8' })
-  const hostKey = scan.stdout
-    .split('\n')
-    .find((line) => !line.startsWith('#'))
-    ?.split(' ')
-    .slice(1, 3)
-    .join(' ')
-  if (!hostKey)
-    fail(
-      `no SSH server answered at ${address}`,
-      'turn on SSH (macOS: Remote Login; Linux: sudo systemctl enable --now ssh), then run this again',
-    )
   mkdirSync(path, { recursive: true })
   if (!existsSync(join(path, 'notes.md')))
     writeFileSync(join(path, 'notes.md'), 'Hello from the owner. Agents can read this file.\n')
-  Object.assign(pack.resources['this-machine']!, { host: address, account: userInfo().username, hostKey })
-  pack.resources['shared-folder']!.path = path
+  const keyDir = join(dir, 'local-shared-folder')
+  const key = join(keyDir, 'ssh_host_ed25519_key')
+  mkdirSync(keyDir, { recursive: true })
+  if (!existsSync(key))
+    spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', '', '-f', key], { stdio: 'inherit' })
+  // speaker's container starts sshd as root without the capability to read other users' private files.
+  chmodSync(key, 0o644)
+  const hostKey = readFileSync(`${key}.pub`, 'utf8').trim().split(' ').slice(0, 2).join(' ')
+  const envFile = join(dir, '.env')
+  const env = existsSync(envFile) ? readFileSync(envFile, 'utf8') : ''
+  const add = [
+    /^COMPOSE_FILE=/m.test(env) ? '' : 'COMPOSE_FILE=compose.yaml:../plugins/local-shared-folder/compose.yaml',
+    path === fallback || /^SHARED_FOLDER=/m.test(env) ? '' : `SHARED_FOLDER=${path}`,
+  ].filter(Boolean)
+  if (add.length) appendFileSync(envFile, `${env && !env.endsWith('\n') ? '\n' : ''}${add.join('\n')}\n`)
+  Object.assign(pack.resources['this-machine']!, { hostKey })
   return path
 }
 
@@ -112,8 +122,6 @@ export async function initPacks(flags: PackFlags) {
     `Installed ${chosen.join(', ') || 'no packs'}.\n  speaker resources: ${speakerFile}\n  agent files: ${agentsDir}\n  bottle plugins: ${bottle ? bottleFile : 'not set up yet (mise run init bottle, then this again)'}\n  ${lines.join('\n  ')}`,
   )
   if (chosen.includes('local-folder'))
-    p.log.info(
-      "Last step for the folder: add speaker's key to this machine's ~/.ssh/authorized_keys. /admin Setup, SSH section, shows the exact line.",
-    )
+    p.log.info('Restart speaker (mise run speaker:up) to start the folder server inside its container.')
   p.outro('Packs are installed. Edit any of these files; speaker reloads its config within 2 seconds.')
 }

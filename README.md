@@ -161,14 +161,16 @@ Docker mounts `.env` and `speaker/` into the speaker container, so `speaker/conf
 
 ## `✧` Plugins and packs
 
-A **plugin** is code that adds an ability: a Pi extension or MCP server that runs in the VM, or a bottle plugin on the host (a model source, the Herdr tab hook; see [bottle's README](bottle/README.md#plugins)). A **pack** is configuration that uses plugins: speaker resources with usage notes, agent files, and the plugins they need. Packs live in `packs/<id>/` as a `pack.json` (`title`, `description`, `plugins`, `resources`) and optional `agents/*.md`.
+A **plugin** is code that adds an ability. There are three kinds: Pi extensions or MCP servers that run in the VM, bottle plugins on the host (a model source, the Herdr tab hook; see [bottle's README](bottle/README.md#plugins)), and service plugins that run next to or inside Speaker (`plugins/<id>/`, such as `local-shared-folder`). A **pack** is configuration that uses plugins: speaker resources with usage notes, agent files, and the plugins they need. Packs live in `packs/<id>/` as a `pack.json` (`title`, `description`, `plugins`, `resources`) and optional `agents/*.md`.
 
 | Pack | Gives agents |
 | --- | --- |
-| `local-folder` | One folder on this machine over SFTP (`shared-folder.read` / `.write`), and the `sealed`, `builder`, `trusted` and `folder-notes` agent files. Start here: it shows how a grant works. |
+| `local-folder` | One folder on this machine, served from inside speaker's container (`shared-folder.read` / `.write`), and the `sealed`, `builder`, `trusted` and `folder-notes` agent files. Start here: it shows how a grant works. |
 | `home-assistant` | Home Assistant to-do lists and the `homeassistant` API, and a `life` agent that checks in every three hours. |
 | `obsidian` | An Obsidian vault over the Local REST API. |
 | `morning-brief` | A weekday-morning digest agent (`brief`). |
+
+`✧` **The shared folder (`local-shared-folder`).** The `local-folder` pack turns on a service plugin: speaker's container runs a stock OpenSSH server that listens only inside the container (127.0.0.1:2022), offers SFTP and nothing else, and is locked into one folder, `~/speaker/shared` by default. The server has no shell and no forwarding, and accepts only speaker's own key. Agents reach the folder only after the owner approves a `shared-folder.read` or `.write` request. To share a different folder, set `SHARED_FOLDER=/path` in the install folder's `.env` and run `mise run speaker:up` again. The plugin is on while `COMPOSE_FILE` in that `.env` lists `../plugins/local-shared-folder/compose.yaml` (`mise run init packs` adds it); remove that line and nothing of it runs or is mounted.
 
 `mise run init packs` asks which to install (`--packs a,b` and `--yes` skip the question). It adds their resources to `speaker/config.json`, copies their agent files into `agents/`, switches on the plugins they list in `bottle/config.json`, and prints where each file went. A resource or agent file that already exists is left alone. An agent that calls speaker directly needs no pack and nothing installed.
 
