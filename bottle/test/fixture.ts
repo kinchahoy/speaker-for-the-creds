@@ -149,7 +149,7 @@ export async function startSpeaker(t: TestContext) {
 }
 
 /** Speaker with services behind a fake upstream, and bottle's agents over a stand-in VM with one hosted model. */
-export async function startBottle(t: TestContext, extraModules?: Partial<Config["modules"]>) {
+export async function startBottle(t: TestContext, extraPlugins?: Partial<Config["plugins"]>) {
   const speaker = await startSpeaker(t);
   const up = await upstream(t);
   const save = (id: string, path: string, secret?: string, extra: Record<string, unknown> = {}) =>
@@ -192,9 +192,9 @@ export async function startBottle(t: TestContext, extraModules?: Partial<Config[
     guestImage: "test",
     speaker: { url: speaker.url, proxyPort: 1, sshPort: 2 },
     modelHost: "model.internal",
-    modules: {
+    plugins: {
       "hosted-models": { providers: [{ id: "hosted", service: "llm", api: "openai-completions", modelScoped: true, models: [{ id: "m", label: "M" }] }] },
-      ...extraModules,
+      ...extraPlugins,
     },
   } as unknown as Config;
   const limits = { cpus: 1, memoryMiB: 512, rootfsGiB: 1, workGiB: 1, maxRuntimeHours: 1, maxModelRequests: 2 };

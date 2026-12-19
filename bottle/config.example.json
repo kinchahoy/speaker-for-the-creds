@@ -14,7 +14,7 @@
   "outputRoot": "/srv/bottle/output",
   "agentSpace": "~/agent-space",
   "modelHost": "model.internal",
-  "modules": {
+  "plugins": {
     "hosted-models": {
       "providers": [
         {

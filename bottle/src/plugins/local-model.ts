@@ -5,7 +5,7 @@ import { z } from "zod";
 import { render } from "../../guest/extensions/bottle-pi-interface/prompts.ts";
 import { privateIPv4 } from "../config.ts";
 import { StatusError } from "../grants.ts";
-import { defineModule, ModelEntry, piModels, unique } from "../module.ts";
+import { definePlugin, ModelEntry, piModels, unique } from "../plugin.ts";
 
 /** Why a local model server address is not usable, or undefined when it is: one loopback, RFC1918, or Tailscale IPv4 host:port. */
 export const localModelProblem = (upstream: string) => {
@@ -30,7 +30,7 @@ export const localModelSchema = z
 
 type LocalModelOptions = z.infer<typeof localModelSchema>;
 
-/** Shared upstream probe, wake-once, same-origin route, and Pi `local` provider used by local model modules. */
+/** Shared upstream probe, wake-once, same-origin route, and Pi `local` provider used by local model plugins. */
 export const createLocalUpstream = ({ upstream, models, wake, apiKey }: LocalModelOptions) => {
   const base = `http://${upstream}`;
   const headers: Record<string, string> = apiKey ? { authorization: `Bearer ${apiKey}` } : {};
@@ -89,7 +89,7 @@ export const createLocalUpstream = ({ upstream, models, wake, apiKey }: LocalMod
  * when idle is woken by a shell command (for example a Home Assistant webhook): before a launch on a local model, and
  * when a call fails to reach it, so the agent sees one slow call and a running server is never probed.
  */
-export default defineModule({
+export default definePlugin({
   schema: localModelSchema,
   create: (options) => {
     const { modelSource, hooks } = createLocalUpstream(options);

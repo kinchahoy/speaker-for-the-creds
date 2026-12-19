@@ -5,16 +5,19 @@ import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { createHooks, type Hookable } from "hookable";
 import { loadAgentFiles } from "./grants.ts";
-import { unique, type Hooks, type ModelSource, type Module } from "./module.ts";
-import herdr from "./modules/herdr.ts";
-import hostedModels from "./modules/hosted-models.ts";
-import localLlama from "./modules/local-llama.ts";
-import localModel from "./modules/local-model.ts";
-import transcriptExport from "./modules/transcript-export.ts";
+import { unique, type Hooks, type ModelSource, type Plugin } from "./plugin.ts";
+import herdr from "./plugins/herdr.ts";
+import hostedModels from "./plugins/hosted-models.ts";
+import localLlama from "./plugins/local-llama.ts";
+import localModel from "./plugins/local-model.ts";
+import transcriptExport from "./plugins/transcript-export.ts";
 
 const port = z.number().int().min(1).max(65_535);
-/** The module registry: a module is on when config.json's `modules` has its block. */
-const moduleSchemas = {
+/** The install folder everything the owner edits lives in: SPEAKER_HOME, else ~/speaker. */
+export const installHome = (env: NodeJS.ProcessEnv = process.env) => env.SPEAKER_HOME || join(homedir(), "speaker");
+
+/** The plugin registry: a plugin is on when config.json's `plugins` has its block. */
+const pluginSchemas = {
   "hosted-models": hostedModels,
   "local-model": localModel,
   "local-llama": localLlama,
@@ -41,16 +44,16 @@ const ConfigFile = z
     agentSpace: z.string().optional(),
     // The guest's model endpoint, a name only the VM resolves; the model door behind it serves every model source.
     modelHost: z.hostname().refine((value) => value === value.toLowerCase(), "modelHost must be lowercase"),
-    // The modules this bottle runs, each with its own options: see src/modules/. Parsing puts them in moduleSchemas order.
-    modules: z
+    // The plugins this bottle runs, each with its own options: see src/plugins/. Parsing puts them in pluginSchemas order.
+    plugins: z
       .object(
-        Object.fromEntries(Object.entries(moduleSchemas).map(([name, module]) => [name, module.schema.optional()])) as {
-          [name in keyof typeof moduleSchemas]: z.ZodOptional<(typeof moduleSchemas)[name]["schema"]>;
+        Object.fromEntries(Object.entries(pluginSchemas).map(([name, plugin]) => [name, plugin.schema.optional()])) as {
+          [name in keyof typeof pluginSchemas]: z.ZodOptional<(typeof pluginSchemas)[name]["schema"]>;
         },
       )
       .strict(),
     // Folder (`~/` allowed) of agent files, one `<id>.md` per launch template: see loadAgentFiles in grants.ts.
-    agentsDir: z.string().default("~/.bottle/agents"),
+    agentsDir: z.string().default(join(installHome(), "agents")),
     // A bottle that `run` started stops itself once no agent has been open for this long; `serve` never does.
     idleStopMinutes: z.number().positive().default(10),
   })
@@ -62,7 +65,7 @@ const ConfigFile = z
     else if (!Object.values(networkInterfaces()).some((entries) => entries?.some((entry) => entry.address === config.bindHost)))
       fail(`bindHost is not configured on this host: ${config.bindHost}`);
     if (config.controlPort === config.guestPort) fail("control and guest ports must be distinct");
-    if (config.modules["local-model"] && config.modules["local-llama"]) fail("turn on either local-model or local-llama, not both");
+    if (config.plugins["local-model"] && config.plugins["local-llama"]) fail("turn on either local-model or local-llama, not both");
   });
 
 export type Config = z.infer<typeof ConfigFile>;
@@ -85,24 +88,24 @@ const assertDirectory = (label: string, path: string) => {
 };
 
 const loaded = new WeakMap<Config, { sources: ModelSource[]; hooks: Hookable<Hooks> }>();
-/** The modules config.json turns on, built once per config: their model sources and their hooks, in moduleSchemas order. */
-export const modules = (config: Config) => {
+/** The plugins config.json turns on, built once per config: their model sources and their hooks, in pluginSchemas order. */
+export const plugins = (config: Config) => {
   if (!loaded.has(config)) {
-    const built = Object.entries(config.modules).map(([name, options]) =>
-      (moduleSchemas[name as keyof typeof moduleSchemas].create as (options: unknown) => Module)(options),
+    const built = Object.entries(config.plugins).map(([name, options]) =>
+      (pluginSchemas[name as keyof typeof pluginSchemas].create as (options: unknown) => Plugin)(options),
     );
     const hooks = createHooks<Hooks>();
-    for (const module of built) if (module.hooks) hooks.addHooks(module.hooks);
-    loaded.set(config, { sources: built.flatMap((module) => module.models ?? []), hooks });
+    for (const plugin of built) if (plugin.hooks) hooks.addHooks(plugin.hooks);
+    loaded.set(config, { sources: built.flatMap((plugin) => plugin.models ?? []), hooks });
   }
   return loaded.get(config)!;
 };
 
 /** Every model this bottle offers, with the source that serves it. */
-export const availableModels = (config: Config) => modules(config).sources.flatMap((source) => source.models.map((model) => ({ ...model, source })));
+export const availableModels = (config: Config) => plugins(config).sources.flatMap((source) => source.models.map((model) => ({ ...model, source })));
 
-/** The active model switcher when an enabled module provides one (for example `local-llama`). */
-export const modelSwitcher = (config: Config) => modules(config).sources.find((source) => source.switcher)?.switcher;
+/** The active model switcher when an enabled plugin provides one (for example `local-llama`). */
+export const modelSwitcher = (config: Config) => plugins(config).sources.find((source) => source.switcher)?.switcher;
 
 export const validateConfig = (data: unknown): Config => {
   const config = ConfigFile.parse(data);
@@ -122,8 +125,8 @@ export const loadConfig = (path: string): Config => validateConfig(JSON.parse(re
 /** Everything bottle keeps lives in one folder: BOTTLE_HOME, else ~/.bottle. */
 export const bottleHome = (env: NodeJS.ProcessEnv = process.env) => env.BOTTLE_HOME || join(homedir(), ".bottle");
 
-/** The config file path: BOTTLE_CONFIG, else <home>/config.json. */
-export const configPathFromEnv = (env: NodeJS.ProcessEnv = process.env) => env.BOTTLE_CONFIG || join(bottleHome(env), "config.json");
+/** The config file path: BOTTLE_CONFIG, else <install folder>/bottle/config.json. */
+export const configPathFromEnv = (env: NodeJS.ProcessEnv = process.env) => env.BOTTLE_CONFIG || join(installHome(env), "bottle", "config.json");
 
 /** microsandbox's own folder (images, VM disks, its unix sockets): MSB_HOME, else <home>/microsandbox. */
 export const microsandboxHome = (env: NodeJS.ProcessEnv = process.env) => env.MSB_HOME || join(bottleHome(env), "microsandbox");

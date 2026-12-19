@@ -167,7 +167,7 @@ test("a local model wakes once and Bottle caps tokens across JSON and streaming 
   });
 
   const config = {
-    modules: {
+    plugins: {
       "local-model": {
         upstream: `127.0.0.1:${upstreamPort}`,
         models: [{ id: "m", label: "M" }],

@@ -7,7 +7,7 @@ import { HTTPException } from "hono/http-exception";
 import { validator } from "hono/validator";
 import { z } from "zod";
 import { reconcile } from "./sandbox.ts";
-import { bottleHome, configPathFromEnv, loadConfig, modelSwitcher, modules, type Config } from "./config.ts";
+import { bottleHome, configPathFromEnv, loadConfig, modelSwitcher, plugins, type Config } from "./config.ts";
 import { errorBody } from "../../speaker/grants.ts";
 import { codes, StatusError } from "./grants.ts";
 import { loadCatalog } from "./pi.ts";
@@ -80,7 +80,7 @@ export const startControl = (config: Config, agents: Agents) => {
 
   const localModelState = async () => {
     const switcher = modelSwitcher(config);
-    if (!switcher) throw new StatusError(404, "no switchable local model module is enabled");
+    if (!switcher) throw new StatusError(404, "no switchable local model plugin is enabled");
     const state = await switcher.status();
     const holders = agents
       .list()
@@ -117,7 +117,7 @@ export const startControl = (config: Config, agents: Agents) => {
       ),
       async (context) => {
         const switcher = modelSwitcher(config);
-        if (!switcher) throw new StatusError(404, "no switchable local model module is enabled");
+        if (!switcher) throw new StatusError(404, "no switchable local model plugin is enabled");
         const { model, force } = context.req.valid("json");
         const holders = agents
           .list()
@@ -214,7 +214,7 @@ const startService = (config: Config) => {
       .map(({ id }) => id)
       .join(" ")}`,
   );
-  console.log(`modules  ${Object.keys(config.modules).join(" ")}`);
+  console.log(`plugins  ${Object.keys(config.plugins).join(" ")}`);
   return { agents };
 };
 
@@ -252,7 +252,7 @@ if (import.meta.main) {
   const staleSessions = await reconcile();
   if (staleSessions) console.log(`removed ${staleSessions} microsandbox VMs a crashed service left behind`);
   const { agents } = startService(config);
-  await modules(config).hooks.callHook("service:start");
+  await plugins(config).hooks.callHook("service:start");
 
   process.on("SIGHUP", () => {
     try {
@@ -282,7 +282,7 @@ if (import.meta.main) {
       if (shuttingDown) return;
       shuttingDown = true;
       for (const agent of agents.list()) await agents.close(agent).catch((error: Error) => console.error(`archive of ${agent.id} failed: ${error.message}`));
-      await modules(config).hooks.callHook("service:stop");
+      await plugins(config).hooks.callHook("service:stop");
       process.exit(process.exitCode ?? 0);
     });
 }

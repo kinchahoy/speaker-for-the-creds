@@ -10,7 +10,7 @@ import { z } from "zod";
 import { attach } from "./sandbox.ts";
 import { bottlePid, type ControlApi } from "./server.ts";
 import { registerHost } from "./speaker.ts";
-import { bottleHome, configPathFromEnv, controlOrigin, loadConfig, modelSwitcher, modules, availableModels, type Config } from "./config.ts";
+import { bottleHome, configPathFromEnv, controlOrigin, loadConfig, modelSwitcher, plugins, availableModels, type Config } from "./config.ts";
 import { givenAtLaunch, loadAgentFiles } from "./grants.ts";
 import { loadCatalog } from "./pi.ts";
 import { local, scheduleInfo } from "./standing.ts";
@@ -237,7 +237,7 @@ program
     console.log(
       `  Files:   ${join(config.outputRoot, outputDir, "artifacts")} (the VM's /output, live)${prompt ? "; the agent writes /output/DONE when finished, and bottle then archives the run" : ""}`,
     );
-    if (detach) return void (await modules(config).hooks.callHook("client:detached", id, config.outputRoot));
+    if (detach) return void (await plugins(config).hooks.callHook("client:detached", id, config.outputRoot));
     while (agent?.state === "awaiting-grant") {
       await sleep(2_000);
       agent = await byId(id);
@@ -245,7 +245,7 @@ program
     if (!agent || !ATTACHABLE.includes(agent.state)) throw new Error(`agent ${id} is ${agent?.state ?? "gone"}; see ${SELF} ls`);
     await joinAgent(agent, byId, async () => {
       console.log(`Detached; ${id} keeps running. Attach: ${attachCommand(id)}`);
-      await modules(config).hooks.callHook("client:detached", id, config.outputRoot);
+      await plugins(config).hooks.callHook("client:detached", id, config.outputRoot);
     });
   });
 
@@ -364,7 +364,7 @@ program
 program
   .command("model")
   .helpGroup("Inspect:")
-  .description("Show or switch the active local model (requires a switchable module such as local-llama)")
+  .description("Show or switch the active local model (requires a switchable plugin such as local-llama)")
   .argument("[name]", "preset id to load")
   .option("--force", "switch even if an open bottle agent or active slot is using another model")
   .option("--json", "print JSON")
@@ -384,7 +384,7 @@ program
         : await api(controlApi["local-model"].$get());
     } else {
       const switcher = modelSwitcher(config);
-      if (!switcher) throw new Error("no switchable local model module is enabled in config.json");
+      if (!switcher) throw new Error("no switchable local model plugin is enabled in config.json");
       if (name) await switcher.switchTo(name, { force });
       const raw = await switcher.status();
       const lockReason = raw.busy ? (raw.busyReason ?? `serving a request on ${raw.active}`) : undefined;

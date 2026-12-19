@@ -3,18 +3,18 @@ import type { GrantInput } from "../../speaker/kinds/types.ts";
 import type { Agent } from "./agents.ts";
 
 /**
- * What a bottle module is: optional model sources and hooks, built from its own block under `modules` in config.json.
- * A module is on when config.json has its block. The registry is `moduleSchemas` in config.ts.
+ * What a bottle plugin is: optional model sources and hooks, built from its own block under `plugins` in config.json.
+ * A plugin is on when config.json has its block. The registry is `pluginSchemas` in config.ts.
  */
-/** Appends to an agent's event log, keeping the newest 2,000. Here, not in sandbox.ts, so modules need not import it. */
+/** Appends to an agent's event log, keeping the newest 2,000. Here, not in sandbox.ts, so plugins need not import it. */
 export const note = (live: { events: { at: string; text: string }[] }, text: string) => {
   live.events.push({ at: new Date().toISOString(), text });
   if (live.events.length > 2_000) live.events.splice(0, live.events.length - 2_000);
 };
 
-export type Module = { models?: ModelSource; hooks?: Partial<Hooks> };
+export type Plugin = { models?: ModelSource; hooks?: Partial<Hooks> };
 
-/** Lifecycle points a module can hook. A `before` hook that throws stops the action; hooks run in moduleSchemas order (config.ts), whatever the order in config.json. */
+/** Lifecycle points a plugin can hook. A `before` hook that throws stops the action; hooks run in pluginSchemas order (config.ts), whatever the order in config.json. */
 export type Hooks = {
   "service:start": () => void | Promise<void>;
   "service:stop": () => void | Promise<void>;
@@ -97,5 +97,5 @@ export const piModels = (models: ModelEntry[]) =>
 
 export const unique = (values: string[]) => new Set(values).size === values.length;
 
-/** A module: its config block's schema and how to build it from that block. */
-export const defineModule = <S extends z.ZodType>(module: { schema: S; create: (options: z.infer<S>) => Module }) => module;
+/** A plugin: its config block's schema and how to build it from that block. */
+export const definePlugin = <S extends z.ZodType>(plugin: { schema: S; create: (options: z.infer<S>) => Plugin }) => plugin;

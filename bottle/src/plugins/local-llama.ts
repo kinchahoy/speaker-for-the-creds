@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { StatusError } from "../grants.ts";
-import { defineModule, type LocalModelStatus, type ModelSwitchState } from "../module.ts";
+import { definePlugin, type LocalModelStatus, type ModelSwitchState } from "../plugin.ts";
 import { createLocalUpstream, localModelSchema } from "./local-model.ts";
 
 type LlamaModelRow = {
@@ -17,7 +17,7 @@ const normalizeStatus = (value?: string): LocalModelStatus["status"] =>
  * A llama.cpp router-mode server (`llama-server --models-preset ...`) on the owner's machines.
  * Reuses local-model's upstream/wake/routing and adds preset discovery, `/slots` and `active_requests` busy detection, and `POST /models/load`.
  */
-export default defineModule({
+export default definePlugin({
   schema: localModelSchema,
   create: (options) => {
     const { base, headers, ready, modelSource, hooks } = createLocalUpstream(options);

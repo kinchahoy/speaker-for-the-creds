@@ -1,9 +1,9 @@
 import { copyFileSync, existsSync } from "node:fs";
 import { z } from "zod";
-import { defineModule, note } from "../module.ts";
+import { definePlugin, note } from "../plugin.ts";
 
 /** Pi's HTML transcript of the session, in the archive's `_control`. An exporter failure never stops the archive. */
-export default defineModule({
+export default definePlugin({
   schema: z.object({}).strict(),
   create: () => ({
     hooks: {

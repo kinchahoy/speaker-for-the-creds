@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import { type Table, transition } from "../../speaker/lifecycle.ts";
-import { availableModels, modelSwitcher, modules, type Config } from "./config.ts";
-import { note } from "./module.ts";
+import { availableModels, modelSwitcher, plugins, type Config } from "./config.ts";
+import { note } from "./plugin.ts";
 import { boot, type Boot, type Guest, type Live } from "./sandbox.ts";
 import { runBlock, identityStore } from "./standing.ts";
 import { expandHome, givenAtLaunch, loadAgentFiles, launchRequest, type AgentFile, proxyHosts, siteRef, StatusError, unexpired } from "./grants.ts";
@@ -325,7 +325,7 @@ export class Agents {
       if (conflict)
         throw new StatusError(409, `local model is locked to ${conflict.model.slice(switcher.prefix.length)} by open agent ${conflict.name} (${conflict.id})`);
     }
-    await modules(this.config).hooks.callHook("agent:launch:before", { model });
+    await plugins(this.config).hooks.callHook("agent:launch:before", { model });
     const slug = slugify(name);
     // Two live agents with one name would share /space/current read-write.
     const sameName = this.list().find((agent) => !closed(agent) && agent.slug === slug);
@@ -523,12 +523,12 @@ export class Agents {
         this.close(agent).catch(() => undefined);
       }, hours * 3_600_000).unref(),
     );
-    await modules(this.config).hooks.callHook("agent:launch:after", agent);
+    await plugins(this.config).hooks.callHook("agent:launch:after", agent);
     return agent;
   }
 
   /** The speaker items an agent on `model` needs before Pi starts (a hosted model's scope of its provider's service). */
-  #modelService = (model: string) => modules(this.config).sources.flatMap((source) => source.grants?.(model) ?? []);
+  #modelService = (model: string) => plugins(this.config).sources.flatMap((source) => source.grants?.(model) ?? []);
 
   /** Whether bottle can enforce a grant: speaker's grants are checked against what this host offers. */
   #supported = (grant: Grant) => {
@@ -769,7 +769,7 @@ export class Agents {
     note(agent.live, "owner began archival");
     try {
       if (started) await pi.quit(agent.guest);
-      await modules(this.config).hooks.callHook("agent:archive:before", agent, started);
+      await plugins(this.config).hooks.callHook("agent:archive:before", agent, started);
       writeArchive(agent, "archived");
       await agent.guest.close();
       if (!keepsIdentity(agent)) await this.speaker.deleteAgent(agent.speakerAgentId);
@@ -777,7 +777,7 @@ export class Agents {
       this.byId.delete(agent.id);
       this.byGuestToken.delete(agent.guestToken);
       this.#move(agent, "archive");
-      await modules(this.config).hooks.callHook("agent:archive:after", agent);
+      await plugins(this.config).hooks.callHook("agent:archive:after", agent);
     } catch (error) {
       const message = (error as Error).message;
       note(agent.live, `archive failed: ${message}`);

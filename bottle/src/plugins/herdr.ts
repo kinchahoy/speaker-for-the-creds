@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { z } from "zod";
-import { defineModule } from "../module.ts";
+import { definePlugin } from "../plugin.ts";
 
 /**
  * The Herdr app: a detached agent gets a tab in its "bottle" space, named pi-<id> (the Herdr mod looks for that name),
  * that closes when the agent ends. Needs `hc` on PATH.
  */
-export default defineModule({
+export default definePlugin({
   schema: z.object({}).strict(),
   create: () => ({
     hooks: {

@@ -15,8 +15,8 @@ import type { Sandbox as MicroVm } from "microsandbox";
 import { request, type Dispatcher } from "undici";
 import { z } from "zod";
 import { render } from "../guest/extensions/bottle-pi-interface/prompts.ts";
-import { microsandboxHome, modules, PRIVATE_SUBNETS, type Config } from "./config.ts";
-import { note, type Route } from "./module.ts";
+import { microsandboxHome, plugins, PRIVATE_SUBNETS, type Config } from "./config.ts";
+import { note, type Route } from "./plugin.ts";
 import { speakerApi } from "./speaker.ts";
 import { coversAny, errorBody } from "../../speaker/grants.ts";
 import { newSshKey } from "../../speaker/sshkey.ts";
@@ -328,12 +328,12 @@ const forward = async (
   }
 };
 
-/** The model endpoint: each call goes to the model source whose path it is (see src/modules/), counted against the agent's caps. */
+/** The model endpoint: each call goes to the model source whose path it is (see src/plugins/), counted against the agent's caps. */
 export const modelDoor =
   (config: Config, live: Live, speaker: { url: string; agentToken: string }, modelCalls: string): RequestListener =>
   async (req, res) => {
     const path = req.url ?? "/";
-    const route = modules(config).sources.reduce<Route | undefined>((found, source) => found ?? source.route(path, speaker), undefined);
+    const route = plugins(config).sources.reduce<Route | undefined>((found, source) => found ?? source.route(path, speaker), undefined);
     if (!route) return void modelReply(res, 404, render("http-no-model", { path }));
     if ("refuse" in route) return void modelReply(res, 400, route.refuse);
     if (live.maxModelTokens !== undefined && live.modelTokens >= live.maxModelTokens) {
@@ -511,7 +511,7 @@ export async function boot(
       speakerDoor(
         speaker,
         key.public,
-        modules(config).sources.flatMap((source) => source.services ?? []),
+        plugins(config).sources.flatMap((source) => source.services ?? []),
       ),
     ),
     await listen(`${socketDir}/control.sock`, async (req, res) => forward(req, res, behind(`http://127.0.0.1:${config.guestPort}`, req.url))),

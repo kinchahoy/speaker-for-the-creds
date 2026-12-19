@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { render } from "../../guest/extensions/bottle-pi-interface/prompts.ts";
-import { defineModule, ModelEntry, piModels, unique } from "../module.ts";
+import { definePlugin, ModelEntry, piModels, unique } from "../plugin.ts";
 
 /**
  * Hosted model providers, each a speaker service that holds the provider's key. Pi's calls go to the model door as
@@ -17,7 +17,7 @@ const Provider = z.object({
   modelScoped: z.boolean().default(false),
 });
 
-export default defineModule({
+export default definePlugin({
   schema: z
     .object({ providers: z.array(Provider).min(1) })
     .strict()

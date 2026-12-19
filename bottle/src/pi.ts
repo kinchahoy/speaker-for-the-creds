@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { render } from "../guest/extensions/bottle-pi-interface/prompts.ts";
 import { piToolNames, type GrantChange } from "../guest/extensions/bottle-pi-interface/reply.ts";
-import { availableModels, modules, type Config } from "./config.ts";
-import { unique } from "./module.ts";
+import { availableModels, plugins, type Config } from "./config.ts";
+import { unique } from "./plugin.ts";
 import type { Guest } from "./sandbox.ts";
 
 /**
@@ -98,7 +98,7 @@ export const sessionPath = (resume: boolean) => (resume ? "/space/current/.pi/se
 const BUILT_IN_TOOLS = "read,bash,edit,write,request_capability,subagents_enable,subagent";
 
 const modelsJson = (config: Config) => ({
-  providers: Object.assign({}, ...modules(config).sources.map((source) => source.providers(config.modelHost))),
+  providers: Object.assign({}, ...plugins(config).sources.map((source) => source.providers(config.modelHost))),
 });
 
 const SYSTEM_PROMPT = render("system");
