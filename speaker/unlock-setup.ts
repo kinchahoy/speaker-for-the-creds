@@ -17,7 +17,7 @@ export const UNLOCK_PROMPT = {
   message:
     'After a restart or update, how should Speaker unlock its keystore so your agents keep working? (Signing in to the admin page always needs your password.)',
   options: [
-    { value: 'password', label: 'Password only', hint: 'safest; agents wait until you sign in' },
+    { value: 'password', label: 'Password only', hint: 'safest; agents wait until you sign in via admin console once' },
     { value: 'keyfile', label: 'Key file', hint: 'for cloud servers; agents keep working by themselves' },
     { value: 'tpm', label: 'TPM', hint: 'for a server at home; agents keep working by themselves on this machine' },
     { value: 'keychain', label: 'Keychain', hint: 'for computers you log into; agents work once you log in' },
