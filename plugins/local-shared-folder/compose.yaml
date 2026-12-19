@@ -1,0 +1,10 @@
+# Turns the local-shared-folder plugin on: add it to COMPOSE_FILE in the install folder's .env (`mise run init packs` does this).
+# Mounts the shared folder and the sshd host key into speaker's container and tells speaker-start to run `start`.
+services:
+  speaker:
+    environment:
+      LOCAL_SHARED_FOLDER: "1"
+      SPEAKER_PUBLIC_KEY_FILE: /tmp/local-shared-folder/authorized_keys
+    volumes:
+      - ${SHARED_FOLDER:-${SPEAKER_HOME:-${HOME}/speaker}/shared}:/srv/sftp/shared
+      - ${SPEAKER_HOME:-${HOME}/speaker}/local-shared-folder:/etc/local-shared-folder:ro

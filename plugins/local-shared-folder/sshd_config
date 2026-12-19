@@ -1,0 +1,18 @@
+# SFTP only, on 127.0.0.1 inside speaker's container, locked into /srv/sftp (the shared folder is /srv/sftp/shared).
+ListenAddress 127.0.0.1
+Port 2022
+HostKey /etc/local-shared-folder/ssh_host_ed25519_key
+PidFile none
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+AllowUsers files
+# Speaker (uid 1000, same as `files`) writes this file at unlock; it sits in a directory only speaker can write.
+AuthorizedKeysFile /tmp/local-shared-folder/authorized_keys
+StrictModes no
+DisableForwarding yes
+PermitTTY no
+Subsystem sftp internal-sftp
+Match User files
+    ChrootDirectory /srv/sftp
+    ForceCommand internal-sftp

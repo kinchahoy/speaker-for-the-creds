@@ -20,10 +20,14 @@ ENV NODE_ENV=production PORT=3000 DATA_DIR=/data \
   BROWSER_BROKER_PORT=3100 AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/chromium-sandboxed
 # Chromium and a font for browser sites, run by the user
 # `browser` (setpriv, from util-linux, switches users at start).
-RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-liberation \
+RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-liberation openssh-server \
   && rm -rf /var/lib/apt/lists/* \
   && mkdir /data && chown node:node /data \
   && useradd --system --no-create-home --shell /usr/sbin/nologin browser
+# The local-shared-folder plugin's sftp-only login (uid 1000 like `node`, so host-owned files stay writable) and its
+# chroot (password `*`: no password works, but sshd treats the account as unlocked); nothing runs unless compose turns the plugin on.
+RUN mkdir -p /run/sshd /srv/sftp/shared && useradd -o -u 1000 -g 1000 -M -d /shared -s /usr/sbin/nologin files && usermod -p "*" files
+COPY plugins/local-shared-folder /usr/local/share/local-shared-folder
 # agent-browser always passes --no-sandbox in a container; dropping it keeps Chromium's own sandbox (the user namespaces
 # it needs are what chrome-seccomp.json allows).
 COPY --chmod=755 <<'EOF' /usr/local/bin/chromium-sandboxed
@@ -43,6 +47,7 @@ if [ "${BROWSER_BROKER:-1}" != "0" ]; then
   export BROWSER_BROKER_URL="http://127.0.0.1:$BROWSER_BROKER_PORT"
   HOME=/tmp setpriv --reuid=browser --regid=browser --init-groups node browser-broker.ts &
 fi
+[ -z "$LOCAL_SHARED_FOLDER" ] || /usr/local/share/local-shared-folder/start
 HOME=/home/node exec setpriv --reuid=node --regid=node --init-groups node server.ts
 EOF
 COPY --from=dependencies /app/node_modules /app/node_modules

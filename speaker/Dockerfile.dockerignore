@@ -13,3 +13,4 @@
 !speaker/messages.md
 !speaker/speaker-creds
 !packs/*/pack.json
+!plugins/local-shared-folder

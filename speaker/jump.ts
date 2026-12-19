@@ -4,6 +4,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { once } from 'node:events'
+import { writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import type { Context, Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
@@ -105,6 +106,9 @@ export function createJump(env: Env) {
 
   async function start(key: { private: string; public: string }) {
     speakerKey = key
+    // The local-shared-folder plugin's sshd trusts exactly this key, from this machine only.
+    const file = process.env.SPEAKER_PUBLIC_KEY_FILE
+    if (file) writeFileSync(file, `from="127.0.0.1",restrict ${key.public}\n`)
   }
 
   // --- Outbound ssh2 client to targets (speaker's private key stays in memory) ---

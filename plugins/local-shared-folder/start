@@ -1,0 +1,5 @@
+#!/bin/sh
+# Run as root by speaker-start when LOCAL_SHARED_FOLDER is set. Speaker writes its public key here when it unlocks.
+set -e
+setpriv --reuid=node --regid=node --init-groups mkdir -p /tmp/local-shared-folder
+exec /usr/sbin/sshd -f /usr/local/share/local-shared-folder/sshd_config -E /tmp/sshd.log
