@@ -1,10 +1,12 @@
 #!/bin/sh
 # speaker [--all] [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]: calls a speaker service. The door adds the credential.
 # The path is written as it is (spaces, brackets, any characters); this encodes it. A body is sent as JSON unless a -H sets Content-Type.
-# Output is cut at $SPEAKER_MAX bytes (default 6000; 0 or --all: no cut). A failure is one line saying what happened.
+# Output is cut at $SPEAKER_MAX bytes (default 6000; 0, --all or a redirect to a file: no cut). A failure is one line saying what happened.
 msg="usage: speaker [--all] [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]"
 usage() { echo "$msg" >&2; exit 2; }
 max=${SPEAKER_MAX:-6000}
+# Saved to a file (speaker GET a.md > a.md) it is never cut, so an edit-and-PUT cannot write back a cut copy.
+[ -f /dev/stdout ] && max=0
 headers=0
 while :; do
   case ${1-} in
