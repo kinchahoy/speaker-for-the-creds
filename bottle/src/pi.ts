@@ -101,7 +101,7 @@ const modelsJson = (config: Config) => ({
   providers: Object.assign({}, ...modules(config).sources.map((source) => source.providers(config.modelHost))),
 });
 
-export const SYSTEM_PROMPT = render("system");
+const SYSTEM_PROMPT = render("system");
 
 /**
  * What the agent cannot find out cheaply for itself: where things are, who is there, how access works. Sent once as the
@@ -120,7 +120,7 @@ export const briefing = (agent: { name: string; attended: boolean; prompt?: stri
   });
 
 /** The attended-mode extension. It is presence, not access, so it comes from the launch mode instead of a grant. */
-export const ASK_USER_EXTENSION = {
+const ASK_USER_EXTENSION = {
   guestPath: "/opt/pi/plugins/rpiv-ask-user-question",
   tools: ["ask_user_question"],
 };

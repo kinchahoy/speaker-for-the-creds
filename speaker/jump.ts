@@ -35,7 +35,7 @@ export const fingerprint = (key: string) =>
     .update(Buffer.from(key.split(/\s+/)[1], 'base64'))
     .digest('base64')
     .replace(/=+$/, '')}`
-export function matchArgv(cmd: string, patterns: readonly (readonly string[])[]): string[] | null {
+function matchArgv(cmd: string, patterns: readonly (readonly string[])[]): string[] | null {
   let parsed: ParseEntry[]
   try {
     parsed = parse(cmd, () => {

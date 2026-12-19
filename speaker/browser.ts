@@ -14,7 +14,7 @@ import { coversAny } from './grants.ts'
 import { type BrowserState, browserTable, transition } from './lifecycle.ts'
 import { say } from './messages.ts'
 
-export type BrowserSite = { startUrl: string; domains: string[] }
+type BrowserSite = { startUrl: string; domains: string[] }
 type Env = {
   broker?: { url: string; token: string }
   publicOrigin: string
@@ -28,7 +28,7 @@ type Session = { state: BrowserState; until: number; used: number; port?: number
 export const brokerMissing =
   'Browser sites are not set up: set BROWSER_BROKER_URL and BROWSER_BROKER_TOKEN and start browser-broker.ts as the browser user'
 export const lifetimes = { '1h': 3600_000, '8h': 28_800_000, '1d': 86_400_000 }
-export const idleLimit = 15 * 60_000
+const idleLimit = 15 * 60_000
 // What an agent may send: the command, then its arguments. No argument may look like a flag (agent-browser reads flags
 // anywhere, so `--session` or `--profile` would escape the site), except snapshot's own -i and -c.
 export const browserUsage = [

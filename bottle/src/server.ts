@@ -151,7 +151,7 @@ export const startControl = (config: Config, agents: Agents) => {
 export type ControlApi = ReturnType<typeof startControl>;
 
 /** The mapped guest endpoint only accepts an agent token and only reports status. */
-export const startGuestListener = (config: Config, agents: Agents) => {
+const startGuestListener = (config: Config, agents: Agents) => {
   const app = new Hono<Env>();
 
   app.use(
@@ -202,7 +202,7 @@ export const startGuestListener = (config: Config, agents: Agents) => {
 };
 
 /** Starts the trusted service: catalog, launch templates, agent manager, and both listeners. */
-export const startService = (config: Config) => {
+const startService = (config: Config) => {
   const catalog = loadCatalog(config);
   const agents = new Agents(config, catalog, readHostToken(config));
   startControl(config, agents);

@@ -9,7 +9,7 @@ import { coversAny, hostPatternSchema, urlSchema } from '../grants.ts'
 import { say } from '../messages.ts'
 import type { ResourceKind } from './types.ts'
 
-export const browserConfigSchema = z
+const browserConfigSchema = z
   .object({
     title: z.string().max(120).optional(),
     startUrl: urlSchema,
@@ -20,7 +20,7 @@ export const browserConfigSchema = z
     path: ['startUrl'],
   })
 
-export type BrowserConfig = z.infer<typeof browserConfigSchema>
+type BrowserConfig = z.infer<typeof browserConfigSchema>
 
 export const browserKind: ResourceKind<BrowserConfig> = {
   kind: 'browser',

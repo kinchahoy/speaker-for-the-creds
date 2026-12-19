@@ -11,7 +11,7 @@ const { OPEN_MODE, STATUS_CODE } = ssh2.utils.sftp
 const emptyAttrs: Attributes = { mode: 0, uid: 0, gid: 0, size: 0, atime: 0, mtime: 0 }
 const pathParts = (p: string) => posix.normalize(`/${p}`).split('/').filter(Boolean)
 
-export function isExcluded(relPath: string, patterns: readonly string[]): boolean {
+function isExcluded(relPath: string, patterns: readonly string[]): boolean {
   const clean = posix.normalize(`/${relPath}`).replace(/^\/+/, '')
   if (!clean) return false
   const parts = clean.split('/')

@@ -17,7 +17,7 @@ export function transition<S extends string, E extends string>(machine: string, 
 
 // One approval: waiting for the owner, then granted or denied. The rules may answer at once: open (an open read, not a
 // grant) or denied. A pending one expires or is revoked; a granted one expires, is extended, or is revoked.
-export const approvalStates = ['pending', 'open', 'granted', 'denied', 'expired', 'revoked'] as const
+const approvalStates = ['pending', 'open', 'granted', 'denied', 'expired', 'revoked'] as const
 export type ApprovalState = (typeof approvalStates)[number]
 export type ApprovalEvent = 'open' | 'grant' | 'deny' | 'extend' | 'expire' | 'revoke'
 export const approvalTable: Table<ApprovalState, ApprovalEvent> = {
@@ -41,8 +41,8 @@ export const sessionTable: Table<SessionState, 'begin' | 'close'> = {
 // Chromium session the owner opened) until the owner closes it, its lifetime runs out, its setup changes, or speaker
 // stops. An opening site cannot be closed or opened again.
 export type BrowserState = 'off' | 'opening' | 'live'
-export const browserTable: Table<BrowserState, 'open' | 'ready' | 'fail' | 'close'> = {
+export const browserTable: Table<BrowserState, 'open' | 'ready' | 'close'> = {
   off: { open: 'opening' },
-  opening: { ready: 'live', fail: 'off' },
+  opening: { ready: 'live' },
   live: { close: 'off' },
 }

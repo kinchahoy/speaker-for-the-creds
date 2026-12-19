@@ -49,7 +49,7 @@ export type Guest = {
 };
 export type Boot = typeof boot;
 
-export const countModelRequest = (live: Live) => {
+const countModelRequest = (live: Live) => {
   if (live.maxModelRequests === undefined || live.modelRequests < live.maxModelRequests) {
     live.modelRequests += 1;
     return true;
@@ -78,7 +78,7 @@ for (const [network, prefix] of [
 ] as const)
   internal.addSubnet(network, prefix, "ipv4");
 internal.addAddress("::1", "ipv6");
-export const isInternalIp = (ip: string) => internal.check(ip, ip.includes(":") ? "ipv6" : "ipv4");
+const isInternalIp = (ip: string) => internal.check(ip, ip.includes(":") ? "ipv6" : "ipv4");
 
 /** Guest vsock ports, one per door; `socat` in the guest exposes each as a localhost TCP port. */
 const DOORS = { egress: [5000, 3128], model: [5001, 80], speaker: [5002, 3129], control: [5003, 3130] } as const;
@@ -124,7 +124,7 @@ const publicLookup = ((hostname: string, options: dns.LookupOptions, callback: (
   })) as unknown as typeof dns.lookup;
 
 /** The guest's only route to the internet: allowed hosts go direct, proxy hosts go through speaker's proxy, the rest get 403. */
-export const egressProxy = (live: Live, route: ReturnType<typeof proxyRoute>, speaker: { proxy?: string; agentToken: string }) => {
+const egressProxy = (live: Live, route: ReturnType<typeof proxyRoute>, speaker: { proxy?: string; agentToken: string }) => {
   // Open connections by host. A CONNECT tunnel is checked once, so `sweep` closes any whose host lost its grant.
   const open = new Map<number, string>();
   const proxy = new ProxyServer({
@@ -156,7 +156,7 @@ const bindUnix = async <S extends { listen(path: string): unknown } & NodeJS.Eve
 };
 
 /** proxy-chain drops a connection that has no remote address, as every unix socket one does, so each is handed over with a placeholder. */
-export const serveEgress = async (proxy: ProxyServer, path: string) =>
+const serveEgress = async (proxy: ProxyServer, path: string) =>
   Object.assign(
     await bindUnix(
       createNetServer((socket) => {
@@ -367,9 +367,9 @@ export const speakerDoor =
  * mount whose grant ended (or whose session speaker ended) is removed or made again. The guest's own mount table is the
  * state. A failed mount is noted once and retried (speaker may not have installed the key yet).
  */
-export const folderPath = (share: string, writable: boolean) => `/${writable ? "space" : "input"}/${share}`;
+const folderPath = (share: string, writable: boolean) => `/${writable ? "space" : "input"}/${share}`;
 
-export const folderSync = (
+const folderSync = (
   live: Live,
   guest: {
     /** Folders mounted now, each with whether it is read-write. */

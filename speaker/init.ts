@@ -63,7 +63,7 @@ async function ownerPassword(stdin: boolean | undefined, yes: boolean | undefine
   return first
 }
 
-export type SpeakerFlags = {
+type SpeakerFlags = {
   yes?: boolean
   dataDir: string
   port: string

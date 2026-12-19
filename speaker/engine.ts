@@ -17,10 +17,10 @@ import type {
 import { type ApprovalEvent, approvalTable, transition } from './lifecycle.ts'
 
 export type Duration = (typeof durationNames)[number] | 'permanent'
-export type SubjectType = 'agent' | 'host'
+type SubjectType = 'agent' | 'host'
 export type { Admission, CardParamView, Refusal, Tier }
 
-export type SubjectRules = {
+type SubjectRules = {
   durations: readonly Duration[]
   wait: number
   field: 'agent' | 'host'

@@ -6,12 +6,12 @@ import type { AgentRouteContext } from './agent-routes.ts'
 import { z } from 'zod'
 import type { ResourceKind } from './types.ts'
 
-export const secretConfigSchema = z.object({
+const secretConfigSchema = z.object({
   title: z.string().max(120).optional(),
   notes: z.string().max(20_000).optional(),
 })
 
-export type SecretConfig = z.infer<typeof secretConfigSchema>
+type SecretConfig = z.infer<typeof secretConfigSchema>
 
 export const secretKind: ResourceKind<SecretConfig> = {
   kind: 'secret',

@@ -28,7 +28,7 @@ export const localModelSchema = z
   })
   .strict();
 
-export type LocalModelOptions = z.infer<typeof localModelSchema>;
+type LocalModelOptions = z.infer<typeof localModelSchema>;
 
 /** Shared upstream probe, wake-once, same-origin route, and Pi `local` provider used by local model modules. */
 export const createLocalUpstream = ({ upstream, models, wake, apiKey }: LocalModelOptions) => {

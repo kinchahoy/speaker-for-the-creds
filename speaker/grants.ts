@@ -129,7 +129,7 @@ function paramSchema(spec: ParamSpec): z.ZodType<string | string[]> {
   }
 }
 
-export function paramCovers(spec: ParamSpec, parentVal: string | string[], childVal: string | string[]): boolean {
+function paramCovers(spec: ParamSpec, parentVal: string | string[], childVal: string | string[]): boolean {
   switch (spec.type) {
     case 'atom':
       return typeof parentVal === 'string' && typeof childVal === 'string' && parentVal === childVal

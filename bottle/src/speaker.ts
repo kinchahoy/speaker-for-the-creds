@@ -46,7 +46,7 @@ export type Snapshot = {
 };
 const SpeakerAgent = z.object({ id: z.string(), token: z.string() }).transform(({ id, token }) => ({ id, agentToken: token }));
 /** `template`: identifies the launch template on the card. */
-export type RequestBody = { agentId: string; want: GrantInput[]; reason: string; duration: (typeof durationNames)[number]; sshKey?: string; template?: string };
+type RequestBody = { agentId: string; want: GrantInput[]; reason: string; duration: (typeof durationNames)[number]; sshKey?: string; template?: string };
 
 /** `bottle register` writes the sandbox host token that speaker's owner approved. */
 export const readHostToken = (config: Config) => {
@@ -132,13 +132,13 @@ export const speakerCa = async (config: Config) => {
 };
 
 /** What this host's catalog offers, for speaker's list of what an agent may ask for and its checks of `mcp:` and `ext:` items. */
-export const catalogReport = (catalog: Catalog) => ({
+const catalogReport = (catalog: Catalog) => ({
   mcps: Object.entries(catalog.mcps).map(([id, { label, tools }]) => ({ id, label, tools })),
   extensions: Object.entries(catalog.extensions).map(([id, { label, description, tools, sites }]) => ({ id, label, description, tools, sites })),
 });
 
 /** When bottle has not heard from speaker for this long it can no longer hear a revoke, so every grant is dropped until speaker is back. */
-export const DROP_MS = 30_000;
+const DROP_MS = 30_000;
 
 type LinkState = "reconnecting" | "connected" | "stopped";
 type LinkEvent = "open" | "close" | "stop";

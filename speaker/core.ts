@@ -65,10 +65,7 @@ export const groupItemsSchema = z.array(
     'Groups cannot contain groups',
   ),
 )
-export const groupsSchema = z.record(
-  idSchema,
-  z.object({ description: groupDescriptionSchema, items: groupItemsSchema }),
-)
+const groupsSchema = z.record(idSchema, z.object({ description: groupDescriptionSchema, items: groupItemsSchema }))
 export const hostSchema = z.object({
   id: idSchema,
   name: z.string().trim().min(1).max(100),
@@ -79,7 +76,7 @@ export const hostSchema = z.object({
 })
 const reasonSchema = z.string().trim().min(1).max(500)
 
-export const identityFields = {
+const identityFields = {
   label: { from: 'self', max: 200, say: 'name' },
   agent: { from: 'self', max: 120, say: 'says it is' },
   title: { from: 'self', max: 60, say: 'task' },
@@ -95,7 +92,7 @@ const selfReported = (field: 'label' | 'agent' | 'title') =>
     .max(identityFields[field].max)
     .refine((text) => !/[\p{Cc}\p{Cf}]/u.test(text), say('invisible_characters'))
 export const titleSchema = selfReported('title')
-export const identitySchema = z.object({
+const identitySchema = z.object({
   label: selfReported('label'),
   agent: selfReported('agent').default('unknown'),
 })
@@ -149,7 +146,7 @@ export const decisionSchema = z.object({
   shown: listSchema,
 })
 
-export type OwnerConfig = z.infer<typeof configSchema>
+type OwnerConfig = z.infer<typeof configSchema>
 export type Group = z.infer<typeof groupsSchema>[string]
 export type Host = z.infer<typeof hostSchema>
 export type { HostCatalog }
@@ -177,7 +174,7 @@ export type Agent = Usage & {
 }
 
 type Enforcement = 'enforced' | 'sent' | 'host-offline'
-export type GrantView = Approval & {
+type GrantView = Approval & {
   item: string
   label: string
   agent: string

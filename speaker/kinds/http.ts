@@ -12,7 +12,7 @@ const scopeDefSchema = z.object({
   hints: z.record(z.string(), z.string()).optional(),
 })
 
-export const httpConfigSchema = z
+const httpConfigSchema = z
   .object({
     title: z.string().max(120).optional(),
     credential: idSchema.optional(),
@@ -34,7 +34,7 @@ export const httpConfigSchema = z
   .refine((c) => Boolean(c.baseUrl || c.hosts?.length), 'Set baseUrl, hosts, or both')
   .refine((c) => !(c.hosts?.length && c.readPolicy === 'open'), 'readPolicy "open" is not allowed when hosts is set')
 
-export type HttpConfig = z.infer<typeof httpConfigSchema>
+type HttpConfig = z.infer<typeof httpConfigSchema>
 
 type Bindings = Record<string, string | string[]>
 type FieldRule = { src: 'body' | 'query' | 'arg'; path: string; op: '=' | 'absent' | 'any'; values: string[] }

@@ -13,7 +13,7 @@ export const sshConfigSchema = z.object({
   allowedArgv: z.array(z.array(z.string().min(1)).min(1)).optional(),
 })
 
-export const defaultFolderExclude = ['.env*', '.git/hooks/**', '.github/workflows/**', '.gitlab-ci.yml']
+const defaultFolderExclude = ['.env*', '.git/hooks/**', '.github/workflows/**', '.gitlab-ci.yml']
 
 export const folderConfigSchema = z.object({
   title: z.string().max(120).optional(),

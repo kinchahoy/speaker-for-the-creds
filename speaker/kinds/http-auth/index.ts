@@ -7,7 +7,6 @@ import { basicAuth, bearerAuth, headerAuth, noneAuth, pathAuth } from './static.
 const drivers = [bearerAuth, basicAuth, headerAuth, pathAuth, oauth2Auth, githubAppAuth]
 
 export const httpAuthSchema = z.discriminatedUnion('type', [noneAuth.schema, ...drivers.map((driver) => driver.schema)])
-export type HttpAuthConfig = z.infer<typeof httpAuthSchema>
 
 export const authDrivers: Record<string, AuthDriver> = Object.fromEntries(
   [noneAuth, ...drivers].map((driver) => [driver.type, driver as unknown as AuthDriver]),

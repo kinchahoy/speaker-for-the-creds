@@ -71,8 +71,8 @@ async function resolvePublicAddrs(host: string): Promise<LookupAddress[] | undef
   return addrs
 }
 
-export type Ca = { cert: string; key: string }
-export type ProxyGrant = {
+type Ca = { cert: string; key: string }
+type ProxyGrant = {
   approval: Approval
   http: HttpResource
   hosts: string[]
@@ -90,7 +90,7 @@ export class Refusal extends Error {
   }
 }
 
-export type ProxyHooks = {
+type ProxyHooks = {
   authenticate(token: string, source: string | undefined): { agent: string }
   grants(agent: string): ProxyGrant[]
   allowsSite(agent: string, host: string): boolean
@@ -99,7 +99,7 @@ export type ProxyHooks = {
   onGrantUsed?(approval: Approval, agentId: string): void
 }
 
-export async function createCa(): Promise<Ca> {
+async function createCa(): Promise<Ca> {
   const keys = await subtle.generateKey(algorithm, true, ['sign', 'verify'])
   const cert = await x509.X509CertificateGenerator.createSelfSigned({
     serialNumber: '01',
@@ -176,7 +176,7 @@ const refuse = (socket: Socket, status: number, message: string) =>
     }\r\n${message}\n`,
   )
 
-export function createProxy(hooks: ProxyHooks): Server {
+function createProxy(hooks: ProxyHooks): Server {
   let signer: Promise<{ ca: x509.X509Certificate; key: CryptoKey }> | undefined
   const leaves = new Map<string, Promise<{ key: string; cert: string }>>()
   const leaf = (host: string) => {

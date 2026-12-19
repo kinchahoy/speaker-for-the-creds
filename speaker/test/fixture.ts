@@ -26,7 +26,7 @@ export const freePort = async () => {
 
 export type Fixture = Awaited<ReturnType<typeof start>>
 
-export type CardItemView = {
+type CardItemView = {
   key: string
   item: string
   kind: string

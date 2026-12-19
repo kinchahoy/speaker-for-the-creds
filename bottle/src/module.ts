@@ -49,7 +49,7 @@ export type ModelSwitchState = {
   models: LocalModelStatus[];
 };
 
-export type ModelSwitcher = {
+type ModelSwitcher = {
   /** Model id prefix in Pi / agents (e.g. "local/") used to match open agents against this source. */
   prefix: string;
   status: () => Promise<ModelSwitchState>;

@@ -22,7 +22,7 @@ import { speakerCa, speakerClient, watchGrants, type Grant, type Snapshot } from
  * a restart failed after Pi had run, so it has a transcript to export. A failed close ends in `failed-archive` with the
  * work tree kept.
  */
-export type AgentState =
+type AgentState =
   | "starting"
   | "awaiting-grant"
   | "idle"
@@ -205,7 +205,7 @@ const grantParamId = (grant: Grant) => param(grant, "id");
  * The grants in effect for an agent, as speaker should hear them: site, http and folder grants apply the moment they
  * are installed; an MCP server or extension only once Pi has restarted with it.
  */
-export const inForce = (grants: Grant[], running: { mcp: string[]; ext: string[] }) =>
+const inForce = (grants: Grant[], running: { mcp: string[]; ext: string[] }) =>
   unexpired(grants)
     .filter((grant) => {
       const kind = grantKind(grant);
@@ -220,7 +220,7 @@ const upstream = <T>(call: Promise<T>) =>
   });
 
 /** A model id or alias (default: the first configured model) as its full id; unknown names fail with the choices. */
-export const resolveModel = (config: Config, wanted?: string) => {
+const resolveModel = (config: Config, wanted?: string) => {
   const models = availableModels(config);
   if (wanted === undefined) return models[0]!.id;
   const found = models.find((entry) => entry.id === wanted || entry.alias === wanted);
