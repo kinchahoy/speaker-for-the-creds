@@ -26,7 +26,7 @@ test('the store opens with the password or the unlock key, and a wrong key fails
   assert.equal((await openStore(path, key)).vault.ssh.private, 'a')
   await assert.rejects(openStore(path, randomBytes(32)), WrongPassword)
   await created.setAutoKey(undefined)
-  await assert.rejects(openStore(path, key), WrongPassword)
+  await assert.rejects(openStore(path, key), /no unlock key slot/)
 })
 
 test('a locked speaker unlocks itself when the key file appears, ignores a wrong key, and signing in without the setting drops the slot', async (t) => {
