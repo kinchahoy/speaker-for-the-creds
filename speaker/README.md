@@ -127,6 +127,7 @@ An `http` resource exposes `baseUrl` (`$SPEAKER_URL/<id>/<path>`), `hosts` (`HTT
   Omit `PROXY_PORT` to run without the credential proxy. In Compose, also remove its corresponding `ports` entry. CLI-only resources are unavailable, and resources with a `baseUrl` still work through the regular HTTP API. Re-register Bottle to update its saved ports after changing this setting. Bottle still handles ordinary `site:` egress itself.
 - **`demo`** is a built-in `http` resource with `readPolicy: "open"`, `writePolicy: "ask"`, and `/demo/check` answering `"credential":"accepted"`.
 - **`GET /_speaker/help/<id>`** gives an agent a resource's notes and its own standing.
+- `✧` **Writing `notes`.** Write each command once as a `speaker <id>/<path>` line; for agents that call speaker directly it is served as the equivalent curl. The `speaker-creds-notes` skill (`speaker-creds-notes/SKILL.md`) drafts them.
 
 ## SSH and folders (`ssh`, `folder`)
 
