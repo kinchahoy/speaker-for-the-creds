@@ -272,7 +272,7 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 @media (prefers-color-scheme:light){:root:not([data-theme=dark]) .front canvas{filter:var(--castle-light)}}
 :root[data-theme=light] .front canvas{filter:var(--castle-light)}
 .front{--castle-light:hue-rotate(-35deg) brightness(1.55) saturate(.8) contrast(.9)}
-.front .mode{display:grid;place-items:center;width:36px;padding:0;background:none;color:var(--muted);cursor:pointer}
+.front .mode{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--line);border-radius:8px;background:none;color:var(--text,inherit);font-size:20px;line-height:1;cursor:pointer}
 .front .mode::before{content:'\u25D1'}
 :root[data-theme=light] .mode::before{content:'\u2600'}
 :root[data-theme=dark] .mode::before{content:'\u263E'}
