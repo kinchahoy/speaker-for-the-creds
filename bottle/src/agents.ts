@@ -240,6 +240,7 @@ export class Agents {
   #requests: Snapshot["requests"] = [];
   readonly #identities: ReturnType<typeof identityStore>;
   #ready = new Set<string>();
+  #grants: Grant[] = [];
   readonly speaker: ReturnType<typeof speakerClient>;
   readonly config: Config;
   catalog: Catalog;
@@ -389,6 +390,9 @@ export class Agents {
           ),
         );
     if (input.standing && !reused) this.#identities.set(template.id, { speakerAgentId: speakerAgent.id, agentToken: speakerAgent.agentToken });
+    // A reused identity may already hold ext/mcp grants: start Pi with them so the first snapshot changes nothing.
+    const held = this.#mine(this.#grants, { speakerAgentId: speakerAgent.id, live });
+    const loadout = this.#desired({ grants: held, launchExt });
     let guest: Guest;
     try {
       // Speaker's proxy certificate, fetched once for the guest's trust store.
@@ -407,8 +411,8 @@ export class Agents {
           attended,
           folders: folders.map((folder) => folder.mount),
         },
-        [],
-        launchExt,
+        loadout.mcp,
+        loadout.ext,
       );
       guest = await this.#boot(
         this.config,
@@ -462,9 +466,9 @@ export class Agents {
       guestConfigDir,
       timers: new Set(),
       jobs: {},
-      grants: [],
-      mcpRunning: [],
-      extRunning: launchExt,
+      grants: held,
+      mcpRunning: loadout.mcp,
+      extRunning: loadout.ext,
       launchExt,
       changeId: 0,
       live,
@@ -539,17 +543,23 @@ export class Agents {
     return checks[kind]();
   };
 
+  /** The grants in a snapshot that belong to this agent and that bottle supports. */
+  #mine(grants: Grant[], agent: Pick<Agent, "speakerAgentId" | "live">) {
+    return grants.filter((grant) => {
+      if (grant.agentId !== agent.speakerAgentId || grant.grant.resource === "schedule") return false;
+      const supported = this.#supported(grant);
+      if (!supported) note(agent.live, `skipped unsupported grant ${grant.id}: ${grant.item}`);
+      return supported;
+    });
+  }
+
   /** Replaces every agent's grants with a speaker snapshot, then reports what is in effect. */
   #onSnapshot({ grants, requests, ready }: Snapshot) {
     this.#requests = requests;
     this.#ready = new Set(ready);
+    this.#grants = grants;
     for (const agent of this.byId.values()) {
-      const mine = grants.filter((grant) => {
-        if (grant.agentId !== agent.speakerAgentId || grant.grant.resource === "schedule") return false;
-        const supported = this.#supported(grant);
-        if (!supported) note(agent.live, `skipped unsupported grant ${grant.id}: ${grant.item}`);
-        return supported;
-      });
+      const mine = this.#mine(grants, agent);
       const key = (set: Grant[]) => JSON.stringify(set.map((grant) => grant.id).sort());
       if (key(mine) !== key(agent.grants)) {
         appendFileSync(`${agent.outputDir}/_control/grants.jsonl`, `${JSON.stringify({ at: new Date().toISOString(), grants: mine })}\n`);
@@ -625,7 +635,7 @@ export class Agents {
 
   #granted = (grants: Grant[], kind: GrantKind) => grants.filter((grant) => grantKind(grant) === kind);
   /** The host-side policy derived from one validated speaker snapshot. */
-  #desired(agent: Agent) {
+  #desired(agent: Pick<Agent, "grants" | "launchExt">) {
     const grants = unexpired(agent.grants);
     const ofKind = (kind: GrantKind) => this.#granted(grants, kind);
     const mcp = ofKind("mcp").map(grantParamId);
