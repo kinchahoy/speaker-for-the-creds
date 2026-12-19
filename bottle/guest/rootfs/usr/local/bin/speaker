@@ -2,7 +2,7 @@
 # speaker [--all] [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]: calls a speaker service. The door adds the credential.
 # Flags may come anywhere in the line. -d / --data-binary <body> is the same as the body argument; -H 'Content-Type: ...' replaces the JSON default.
 # The path is written as it is (spaces, brackets, any characters); this encodes it. A body is sent as JSON unless a -H sets Content-Type.
-# Output is cut at $SPEAKER_MAX bytes (default 6000; 0, --all or a redirect to a file: no cut). A failure is one line saying what happened.
+# Output is cut at $SPEAKER_MAX bytes (default 6000; 0, --all or a redirect to a file: no cut). A cut response is saved whole to /tmp/speaker-*.txt. A failure is one line saying what happened.
 usage() {
   echo "usage: speaker [--all] [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]" >&2
   echo "example: speaker -H 'Content-Type: text/markdown' PUT notes/a.md @a.md" >&2
@@ -43,8 +43,9 @@ header() { sed -n "s/^$1: *//Ip" "$tmp/h" | tr -d '\r' | tail -n 1; }
 note=$(header speaker-note); size=$(($(wc -c <"$tmp/b")))
 case $code in
   2*) if [ "$max" -gt 0 ] && [ "$size" -gt "$max" ]; then
+        full=$(mktemp /tmp/speaker-XXXXXX.txt); cp "$tmp/b" "$full"
         head -c "$max" "$tmp/b"; echo
-        echo "[cut: $((size - max)) of $size bytes not shown; speaker --all shows everything]"
+        echo "[cut: $((size - max)) of $size bytes not shown; full response in $full (read or grep it)]"
         [ -z "$note" ] || echo "Note: $note"
       else cat "$tmp/b"; fi
     exit 0 ;;
