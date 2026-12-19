@@ -42,7 +42,7 @@ const REPORTED = "/work/.speaker/last-change-id";
 const APPLY_POLL_MS = 2_000;
 const APPLY_MAX_MS = 120_000;
 /** Bash output longer than this keeps its first and last half; the whole text goes to a file the agent can read or grep. */
-const CUT_BYTES = 6000;
+const CUT_BYTES = 16000;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 class SpeakerError extends Error {
@@ -114,7 +114,7 @@ export default async function (pi: ExtensionAPI) {
     const kept = Buffer.byteLength(head) + Buffer.byteLength(tail);
     let path = event.details?.fullOutputPath;
     if (!path) writeFileSync((path = `${tmpdir()}/bash-${event.toolCallId}.txt`), whole);
-    const marker = `[cut: ${whole.length - kept} of ${whole.length} bytes not shown; full output in ${path} (read or grep it)]`;
+    const marker = `[cut: the middle ${whole.length - kept} of ${whole.length} bytes is NOT shown. Read the full output in ${path} (read or grep it) before concluding anything from it.]`;
     return { content: [{ ...part, text: `${head}${marker}\n${tail}` }] };
   });
   pi.on("agent_start", () => {
