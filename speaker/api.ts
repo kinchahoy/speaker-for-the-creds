@@ -34,6 +34,7 @@ import { consumeHttpGrant, hopAndOverrideHeaders, httpRefusal, PolicyBodyError, 
 import type { MatchResult } from './kinds/http.ts'
 import type { CompiledResource, GrantInput, GrantSpec, ResolvedAuth } from './kinds/types.ts'
 import { say } from './messages.ts'
+import { notesForDirect } from './notes-curl.ts'
 import { frontPage } from './ui.ts'
 
 export type SpeakerApi = ReturnType<typeof agentApi>
@@ -683,7 +684,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
         if (cfg.notes)
           upstream.headers.set(
             'speaker-note',
-            cfg.notes
+            (agent?.host ? cfg.notes : withAddress(c, notesForDirect(cfg.notes)))
               .replace(/\s+/g, ' ')
               .replace(/[^\x20-\x7e]/g, '?')
               .trim()

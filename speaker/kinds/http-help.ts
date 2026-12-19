@@ -1,6 +1,7 @@
 import type { Hono } from 'hono'
 import type { Env } from '../core.ts'
 import { say } from '../messages.ts'
+import { notesForDirect } from '../notes-curl.ts'
 import type { AgentRouteContext } from './agent-routes.ts'
 
 export function registerHttpHelpRoutes(app: Hono<Env>, { core, agentCaller, withAddress, invalid }: AgentRouteContext) {
@@ -11,7 +12,7 @@ export function registerHttpHelpRoutes(app: Hono<Env>, { core, agentCaller, with
     const cfg = core.compiled.get(name)?.http?.config
     if (!raw || (!cfg && typeof raw.notes !== 'string')) throw invalid(say('unknown_service'), undefined, 404)
     const direct = !agent.host
-    const notes = typeof raw.notes === 'string' ? raw.notes.trim() : undefined
+    const notes = typeof raw.notes === 'string' ? (direct ? notesForDirect(raw.notes) : raw.notes).trim() : undefined
     if (!cfg) {
       return c.text(
         `${say('service_help', {
