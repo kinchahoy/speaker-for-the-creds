@@ -7,6 +7,7 @@ import { once } from 'node:events'
 import { userInfo } from 'node:os'
 import type { Context, Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
+import { newSshKey } from './sshkey.ts'
 import ssh2, { type Client, type Connection, type Server, type ServerChannel, type SFTPWrapper } from 'ssh2'
 import { type ParseEntry, parse, quote } from 'shell-quote'
 import { z } from 'zod'
@@ -494,7 +495,7 @@ export function createJump(env: Env) {
   // --- Start/stop jump server in line with grants ---
   async function startJump() {
     if (jump.state === 'on') return
-    const hostKeys = utils.generateKeyPairSync('ed25519')
+    const hostKeys = newSshKey()
     const hostKey = hostKeys.public.trim().split(/\s+/).slice(0, 2).join(' ')
     const server = new SshServer({ hostKeys: [hostKeys.private], keepaliveInterval: 30_000 }, onConnection)
     const listening = once(server, 'listening')
