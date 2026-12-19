@@ -15,11 +15,13 @@ Write `notes` for one resource. The reader is a small model that will copy the l
    - **How it is called.** `baseUrl`: `speaker <id>/<path>`. `hosts` + `env` and no `baseUrl`: the service's own CLI with the token variable. `mcp`: tool calls.
 2. The service's API: the given URL, else its published OpenAPI or docs. Take only method, path, required headers, required body fields and the response shape of the calls picked in step 2.
 3. `bottle/prompts.md` (parts `briefing`, `granted-*`) and `service_help` in `speaker/messages.md`: what the agent is already told. Do not repeat it.
-4. Read-only probes are allowed when the owner is in the session: run each read line once through speaker to confirm it. Never run a write line.
+4. Read-only probes are allowed when the owner is in the session: run each read line once through speaker to confirm it, including the bare `speaker <id>/` when `baseUrl` ends in a folder (does it list it?). Never run a write line. Without probes, say which lines are unverified in the report.
 
 ## 2. Pick the calls
 
 List what an agent holding this resource is for (the title, the old notes and the grant scope say). Keep the 2 to 5 calls that cover it. Leave the rest of the API out; one closing pointer to a spec is enough when the service serves one.
+
+Several resources over one service (a whole vault plus folder-scoped ones): each note stands alone with its own lines to copy, since an agent may hold only one of them. Keep the shared lines word for word the same across them, and end the narrow ones with one sentence naming the wider resource.
 
 ## 3. Write
 
@@ -49,7 +51,7 @@ Plain text, no heading, ASCII only, in this order:
 
 ## 5. Check
 
-- Size: budget 400 to 600 bytes, cap 800 (`printf %s "$notes" | wc -c`). First sentence 160 characters or less.
+- Size: budget 400 to 600 bytes, cap 800 (`printf %s "$notes" | wc -c`). First sentence 160 characters or less. Over 600 with every call needed is fine; over 800, drop the least used call (it can be asked about) rather than shorten the lines.
 - Read only the notes plus the briefing, as a model that knows nothing about this service. For the main task, is there one line to copy with only `<placeholders>` to fill? Would the first try send the right method, header and body? If not, fix the line, do not add explanation.
 - Every path, header and field is from the spec or a probe. Mark anything that is not with `(unverified)` in the report, not in the notes.
 
