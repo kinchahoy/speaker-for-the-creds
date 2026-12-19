@@ -1,32 +1,43 @@
 #!/bin/sh
 # speaker [--all] [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]: calls a speaker service. The door adds the credential.
+# Flags may come anywhere in the line. -d / --data-binary <body> is the same as the body argument; -H 'Content-Type: ...' replaces the JSON default.
 # The path is written as it is (spaces, brackets, any characters); this encodes it. A body is sent as JSON unless a -H sets Content-Type.
 # Output is cut at $SPEAKER_MAX bytes (default 6000; 0, --all or a redirect to a file: no cut). A failure is one line saying what happened.
-msg="usage: speaker [--all] [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]"
-usage() { echo "$msg" >&2; exit 2; }
+usage() {
+  echo "usage: speaker [--all] [-H 'Name: value']... [METHOD] <service>/<path> [body | @file]" >&2
+  echo "example: speaker -H 'Content-Type: text/markdown' PUT notes/a.md @a.md" >&2
+  echo "example: speaker --all GET notes/a.md > a.md" >&2
+  exit 2
+}
 max=${SPEAKER_MAX:-6000}
 # Saved to a file (speaker GET a.md > a.md) it is never cut, so an edit-and-PUT cannot write back a cut copy.
 [ -f /dev/stdout ] && max=0
-headers=0
-while :; do
-  case ${1-} in
-    -h | --help) echo "$msg"; exit 0 ;;
-    --all) max=0; shift ;;
-    -H) [ $# -ge 2 ] || usage; header=$2; shift 2; set -- "$@" -H "$header"; headers=$((headers + 2)) ;;
-    *) break ;;
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+: >"$tmp/req"
+n=$#
+while [ "$n" -gt 0 ]; do
+  arg=$1; shift; n=$((n - 1))
+  case $arg in
+    -h | --help) usage ;;
+    --all) max=0 ;;
+    -H | -d | --data-binary)
+      [ "$n" -gt 0 ] || usage
+      if [ "$arg" = -H ]; then printf '%s\n' "$1" >>"$tmp/req"; else [ -z "${body+set}" ] || usage; body=$1; fi
+      shift; n=$((n - 1)) ;;
+    -?*) echo "speaker: unknown flag $arg" >&2; usage ;;
+    *) set -- "$@" "$arg" ;;
   esac
 done
 case ${1-} in GET | POST | PUT | PATCH | DELETE) method=$1; shift ;; *) method=GET ;; esac
-[ $# -gt "$headers" ] || usage
+[ $# -ge 1 ] || usage
 path=$(printf %s "${1#/}" | jq -sRr '[explode[] | [.] | implode | if test("^[A-Za-z0-9._~!$&()*+,;=:@/?%-]$") then . else @uri end] | join("")'); shift
-[ $# -gt "$headers" ] && { body=$1; shift; }
-[ $# -eq "$headers" ] || usage
+[ $# -eq 0 ] || { [ $# -eq 1 ] && [ -z "${body+set}" ] || usage; body=$1; }
+set -- -H "@$tmp/req"
 set -- "$@" -X "$method"
 if [ -n "${body+set}" ]; then
-  printf '%s\n' "$@" | grep -qi '^content-type:' || set -- "$@" -H 'content-type: application/json'
+  grep -qi '^content-type:' "$tmp/req" || set -- "$@" -H 'content-type: application/json'
   set -- "$@" --data-binary "$body"
 fi
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 code=$(curl -gsS -m 120 -D "$tmp/h" -o "$tmp/b" -w '%{http_code}' "$@" "$SPEAKER_URL/$path" 2>"$tmp/e") || { echo "speaker could not complete the call: $(cat "$tmp/e")"; exit 1; }
 header() { sed -n "s/^$1: *//Ip" "$tmp/h" | tr -d '\r' | tail -n 1; }
 note=$(header speaker-note); size=$(($(wc -c <"$tmp/b")))
