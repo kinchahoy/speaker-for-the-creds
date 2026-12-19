@@ -291,6 +291,9 @@ importers:
       cronstrue:
         specifier: ^3.70.0
         version: 3.70.0
+      highlight.js:
+        specifier: ^11.13.0
+        version: 11.13.0
       hono:
         specifier: 'catalog:'
         version: 5.0.3
@@ -318,6 +321,9 @@ importers:
       marked:
         specifier: ^18.4.1
         version: 18.4.1
+      marked-highlight:
+        specifier: ^2.2.4
+        version: 2.2.4(marked@18.4.1)
       reflect-metadata:
         specifier: latest
         version: 0.2.2
@@ -326,7 +332,7 @@ importers:
         version: 1.12.0
       ssh2:
         specifier: latest
-        version: 1.17.0
+        version: 2.0.0
       web-push:
         specifier: latest
         version: 4.0.0
@@ -335,7 +341,7 @@ importers:
         version: 8.0.0
       ws:
         specifier: latest
-        version: 8.23.3
+        version: 8.23.4
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -1114,6 +1120,10 @@ packages:
   fast-wrap-ansi@0.2.4:
     resolution: {integrity: sha512-JOeD2reFcbgF7Qz7OXH6wZ+BQUGGJYvMBjYl6wGJHhAe2sLahOawXXMYdoV37pGZnjp/RY5d5XFijOgO20CWMw==}
 
+  highlight.js@11.13.0:
+    resolution: {integrity: sha512-eyn4tCkC3kKevzvqd8cCxa2q32BRvWj9unB3+4X+2O1JYYuet+bOcKi5eSmnj/T4efffovvinVoYZa0qO/PgQw==}
+    engines: {node: '>=20.0.0'}
+
   hono-rate-limiter@0.5.4:
     resolution: {integrity: sha512-P3/cscAmz1hA+MuM+Hn9gP/EyO2zWv2aXIFkVYuLZkPzrPa4oaWdVCS94vyDlsNBgeMnE/Hr2+LznIKQxrF0ng==}
     peerDependencies:
@@ -1173,6 +1183,11 @@ packages:
 
   lucide-static@1.94.0:
     resolution: {integrity: sha512-g/BZwgqPboPZwtf7CUJgHCK//zBBzVB4xbFRSBEgY6vad5fFY+YkgIWvRtsxQHnW8QM1WlAkrL/wD48xk8QmuQ==}
+
+  marked-highlight@2.2.4:
+    resolution: {integrity: sha512-PZxisNMJDduSjc0q6uvjsnqqHCXc9s0eyzxDO9sB1eNGJnd/H1/Fu+z6g/liC1dfJdFW4SftMwMlLvsBhUPrqQ==}
+    peerDependencies:
+      marked: '>=4 <19'
 
   marked@18.4.1:
     resolution: {integrity: sha512-t0LCLuEv9HH38OZDnLhwUQZ/bwCeg0tK8eY3ssZHKEtiYW0nS5CKWqwETSt/pP6OC46Zwa26S1m5bwbjKTJgPA==}
@@ -1284,9 +1299,9 @@ packages:
     resolution: {integrity: sha512-2H/uQ7+SNP0hK16RorTak0mWrFoqo4AnAVGSUl2dT07obgWdWt9grml+VDl1LklgUOPWM4Abo0u86Cvp8vFjYw==}
     engines: {node: '>= 10.0.0', npm: '>= 3.0.0'}
 
-  ssh2@1.17.0:
-    resolution: {integrity: sha512-wPldCk3asibAjQ/kziWQQt1Wh3PgDFpC0XpwclzKcdT1vql6KeYxf5LIt4nlFkUeR8WuphYMKqUA56X4rjbfgQ==}
-    engines: {node: '>=10.16.0'}
+  ssh2@2.0.0:
+    resolution: {integrity: sha512-Ha+KaFFB3eUkue711s80yOd+7dBmnQQQnkXIpoStT/Fa74IfQlhUV4HLT8Xf8wXVhjYnzGDSLSzpjlIpLlVRiQ==}
+    engines: {node: '>=16.0.0'}
 
   tinypool@2.2.0:
     resolution: {integrity: sha512-jBrmx4lYmaC9k/mgPbylxs7kBUxHtD8256up+HjLaDFfXScKJQyil+SWXSvhAtT7XHo+yTVlpB81PGmHP8oLSQ==}
@@ -1334,8 +1349,8 @@ packages:
     resolution: {integrity: sha512-dYwyZredl67GyLLIHJnRM3h2PcOmN5SkcgC7eM5DPDEOEl6dLFqVrMg3F1Ea32usj4VSVZtd2H4MtKTNOf6nPg==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
 
-  ws@8.23.3:
-    resolution: {integrity: sha512-ezVYJPCegmCKBHT601xMRCmEkPIfkpOPwDjbAtrqG2JTYl5BlJgC5EUDoHRCq81oSMoqA0Tr0S4pns1xtL+PSg==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -1875,6 +1890,8 @@ snapshots:
     dependencies:
       fast-string-width: 3.0.2
 
+  highlight.js@11.13.0: {}
+
   hono-rate-limiter@0.5.4(hono@5.0.3):
     dependencies:
       hono: 5.0.3
@@ -1926,6 +1943,10 @@ snapshots:
       commander: 10.0.1
 
   lucide-static@1.94.0: {}
+
+  marked-highlight@2.2.4(marked@18.4.1):
+    dependencies:
+      marked: 18.4.1
 
   marked@18.4.1: {}
 
@@ -2039,7 +2060,7 @@ snapshots:
       ip-address: 10.7.7
       smart-buffer: 4.2.0
 
-  ssh2@1.17.0:
+  ssh2@2.0.0:
     dependencies:
       asn1: 0.2.6
       bcrypt-pbkdf: 1.0.2
@@ -2107,7 +2128,7 @@ snapshots:
     dependencies:
       signal-exit: 4.1.0
 
-  ws@8.23.3: {}
+  ws@8.23.4: {}
 
   yaml@2.9.1: {}
 

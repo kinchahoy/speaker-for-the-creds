@@ -4,12 +4,26 @@
 import { readFileSync } from 'node:fs'
 import { castle } from './castle.ts'
 import { html, raw } from 'hono/html'
-import { marked } from 'marked'
+import hljs from 'highlight.js/lib/core'
+import bash from 'highlight.js/lib/languages/bash'
+import json from 'highlight.js/lib/languages/json'
+import { Marked } from 'marked'
+import { markedHighlight } from 'marked-highlight'
 import { type Group, type LogEntry, plural, type View } from './core.ts'
 import { formatScopeLabel, singletonParam } from './grants.ts'
 import type { CompiledResource, GrantSpec, ResourceKind, SetupAction, Tier } from './kinds/types.ts'
 import { brokerMissing, lifetimes } from './browser.ts'
 import type { SshSetup } from './jump.ts'
+
+hljs.registerLanguage('bash', bash)
+hljs.registerLanguage('json', json)
+const marked = new Marked(
+  markedHighlight({
+    emptyLangClass: 'hljs',
+    highlight: (code, lang) =>
+      (lang === 'json' ? hljs.highlight(code, { language: 'json' }) : hljs.highlight(code, { language: 'bash' })).value,
+  }),
+)
 
 type Html = ReturnType<typeof html>
 export type Setup = {
@@ -254,7 +268,8 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 .front-nav{display:flex;align-items:center;gap:12px}
 .front-nav>a:not(.btn){font-size:13px;color:var(--muted);text-decoration:none}
 .front-nav>a:not(.btn):hover{color:var(--accent)}
-.front canvas{display:block;width:100%;height:auto;image-rendering:pixelated;background:#060315}
+.front canvas{display:block;width:100%;height:auto;image-rendering:pixelated;background:#060315;border-radius:10px;border:1px solid var(--line);box-shadow:0 10px 40px -12px var(--accent)}
+@media (prefers-color-scheme:light){.front canvas{filter:hue-rotate(-35deg) brightness(1.55) saturate(.8) contrast(.9)}}
 .front button{border:0;min-height:36px;padding:0 8px;color:var(--accent);font-size:13px;font-weight:600}
 .agent-guide{border-block:1px solid var(--line);padding:6px 0}
 .agent-guide button{float:right}
@@ -268,6 +283,10 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 .doc pre{padding:12px 14px;background:var(--surface-2);border-radius:8px;white-space:pre-wrap;line-height:1.5}
 .doc pre:has(button)::before{content:'Shell';color:var(--muted);font:600 12px/36px system-ui}
 .doc pre code{display:block;clear:both}
+.hljs-comment{color:var(--muted);font-style:italic}
+.hljs-string,.hljs-attr{color:light-dark(#1b7a46,#7fdca8)}
+.hljs-built_in,.hljs-keyword,.hljs-literal{color:var(--accent)}
+.hljs-number,.hljs-variable,.hljs-meta{color:light-dark(#834600,#ffcf90)}
 .doc :not(pre)>code{color:color-mix(in srgb,var(--accent) 40%,var(--ink))}
 .doc>a,.doc summary{font-size:14px;color:var(--accent);line-height:36px}
 .doc summary{font-weight:550}
