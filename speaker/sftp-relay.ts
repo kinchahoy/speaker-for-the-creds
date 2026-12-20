@@ -88,6 +88,19 @@ export function handleSftpRelay(
   sftp.on('end', () => ((active.code ??= 0), targetClient?.end(), sftp.end()))
   sftp.on('close', () => (targetClient?.end(), closeSession(active)))
 
+  // A reply to a request whose agent already hung up (say, an unmount while the target is still answering) would throw
+  // "Not connected" from a callback and take speaker down; drop it instead.
+  for (const m of ['status', 'handle', 'data', 'name', 'attrs'] as const) {
+    const send = sftp[m].bind(sftp) as (...a: unknown[]) => boolean
+    sftp[m] = ((...a: unknown[]) => {
+      try {
+        return send(...a)
+      } catch (err) {
+        if ((err as Error).message !== 'Not connected') throw err
+        return false
+      }
+    }) as never
+  }
   const replyErr = (id: number, err: Error & { code?: number }) =>
     sftp.status(id, typeof err.code === 'number' ? err.code : STATUS_CODE.FAILURE, err.message)
   const refuse = (id: number, message: string, code: number = STATUS_CODE.PERMISSION_DENIED) => {
