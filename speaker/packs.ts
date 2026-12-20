@@ -20,6 +20,7 @@ type Pack = {
   title: string
   description: string
   plugins: string[]
+  pluginConfig?: Record<string, unknown>
   resources: Record<string, Record<string, unknown>>
 }
 export type PackFlags = { yes?: boolean; dir?: string; packs?: string; folder?: string }
@@ -74,7 +75,7 @@ export async function initPacks(flags: PackFlags) {
   const chosen = flags.packs
     ? flags.packs.split(',')
     : flags.yes
-      ? ['local-folder']
+      ? ['local-folder', 'openrouter']
       : answered(
           await p.multiselect({
             message: 'Packs to install (space selects, Enter confirms)',
@@ -83,7 +84,7 @@ export async function initPacks(flags: PackFlags) {
               label: pack.title,
               hint: pack.description.split('. ')[0],
             })),
-            initialValues: ['local-folder'],
+            initialValues: ['local-folder', 'openrouter'],
             required: false,
           }),
         )
@@ -105,7 +106,7 @@ export async function initPacks(flags: PackFlags) {
     const pack = packs[id]!
     if (id === 'local-folder') lines.push(`shared folder: ${await placeFolder(pack, flags, dir)}`)
     for (const [name, resource] of Object.entries(pack.resources)) speaker.resources[name] ??= resource
-    if (bottle) for (const plugin of pack.plugins) bottle.plugins[plugin] ??= {}
+    if (bottle) for (const plugin of pack.plugins) bottle.plugins[plugin] ??= pack.pluginConfig?.[plugin] ?? {}
     const from = join(packsDir, id, 'agents')
     for (const file of existsSync(from) ? readdirSync(from) : []) {
       const to = join(agentsDir, file)
@@ -123,5 +124,9 @@ export async function initPacks(flags: PackFlags) {
   )
   if (chosen.includes('local-folder'))
     p.log.info('Restart speaker (mise run speaker:up) to start the folder server inside its container.')
+  if (chosen.includes('openrouter'))
+    p.log.info(
+      'Paste your OpenRouter API key into the openrouter resource in /admin Setup, then launch with -m deepseek or -m kimi.',
+    )
   p.outro('Packs are installed. Edit any of these files; speaker reloads its config within 2 seconds.')
 }

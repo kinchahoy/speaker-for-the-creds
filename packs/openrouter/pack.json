@@ -1,0 +1,38 @@
+{
+  "title": "OpenRouter",
+  "description": "Hosted models through OpenRouter, so a newcomer needs no local model server. Adds the `openrouter` resource (the owner pastes the API key in /admin Setup) and the `hosted-models` plugin with a cheap model, `deepseek`, and a stronger one, `kimi`.",
+  "plugins": ["hosted-models"],
+  "pluginConfig": {
+    "hosted-models": {
+      "providers": [
+        {
+          "id": "openrouter",
+          "service": "openrouter",
+          "models": [
+            {
+              "id": "moonshotai/kimi-k2",
+              "label": "Kimi K2",
+              "alias": "kimi"
+            },
+            {
+              "id": "deepseek/deepseek-v4.1-flash-1017",
+              "label": "DeepSeek V4.1 Flash",
+              "alias": "deepseek"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "resources": {
+    "openrouter": {
+      "kind": "http",
+      "title": "OpenRouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "auth": {
+        "type": "bearer"
+      },
+      "notes": "# OpenRouter\n\nOpenAI-compatible model API under `/openrouter/` (or via `with-proxy` with `OPENROUTER_API_KEY`).\n\n- `GET /openrouter/models` lists models (needs `openrouter.read`).\n- `POST /openrouter/chat/completions` with `{\"model\":\"<id>\",\"messages\":[...]}` runs a model and spends credit (needs `openrouter.write`).\n"
+    }
+  }
+}

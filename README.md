@@ -121,7 +121,7 @@ mise run bottle register       # prints a link: approve this machine in /admin
 **5. Packs.** Install the starter pack, which gives agents one folder of yours and adds the `sealed`, `builder` and `trusted` agent files (more in [Plugins and packs](#plugins-and-packs)):
 
 ```sh
-mise run init packs            # asks which packs; local-folder is preselected
+mise run init packs            # asks which packs; local-folder and openrouter are preselected
 ```
 
 **6. A first agent.**
@@ -169,6 +169,7 @@ A **plugin** is code that adds an ability. There are three kinds: Pi extensions 
 | `home-assistant` | Home Assistant to-do lists and the `homeassistant` API, and a `life` agent that checks in every three hours. |
 | `obsidian` | An Obsidian vault over the Local REST API. |
 | `morning-brief` | A weekday-morning digest agent (`brief`). |
+| `openrouter` | `✧` Hosted models through OpenRouter (`-m deepseek` cheap, `-m kimi` strong), so no local model server is needed; the key goes in /admin Setup. Preselected with `local-folder`. |
 
 `✧` **The shared folder (`local-shared-folder`).** The `local-folder` pack turns on a service plugin: speaker's container runs a stock OpenSSH server that listens only inside the container (127.0.0.1:2022), offers SFTP and nothing else, and is locked into one folder, `~/speaker/shared` by default. The server has no shell and no forwarding, and accepts only speaker's own key. Agents reach the folder only after the owner approves a `shared-folder.read` or `.write` request. To share a different folder, set `SHARED_FOLDER=/path` in the install folder's `.env` and run `mise run speaker:up` again. The plugin is on while `COMPOSE_FILE` in that `.env` lists `../plugins/local-shared-folder/compose.yaml` (`mise run init packs` adds it); remove that line and nothing of it runs or is mounted.
 
