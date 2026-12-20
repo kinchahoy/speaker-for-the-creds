@@ -18,6 +18,8 @@ export type Vault = {
   // Web Push VAPID keypair and device subscriptions for /admin PWA notifications.
   vapid?: { publicKey: string; privateKey: string }
   pushSubscriptions?: PushSubscriptionRecord[]
+  // What Herdr may remember (Setup): a long-lived view token, and at 'decide' also a decide token. Only hashes are kept.
+  herdr?: { level: 'view' | 'decide'; view?: string; decide?: string }
 }
 export type Store = {
   vault: Vault

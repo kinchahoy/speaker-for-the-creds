@@ -607,3 +607,42 @@ test('host self-request: an approved host asks for an http resource for itself a
   assert.equal(f.seen.at(-1)?.headers.authorization, `Bearer ${KEY}`)
   assert.ok((await f.audit()).some((e) => e.event === 'proxy' && e.host && !e.agent))
 })
+
+test('Herdr remembered tokens: view-only at "view", decide at "decide", revoked when lowered, kept across a restart', async (t) => {
+  const f = await start(t)
+  const signIn = async (remember = true) =>
+    (await (await f.call('/admin/api/signin', f.json({ password: ownerPassword, remember }))).json()) as Record<
+      string,
+      string
+    >
+  const get = async (token: string, path: string) =>
+    (await f.call(`/admin/api${path}`, { headers: { authorization: `Bearer ${token}` } })).status
+  const post = async (token: string, path: string) =>
+    (await f.call(`/admin/api${path}`, f.json({}, { authorization: `Bearer ${token}` }))).status
+
+  assert.equal((await signIn()).viewToken, undefined, 'off: only the 12-hour token')
+
+  assert.equal((await f.form('/herdr', { level: 'view' })).status, 303)
+  const seeing = await signIn()
+  assert.equal(seeing.level, 'view')
+  assert.equal(await get(seeing.viewToken, '/pending'), 200)
+  assert.equal(await post(seeing.viewToken, '/requests/none/deny'), 403)
+  assert.equal(await get(seeing.viewToken, '/nothing'), 403)
+
+  assert.equal((await f.form('/herdr', { level: 'decide' })).status, 303)
+  const deciding = await signIn()
+  assert.notEqual(await post(deciding.token, '/requests/none/deny'), 401)
+  assert.notEqual(await post(deciding.token, '/requests/none/deny'), 403)
+  assert.equal(await get(deciding.viewToken, '/pending'), 200)
+
+  const restart = await start(t, { dir: f.dir })
+  await restart.signIn()
+  const again = await restart.call('/admin/api/pending', { headers: { authorization: `Bearer ${deciding.token}` } })
+  assert.equal(again.status, 200, 'tokens survive a restart')
+
+  assert.equal((await f.form('/herdr', { level: 'view' })).status, 303)
+  assert.equal(await get(deciding.token, '/pending'), 401, 'lowering revokes the decide token')
+  assert.equal(await get(deciding.viewToken, '/pending'), 200)
+  assert.equal((await f.form('/herdr', { level: 'off' })).status, 303)
+  assert.equal(await get(deciding.viewToken, '/pending'), 401, 'off revokes the view token')
+})

@@ -16,6 +16,8 @@ import {
   idSchema,
   newPasswordSchema,
   type View,
+  hash,
+  same,
 } from './core.ts'
 import { formatScopeLabel } from './grants.ts'
 import { mountOAuthCallback } from './kinds/http-auth/oauth2.ts'
@@ -156,6 +158,7 @@ self.addEventListener('notificationclick', (e) => {
   // Owner API tokens share the session map and lifetime, but are only ever accepted as a bearer token, never as the
   // cookie (and a cookie's id is never accepted as a bearer token).
   const apiTokens = new Set<string>()
+  const herdrSaved = () => (core.vault.state === 'unlocked' ? core.vault.store.vault.herdr : undefined)
   const signedIn = (c: Context) => {
     const id = getCookie(c, sessionCookie)
     return current(id) && !apiTokens.has(id as string)
@@ -228,19 +231,47 @@ self.addEventListener('notificationclick', (e) => {
   })
   // The owner API (the Herdr mod): the same sign-in, then bearer tokens only. The cookie is never accepted here, so a
   // browser page cannot ride the owner's session into it.
-  const apiError = (c: Context, status: 401 | 404 | 409, message: string) =>
-    agentError(c, status, status === 401 ? 'denied' : status === 404 ? 'not_found' : 'conflict', message)
+  const apiError = (c: Context, status: 401 | 403 | 404 | 409, message: string) =>
+    agentError(
+      c,
+      status,
+      status === 401 || status === 403 ? 'denied' : status === 404 ? 'not_found' : 'conflict',
+      message,
+    )
   admin.post('/api/signin', signInLimit, async (c) => {
     if (core.vault.state === 'unset') return apiError(c, 409, 'Set the owner password at /admin first')
-    const { password } = passwordBody.parse(await c.req.json())
+    const { password, remember } = passwordBody.extend({ remember: z.boolean().optional() }).parse(await c.req.json())
     if (!(await signIn(c, password))) return apiError(c, 401, 'Wrong password')
-    const token = newSession()
+    let token = newSession()
     apiTokens.add(token)
-    return c.json({ token, publicUrl: core.config.PUBLIC_URL })
+    const level = herdrSaved()
+    if (!remember || !level) return c.json({ token, publicUrl: core.config.PUBLIC_URL })
+    // Setup lets Herdr remember: long-lived tokens whose hashes are kept in the store. A new sign-in replaces the old ones.
+    const viewToken = core.rid() + core.rid()
+    level.view = hash(viewToken)
+    if (level.level === 'decide') {
+      token = core.rid() + core.rid()
+      level.decide = hash(token)
+    }
+    await core.unlocked().save()
+    core.audit('herdr_tokens_issued', { level: level.level, source: core.sourceOf(c) })
+    return c.json({ token, viewToken, level: level.level, publicUrl: core.config.PUBLIC_URL })
   })
+  // Remembered tokens: a view token reads only these three routes; a decide token does everything a session token does.
+  const viewRoutes = new Set(['/admin/api/events', '/admin/api/pending', '/admin/api/active'])
   admin.use('/api/*', async (c, next) => {
     const token = c.req.header('authorization')?.match(/^Bearer (\S+)$/)?.[1]
     if (current(token) && apiTokens.has(token as string)) return await next()
+    const saved = herdrSaved()
+    const digest = token && hash(token)
+    if (saved && digest) {
+      if (saved.decide && same(saved.decide, digest)) return await next()
+      if (saved.view && same(saved.view, digest)) {
+        if (c.req.method === 'GET' && viewRoutes.has(c.req.path)) return await next()
+        core.audit('herdr_view_token_refused', { path: c.req.path, source: core.sourceOf(c) })
+        return apiError(c, 403, 'The view token cannot do this; sign in with the password')
+      }
+    }
     return apiError(c, 401, 'Sign in with POST /admin/api/signin and send Authorization: Bearer <token>')
   })
   const events = (c: Context) =>
@@ -417,6 +448,7 @@ self.addEventListener('notificationclick', (e) => {
       brokerReady: core.browser.ready,
       push: core.ownerConfig.features.push,
       autoUnlock: core.config.UNLOCK_KEY_FILE,
+      herdr: (herdrSaved()?.level ?? 'off') as 'off' | 'view' | 'decide',
       hosts: core.view().hosts.filter((h) => h.grant),
       connected: core.hostLink.online(),
       error: c.req.query('error'),
@@ -485,6 +517,35 @@ self.addEventListener('notificationclick', (e) => {
     if (!until) return c.redirect('/admin/setup#setup-resources', 303)
     return c.html(browserPage(c.get('secureHeadersNonce'), site, until))
   })
+  const herdrRevoke = (why: string) => {
+    const saved = herdrSaved()
+    if (saved) {
+      delete saved.view
+      delete saved.decide
+    }
+    core.audit('herdr_tokens_revoked', { why })
+  }
+  admin.post(
+    '/herdr',
+    save('setup-password', async (c) => {
+      const { level } = z.object({ level: z.enum(['off', 'view', 'decide']) }).parse(await fields(c))
+      const store = core.unlocked()
+      const before = store.vault.herdr?.level
+      if (level === 'off') delete store.vault.herdr
+      else store.vault.herdr = { ...store.vault.herdr, level }
+      if (level !== 'decide') delete store.vault.herdr?.decide
+      if (level === 'off') core.audit('herdr_tokens_revoked', { why: 'turned off' })
+      else if (before === 'decide' && level === 'view') core.audit('herdr_tokens_revoked', { why: 'lowered to view' })
+      await store.save()
+    }),
+  )
+  admin.post(
+    '/herdr/signout',
+    save('setup-password', async () => {
+      herdrRevoke('signed out in Setup')
+      await core.unlocked().save()
+    }),
+  )
   admin.post(
     '/password',
     save('setup-password', async (c) => {
@@ -498,6 +559,7 @@ self.addEventListener('notificationclick', (e) => {
         if (error instanceof WrongPassword) throw new HTTPException(400, { message: 'The current password is wrong' })
         throw error
       }
+      herdrRevoke('password changed')
       await core.unlocked().setPassword(next.password)
       core.audit('owner_password_changed')
       // Every browser and owner-API session ends, this one included: sign in again with the new password.

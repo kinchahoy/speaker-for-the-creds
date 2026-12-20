@@ -38,6 +38,7 @@ export type Setup = {
   brokerReady: boolean
   push: boolean
   autoUnlock?: string
+  herdr?: 'off' | 'view' | 'decide'
   hosts: View['hosts']
   connected: Set<string>
   error?: string
@@ -1151,6 +1152,7 @@ export function setup({
   resources,
   push,
   autoUnlock,
+  herdr,
   compiled,
   kinds: kindMap,
   presets,
@@ -1335,6 +1337,12 @@ export function setup({
       <p class="intro">Configure admin controls</p>
       <details class="card"><summary class="summary"><b>Password</b></summary><div class="card-body"><form method="post" action="/admin/password"><div class="grid">${password('current', 'Current password', 'current-password')}${password('password', 'New password', 'new-password')}</div>${password('confirm', 'Repeat new password', 'new-password')}<div class="actions"><button class="primary">Update password</button></div></form></div></details>
       <p class="hint"><small>Unlocks itself: ${autoUnlock ? `on (key at ${autoUnlock})` : 'off'}</small></p>
+      <details class="card"><summary class="summary"><b>Herdr remembers its sign-in</b></summary><div class="card-body"><form method="post" action="/admin/herdr">
+        <label><input type="radio" name="level" value="off" ${herdr === 'off' ? 'checked' : ''}> Off: Herdr asks for the password every 12 hours.</label>
+        <label><input type="radio" name="level" value="view" ${herdr === 'view' ? 'checked' : ''}> Herdr can always see requests. A view token is kept in ~/.config/herdr-app/ (on a Mac or Windows PC, in the Keychain or DPAPI file); it cannot approve or deny.</label>
+        <label><input type="radio" name="level" value="decide" ${herdr === 'decide' ? 'checked' : ''}> Herdr can see and decide. On a Mac the decide token is kept in your login Keychain (entry speaker-herdr), on Windows in a file only your user can read (DPAPI), and on Linux Herdr keeps only a view token in ~/.config/herdr-app/ and asks for the password to decide. Any program running as you on a Mac or Windows machine that can reach that store could approve requests.</label>
+        <div class="actions"><button class="primary">Save</button></div></form>
+        ${herdr !== 'off' ? html`<form method="post" action="/admin/herdr/signout"><div class="actions"><button>Sign Herdr out</button><small>Invalidates the saved tokens; the next Herdr sign-in issues new ones.</small></div></form>` : ''}</div></details>
       ${push ? html`<div class="card device"><b>Approval alerts</b><button type="button" data-push-toggle aria-pressed="false">Turn on</button><button type="button" data-push-test hidden>Send test</button><small id="push-status"></small></div>` : ''}
     </section>
   </div>`
