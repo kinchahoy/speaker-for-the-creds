@@ -109,8 +109,7 @@ p.warn,.host-warn{padding:9px 13px;border-radius:8px;background:var(--danger-bg)
 /* Agents: queue */
 #queue{display:grid;gap:10px;margin:14px 0}
 #queue section{background:var(--surface);border:1px solid var(--strong);border-radius:12px;padding:14px 16px;scroll-margin-top:64px;overflow-wrap:anywhere}
-#queue section.old{opacity:.55;filter:grayscale(1)}
-#queue section.old:hover,#queue section.old:focus-within{opacity:1;filter:none}
+#queue section.old{background:var(--surface-2);border-color:var(--line)}
 #queue section>form{display:grid;grid-template-columns:34% minmax(0,1fr);column-gap:3%}
 #queue .intro{grid-row:1/3;padding-right:6%;border-right:1px solid var(--line);position:relative}
 #queue .intro:before{content:'Access request';display:block;font-size:13px;font-weight:600;color:var(--accent);margin-bottom:4px}
