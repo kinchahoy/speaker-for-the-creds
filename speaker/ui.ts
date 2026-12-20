@@ -269,9 +269,6 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 .front-nav>a:not(.btn){font-size:13px;color:var(--muted);text-decoration:none}
 .front-nav>a:not(.btn):hover{color:var(--accent)}
 .front canvas{display:block;width:100%;height:auto;image-rendering:pixelated;background:#060315;border-radius:10px;border:1px solid var(--line);box-shadow:0 10px 40px -12px var(--accent)}
-@media (prefers-color-scheme:light){:root:not([data-theme=dark]) .front canvas{filter:var(--castle-light)}}
-:root[data-theme=light] .front canvas{filter:var(--castle-light)}
-.front{--castle-light:hue-rotate(-35deg) brightness(1.55) saturate(.8) contrast(.9)}
 .front .mode{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--line);border-radius:8px;background:none;color:var(--text,inherit);font-size:20px;line-height:1;cursor:pointer}
 .front .mode::before{content:'\u25D1'}
 :root[data-theme=light] .mode::before{content:'\u2600'}
