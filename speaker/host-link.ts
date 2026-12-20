@@ -161,7 +161,6 @@ export function createHostLink(env: {
     },
     subject: {
       durations: [...durationNames, 'permanent'] as const,
-      wait: Number.POSITIVE_INFINITY,
       field: 'host' as const,
       exists: (id: string) => hosts.has(id),
       who(id: string) {

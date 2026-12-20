@@ -41,7 +41,6 @@ const sshKeySchema = z
   .regex(/^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/=]+( [^\r\n]*)?$/, say('bad_ssh_key'))
 const durationSchema = z.enum(durationNames).default('2h')
 const adminDurationSchema = z.enum([...durationSchema.unwrap().options, 'permanent']).default('2h')
-const requestLifetime = 2 * 3600_000
 const agentIdleLimit = 7 * 86_400_000
 
 // Item kinds a sandbox host may declare it enforces.
@@ -601,7 +600,6 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     subjects: {
       agent: {
         durations: [...durationNames, 'permanent'],
-        wait: requestLifetime,
         field: 'agent',
         exists: (id) => agentById(id) !== undefined,
         who(id) {

@@ -22,7 +22,6 @@ export type { Admission, CardParamView, Refusal, Tier }
 
 type SubjectRules = {
   durations: readonly Duration[]
-  wait: number
   field: 'agent' | 'host'
   exists(id: string): boolean
   who(id: string): { label: string; agent?: string; via?: string; source: string; key?: string; at?: number }
@@ -457,12 +456,7 @@ export function createEngine(env: {
         ended = true
       }
     for (const [id, req] of requests) {
-      if (statusOf(req) === 'pending') {
-        if (Date.now() - req.createdAt < env.subjects[req.type].wait) continue
-        for (const a of pendingOf(req)) end(a, 'expire')
-        settle(req)
-        ended = true
-      } else if (Date.now() - (req.decidedAt ?? req.createdAt) >= keepDecided) {
+      if (statusOf(req) !== 'pending' && Date.now() - (req.decidedAt ?? req.createdAt) >= keepDecided) {
         requests.delete(id)
         for (const a of of(req)) if (a.state !== 'granted') approvals.delete(a.id)
       }
