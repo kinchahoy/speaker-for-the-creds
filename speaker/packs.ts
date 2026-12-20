@@ -106,7 +106,9 @@ export async function initPacks(flags: PackFlags) {
     const pack = packs[id]!
     if (id === 'local-folder') lines.push(`shared folder: ${await placeFolder(pack, flags, dir)}`)
     for (const [name, resource] of Object.entries(pack.resources)) speaker.resources[name] ??= resource
-    if (bottle) for (const plugin of pack.plugins) bottle.plugins[plugin] ??= pack.pluginConfig?.[plugin] ?? {}
+    // Service plugins (top-level plugins/, next to speaker) are turned on in .env, not in bottle's config.
+    const bottlePlugins = pack.plugins.filter((p) => !existsSync(join(packsDir, '..', 'plugins', p)))
+    if (bottle) for (const plugin of bottlePlugins) bottle.plugins[plugin] ??= pack.pluginConfig?.[plugin] ?? {}
     const from = join(packsDir, id, 'agents')
     for (const file of existsSync(from) ? readdirSync(from) : []) {
       const to = join(agentsDir, file)
