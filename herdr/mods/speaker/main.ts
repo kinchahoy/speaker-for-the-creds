@@ -7,7 +7,7 @@
 import { View, div, svg } from "gpui-kit";
 import type { Element as AnyElement, Context as ViewContext } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Button } from "gpui-base";
-import { writeFile } from "fs/promises";
+import { readFile, writeFile } from "fs/promises";
 import * as herdr from "herdr";
 
 declare const TextDecoder: new () => { decode(input?: Uint8Array, opts?: { stream?: boolean }): string };
@@ -109,6 +109,7 @@ const endpointOf = (id: string) => (id.includes("/") ? id.split("/")[0]! : "othe
 const alpha = (hex: Color, aa: string): Color => (hex.length === 7 ? `${hex}${aa}` : hex) as Color;
 const seen = new Set<string>(); // shared by the docked and popup copies so a request is toasted once
 let token: string | undefined; // the owner API bearer token; gone when the speaker URL changes or speaker answers 401 (kept in the OS vault, see below)
+let canDecide = false; // false while only a view token is held (Setup: Herdr can always see requests); approve/deny then need the password
 let publicUrl: string | undefined; // speaker's PUBLIC_URL, from the same sign-in
 
 // Debug log: the last 300 calls (no password, token or body), rewritten to ~/.config/herdr-app/speaker.log.
@@ -121,12 +122,19 @@ const log = (line: string) => {
   writing = writing.then(() => writeFile(`${appHome()}/speaker.log`, text)).catch((error) => console.log(`speaker.log: ${error.message}`));
 };
 
-// OS-protected token storage: macOS Keychain, Windows DPAPI (user-scoped blob in appHome()); elsewhere memory only.
-// The secret is "<speaker url> <public url> <token>", so a token never goes to another URL. The token travels on argv (security has no stdin form).
+// OS-protected token storage: macOS Keychain, Windows DPAPI (user-scoped blob in appHome()). Linux has no protected store, so it
+// keeps only a view token, in a mode-0600 file (and the 12-hour token stays in memory).
+// The secret is "<speaker url> <public url> <token> <d|v>" (d: can decide, v: view only), so a token never goes to another URL. The token travels on argv (security has no stdin form).
 const psQuote = (s: string) => s.replace(/'/g, "''"); // inside a PowerShell single-quoted string
 const secretFile = () => psQuote(`${appHome()}\\speaker.token`);
 const ps = (script: string) => exec("powershell.exe", ["-NoProfile", "-Command", script]);
+const viewFile = () => `${appHome()}/speaker.view`;
 const vaults = {
+  linux: {
+    load: async () => ({ code: 0, stdout: await readFile(viewFile(), "utf8") }),
+    save: async (_url: string, secret: string) => ({ code: 0, stdout: await writeFile(viewFile(), secret, { mode: 0o600 }).then(() => "") }),
+    clear: async () => ({ code: 0, stdout: await writeFile(viewFile(), "", { mode: 0o600 }).then(() => "") }),
+  },
   macos: {
     load: (url: string) => exec("security", ["find-generic-password", "-s", "speaker-herdr", "-a", url, "-w"]),
     save: (url: string, secret: string) => exec("security", ["add-generic-password", "-U", "-s", "speaker-herdr", "-a", url, "-w", secret]),
@@ -152,12 +160,13 @@ const vault = async (op: "load" | "save" | "clear", url?: string, secret?: strin
 async function loadToken() {
   const url = settings()?.url;
   if (token || !url) return;
-  const [at, pub, saved] = ((await vault("load", url)) ?? "").split(" ");
-  if (at === url && saved) [publicUrl, token] = [pub, saved];
+  const [at, pub, saved, kind] = ((await vault("load", url)) ?? "").split(" ");
+  if (at === url && saved) [publicUrl, token, canDecide] = [pub, saved, kind === "d"];
 }
 const forget = () => {
   void vault("clear", settings()?.url);
   token = publicUrl = undefined;
+  canDecide = false;
 };
 
 async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
@@ -576,10 +585,16 @@ export default class Speaker extends View {
     cx.notify();
     this.act(cx, async (cx) => {
       try {
-        ({ token, publicUrl } = await api<{ token: string; publicUrl: string }>("/signin", {
+        const signed = await api<{ token: string; viewToken?: string; level?: string; publicUrl: string }>("/signin", {
           password: this.password.value(),
-        }));
-        void vault("save", settings()!.url, `${settings()!.url} ${publicUrl} ${token}`);
+          remember: true,
+        });
+        ({ token, publicUrl } = signed);
+        canDecide = true;
+        // Setup decides what is kept: at "view" only the view token (the 12-hour token stays in memory); at "decide" the decide
+        // token on macOS/Windows, but on Linux still only the view token.
+        const keep = signed.viewToken && (signed.level === "view" || window()?.platform === "linux") ? `${signed.viewToken} v` : `${token} d`;
+        void vault("save", settings()!.url, `${settings()!.url} ${publicUrl} ${keep}`);
         this.password.set_value("");
         this.reveal(false);
         this.h.focus();
@@ -625,6 +640,7 @@ export default class Speaker extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
+        if (!canDecide) throw new Error("Herdr only holds a view token; sign in with the password to decide");
         if (allow) await api(`/requests/${r.id}/approve`, { duration });
         else await api(`/requests/${r.id}/deny`, {});
         this.error = undefined;
@@ -1322,7 +1338,7 @@ export default class Speaker extends View {
 
     // mode === "config"
     const health = this.healthSummary(t);
-    const signedOut = ready && !token;
+    const signedOut = ready && !canDecide;
     const healthRow = (dotColor: Color, spin: boolean, title: string, detail: string) =>
       h_flex()
         .gap(6)
