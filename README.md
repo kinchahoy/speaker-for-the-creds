@@ -25,7 +25,7 @@ Core design principles:
 - Agents should not actually ever get true credentials that are an exfiltration risk (unless absolutely necessary)
 - Agents should be able to token efficiently use granted endpoints like they normally would (i.e. I don't want every API called wrapped in MCP overhead)
 - Smaller open models should get enough information when things go wrong to understand how to use the speaker endpoint correctly and efficiently
-- Permission requests should be managable by me with a UI that I find usable! I really don't want to be overloaded by unintelligible requests
+- Permission requests should be manageable by me with a UI that I find usable! I really don't want to be overloaded by unintelligible requests
 
 Types of permissions this project handles well:
 - Arbitrary API endpoints in a token efficient way (including but not limited to MCPs)
@@ -37,9 +37,9 @@ Types of permissions this project handles well:
 
 What this project hasn't solved yet:
 - Full OAuth intermediation
-- Wierd prompt injection risks / concerns
+- Weird prompt injection risks / concerns
 
-_AI-drafted (based on my evolving guidence)_
+_AI-drafted (based on my evolving guidance)_
 
 **speaker** holds every real API key, token, SSH login and browser session in a vault unlocked only in memory; agents ask for access, the owner approves a card for a set time, and speaker inserts the real credential on the way out. **bottle** runs agents in throwaway micro-VMs with no network card, so speaker's grants are their only doors. Both enforce OS and network boundaries rather than prompt rules, which fail whenever an agent reads untrusted input. Agents need nothing installed: standard `curl`, `git`, `ssh`, `scp`, `sftp` and MCP clients work.
 
