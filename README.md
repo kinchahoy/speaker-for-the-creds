@@ -1,17 +1,15 @@
 # speaker-for-the-creds
 
-_AI-drafted_
+_AI-drafted, except the first bullet_
 
-- Speaker keeps your real keys, such as the ones for OpenRouter or Home Assistant, in one encrypted store.
-- An agent asks you for access to a service and tells you why it needs it.
-- You answer from your phone, your browser or your terminal.
-- You choose what each approval covers and how long it lasts.
-- The agent makes the same API calls it normally would, and Speaker adds the real key on the way out.
-- You can end any agent's access with one click.
-- The same approval works for APIs, MCP servers, GitHub, SSH, shared folders and logged-in browsers.
-- Agents use the tools they already have, such as `curl`, `git` and `ssh`.
-- Error messages tell the agent what to do next, so small local models can recover on their own.
-- Bottle runs an agent in a throwaway virtual machine that can reach only the services and websites you approve.
+- `✍︎` Agents are not allowed access to the underlying credential (e.g. your openrouter or homeassistant key), instead they need to ask you for a short lived credential that can be used to make calls similiar to ones they would have, but are intermediated by Speaker for thr creds
+- Requests show up as cards on your phone, browser or terminal with what the agent wants, why and for how long, and you can approve or deny them in one tap
+- Access is timebound and finegrained (e.g. read rights to your obsidian notes, one github repo, or a single folder over SFTP) and you can revoke it whenever you want
+- Agents call APIs, git, SSH and MCPs like they normally would (e.g. plain curl or git push) with nothing extra to install
+- Your real keys live on a machine you control, encrypted on disk and decrypted only in memory
+- Agents can work in a browser that you have already logged in to a site, while the password and cookies stay out of their reach
+- Smaller open models get told what to ask for next when a call fails, so they can sort it out without you
+- Agents you want to keep on a tight leash can run in Bottle-school, a throwaway VM that can only reach the services and websites you approved
 
 _human-drafted_
 
