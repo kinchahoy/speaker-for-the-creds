@@ -1,5 +1,18 @@
 # speaker-for-the-creds
 
+_AI-drafted_
+
+- Speaker keeps your real keys, such as the ones for OpenRouter or Home Assistant, in one encrypted store.
+- An agent asks you for access to a service and tells you why it needs it.
+- You answer from your phone, your browser or your terminal.
+- You choose what each approval covers and how long it lasts.
+- The agent makes the same API calls it normally would, and Speaker adds the real key on the way out.
+- You can end any agent's access with one click.
+- The same approval works for APIs, MCP servers, GitHub, SSH, shared folders and logged-in browsers.
+- Agents use the tools they already have, such as `curl`, `git` and `ssh`.
+- Error messages tell the agent what to do next, so small local models can recover on their own.
+- Bottle runs an agent in a throwaway virtual machine that can reach only the services and websites you approve.
+
 _human-drafted_
 
 *Speaker-for-the-creds* evolved out of my need to be able to give powerful access to my agents without giving them permanent always available access and to be able to ensure that the keys they have access to don't accidentally end up stored in places I'm not monitoring. This is especially difficult because I work a great deal with local open models, whose behaviors around access change greatly from model to model. 
