@@ -34,6 +34,27 @@ _AI-drafted (based on my evolving guidence)_
 
 The parts: [speaker](speaker/README.md) (keys, `/admin`, the proxies, grants, and its [security model](speaker/README.md#security-model-and-design)); [bottle](bottle/README.md) (the Pi coding agent in [microsandbox](https://github.com/superradcompany/microsandbox) micro-VMs); and an optional Herdr mod (`herdr/mods/speaker`) with the live inbox in the owner's terminal. Unbuilt ideas are in [IDEAS.md](IDEAS.md).
 
+`✧` How the parts connect. A direct agent talks to speaker itself; a bottled agent reaches speaker only through its VM's doors, which bottle runs on the host.
+
+```mermaid
+flowchart LR
+  Owner([Owner]) -->|approve cards, /admin| Speaker
+  Direct[Agent outside a VM] -->|ask, then HTTP, SSH or MCP| Speaker
+  subgraph Host[bottle host]
+    Bottle[bottle service]
+    subgraph VM[Bottle VM, no network device]
+      Pi[Pi agent]
+    end
+    Pi -->|egress proxy door| Bottle
+    Pi -->|model door| Bottle
+    Pi -->|speaker door| Bottle
+    Pi -->|SSH door| Bottle
+  end
+  Bottle -->|host token, grants over WebSocket| Speaker
+  Bottle -->|model calls| Models[Local or hosted models]
+  Speaker -->|real credentials, proxy, SSH jump| Services[APIs, git, SSH hosts, folders, browser]
+```
+
 Known limit: speaker bounds *when* and *where* an agent may act, not *what* it does inside an active grant. Mixing untrusted web input with private reads or write access still leaves prompt injection and data exfiltration open; keep sensitive grants narrow, short and away from public web egress.
 
 ## Try it in two minutes
@@ -74,7 +95,7 @@ _AI-drafted; tested end to end on a 16 GB M2 MacBook Air with a fresh home folde
 
 The path below puts everything on one machine: speaker in its container, bottle and its VMs beside it, and a local model. About 30 minutes, most of it downloads. For speaker on a server and bottle elsewhere, see [speaker's README](speaker/README.md) and [bottle's](bottle/README.md#host-setup).
 
-**Needs:** macOS on Apple silicon, or Linux with `/dev/kvm` (add the account to the `kvm` group); Docker (on macOS, [OrbStack](https://orbstack.dev) or Docker Desktop); [mise](https://mise.jdx.dev); about 20 GiB free for bottle, or about 60 GB with a local model; and a model, local or hosted (step 3). On 16 GB, expect one agent at a time with a local model.
+**Needs:** macOS on Apple silicon, or Linux with `/dev/kvm` (add the account to the `kvm` group); Docker (on macOS, [OrbStack](https://orbstack.dev) or Docker Desktop); [mise](https://mise.jdx.dev); about 20 GiB free for bottle, or about 60 GB with a local model; and a model, local or hosted (step 2). On 16 GB, expect one agent at a time with a local model.
 
 **1. Tools.** In the cloned repository:
 
@@ -82,16 +103,7 @@ The path below puts everything on one machine: speaker in its container, bottle 
 mise trust && mise install
 ```
 
-**2. Speaker.** Copy the settings as they are (speaker on `localhost:3000`, reachable only from this machine) into the [install folder](#install-folder) and start the container:
-
-```sh
-mkdir -p ~/speaker && cp speaker/.env.example ~/speaker/.env
-mise run speaker:up            # builds the image the first time (a few minutes)
-```
-
-Open http://localhost:3000/admin and choose the owner password. Speaker keeps every key encrypted and stays locked after each restart until the owner signs in here. To run it without Docker, skip the `cp` and `speaker:up` lines above: `mise run init speaker` then `mise run speaker`.
-
-**3. A model.** Pick one.
+**2. A model.** Start one now, since setup asks where it is. Pick one.
 
 - **Local, on a Mac:** the [Llama](https://github.com/ggml-org/Llama-macOS) menu bar app (`brew install --cask llama-app`, or its DMG). Add the model `unsloth/Qwen4-35B-A3B-GGUF:IQ2_XXS` in the app, a download of about 23 GB. Its server is `127.0.0.1:9931`. It picks settings for your Mac; if memory runs short, add this to `~/.config/llama/models.user.ini`, using the section name the app wrote in `~/.config/llama/models.ini`, and restart the server:
 
@@ -108,23 +120,20 @@ Open http://localhost:3000/admin and choose the owner password. Speaker keeps ev
   llama-server -hf unsloth/Qwen4-35B-A3B-GGUF:IQ2_XXS -c 24576 -fa on -ctk q4_0 -ctv q4_0 --port 8080
   ```
 
-- **Hosted:** no local server. Answer `none` in step 4, then add the `openrouter` preset and your key in `/admin` Setup, and launch with `-m kimi`.
+- **Hosted:** no local server. Answer `none` in step 3, then add the `openrouter` preset and your key in `/admin` Setup, and launch with `-m kimi`.
 
-**4. Bottle.** It checks the machine, writes `~/speaker/bottle/config.json`, loads the VM image and introduces itself to speaker:
-
-```sh
-mise run init bottle --speaker-url http://127.0.0.1:3000 --model-endpoint 127.0.0.1:9931   # 8080 for llama-server, none for hosted
-mise run bottle pull           # pulls prebuilt VM image & Pi tree from GHCR (or `mise run bottle build` to build locally)
-mise run bottle register       # prints a link: approve this machine in /admin
-```
-
-**5. Packs.** Install the starter pack, which gives agents one folder of yours and adds the `sealed`, `builder` and `trusted` agent files (more in [Plugins and packs](#plugins-and-packs)):
+**3. Setup.** One command sets up speaker (native, on `127.0.0.1:3000`, reachable only from this machine), bottle and the starter packs, starts speaker, registers this machine and checks the result. It skips any step already done, so run it again after each of the two things only the owner can do:
 
 ```sh
-mise run init packs            # asks which packs; local-folder and openrouter are preselected
+mise run init all    # asks the owner password, the model server (127.0.0.1:9931 for Llama, 8080 for llama-server, none for hosted) and which packs
 ```
 
-**6. A first agent.**
+1. Speaker starts locked. Open http://127.0.0.1:3000/admin, sign in with the owner password, and run `mise run init all` again. It pulls the prebuilt VM image and Pi tree from GHCR (several GB; `mise run bottle build` builds them instead) and registers this machine.
+2. Approve this machine at the link it prints, and run `mise run init all` once more. It ends with `mise run init check`, which you can run any time: one `ok` or `FAIL ... Fix:` line each for Docker, ports, speaker, KVM, the guest image and the host approval.
+
+Speaker keeps every key encrypted and stays locked after each restart until the owner signs in. To run speaker in Docker instead, see [speaker's README](speaker/README.md).
+
+**4. A first agent.**
 
 ```sh
 mise run bottle run -t sealed "Write a haiku about bottles to /output/haiku.txt, then write /output/DONE"
@@ -136,7 +145,7 @@ Pi, the agent, opens in the terminal and works in a throwaway Linux VM with no n
 
 **Next.**
 
-1. **Phone:** `/admin` installs as a Home Screen app with push alerts once speaker has an HTTPS address (`PUBLIC_URL` in `speaker/.env`); see [speaker's README](speaker/README.md).
+1. **Phone:** `/admin` installs as a Home Screen app with push alerts once speaker has an HTTPS address (`PUBLIC_URL` in `~/speaker/.env`); see [speaker's README](speaker/README.md).
 2. In **Setup**, add resources from the preset picker (`speaker/presets.json` and the packs) or custom JSON (`http`, `ssh`, `folder`, `browser`, `secret`), plus groups.
 3. **Direct agent** (Claude Code, Codex, any agent with `curl`): give it `SPEAKER_URL` and tell it to read `$SPEAKER_URL/`, as in [Try it in two minutes](#try-it-in-two-minutes).
 4. **Herdr (optional):** install the mod as in [speaker's README](speaker/README.md#owner-api-and-the-herdr-mod).
