@@ -13,7 +13,7 @@ import { initPacks } from "./speaker/packs.ts";
 import { fail, initSpeaker, installDir } from "./speaker/init.ts";
 
 const program = new Command("mise run init").description(
-  "First-time setup. Everything on one computer: single-machine. Speaker and bottle on different computers: speaker on one, bottle on the other. Scripts pass --yes and the flags.",
+  "First-time setup. Everything on one computer: quickstart. Speaker and bottle on different computers: speaker on one, bottle on the other. Scripts pass --yes and the flags.",
 );
 
 program
@@ -56,7 +56,7 @@ program
 const here = import.meta.dirname;
 const speakerEnv = () => {
   const file = join(installDir(), ".env");
-  return existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : fail(`${file} is missing`, "run mise run init single-machine");
+  return existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : fail(`${file} is missing`, "run mise run init quickstart");
 };
 const health = async () => {
   const env = speakerEnv();
@@ -104,7 +104,7 @@ const speakerChecks: Check[] = [
     "speaker",
     async () => {
       const { env, up } = await health();
-      if (!up) return fail(`speaker does not answer on port ${env.PORT ?? 3000}`, "mise run speaker:up (Docker), or mise run init single-machine");
+      if (!up) return fail(`speaker does not answer on port ${env.PORT ?? 3000}`, "mise run speaker:up (Docker), or mise run init quickstart");
       return up.locked ? fail("speaker is locked", `sign in at ${env.PUBLIC_URL}/admin`) : "speaker is reachable and unlocked";
     },
   ],
@@ -173,7 +173,7 @@ program.command("check").description("changes nothing: tests Docker, speaker and
 
 // One command for a single laptop. Each step is skipped when its result exists, so rerunning after the owner acts in /admin continues where it stopped.
 program
-  .command("single-machine")
+  .command("quickstart")
   .description("everything on this computer: speaker (in Docker), bottle and the starter packs, then check; run it again after each step in /admin")
   .action(async () => {
     const step = (...args: string[]) => spawnSync(process.execPath, args, { stdio: "inherit" }).status === 0 || process.exit(1);
@@ -183,7 +183,7 @@ program
     // Speaker runs in Docker here, because the shared-folder starter is served from inside its container; the owner sets the password in /admin.
     if (!existsSync(envFile)) {
       mkdirSync(installDir(), { recursive: true });
-      writeFileSync(envFile, "# Written by `mise run init single-machine`.\nPUBLIC_URL=http://127.0.0.1:3000\nPORT=3000\nPROXY_PORT=3128\nSSH_PORT=2222\n", { mode: 0o600 });
+      writeFileSync(envFile, "# Written by `mise run init quickstart`.\nPUBLIC_URL=http://127.0.0.1:3000\nPORT=3000\nPROXY_PORT=3128\nSSH_PORT=2222\n", { mode: 0o600 });
     }
     const env = speakerEnv();
     const configPath = configPathFromEnv();
@@ -194,14 +194,14 @@ program
     const { up } = await health();
     if (!up) {
       if (spawnSync("mise", ["run", "speaker:up"], { cwd: here, stdio: "inherit" }).status !== 0) process.exit(1);
-      return console.log(`Started speaker. Open ${env.PUBLIC_URL}/admin and set (or enter) the owner password, then run mise run init single-machine again.`);
+      return console.log(`Started speaker. Open ${env.PUBLIC_URL}/admin and set (or enter) the owner password, then run mise run init quickstart again.`);
     }
-    if (up.locked) return console.log(`Speaker is locked: sign in at ${env.PUBLIC_URL}/admin, then run mise run init single-machine again.`);
+    if (up.locked) return console.log(`Speaker is locked: sign in at ${env.PUBLIC_URL}/admin, then run mise run init quickstart again.`);
     const config = loadConfig(configPath);
     if (!existsSync(join(config.stateRoot, "speaker.token"))) {
       if (!guestLoaded(config)) step(cli, "pull");
       step(cli, "register");
-      return console.log("Approve this machine in /admin (link above), then run mise run init single-machine again.");
+      return console.log("Approve this machine in /admin (link above), then run mise run init quickstart again.");
     }
     await runChecks();
   });

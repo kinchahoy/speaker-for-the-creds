@@ -91,9 +91,17 @@ Ready for supervised use on a private network, not yet for long unattended runs.
 
 ## Getting started
 
-_AI-drafted; tested end to end on a 16 GB M2 MacBook Air with a fresh home folder, 2026-12-06, using `llama-server`. The Llama app route has not been tried yet._
+_AI-drafted; tested end to end on a 16 GB M2 MacBook Air with a fresh home folder, 2026-12-06, using `llama-server`. The `quickstart` command is newer: tried on Linux (WSL) on 2026-12-20, except its VM image download and launching an agent. The Llama app route has not been tried yet._
 
-The path below puts everything on one machine: speaker in its container, bottle and its VMs beside it, and a local model. About 30 minutes, most of it downloads. For speaker on a server and bottle elsewhere, see [speaker's README](speaker/README.md) and [bottle's](bottle/README.md#host-setup).
+Pick the setup that fits:
+
+| Setup | Command | Guide |
+| --- | --- | --- |
+| **Everything on one computer:** speaker, bottle and the starter packs | `mise run init quickstart` | the steps below |
+| **Only speaker,** for agents that already run elsewhere, such as Claude Code | `docker compose -f speaker/compose.yaml up -d` | [Try it in two minutes](#try-it-in-two-minutes) |
+| **Speaker on a server, bottle on another computer** | speaker in Docker on the server, `mise run init bottle` on the other | [speaker's README](speaker/README.md#docker-deployment), then [bottle's](bottle/README.md#host-setup) |
+
+The quickstart takes about 30 minutes, most of it downloads. It puts speaker in its container, with bottle and its VMs beside it, and uses a local or hosted model.
 
 **Needs:** macOS on Apple silicon, or Linux with `/dev/kvm` (add the account to the `kvm` group); Docker (on macOS, [OrbStack](https://orbstack.dev) or Docker Desktop); [mise](https://mise.jdx.dev); about 20 GiB free for bottle, or about 60 GB with a local model; and a model, local or hosted (step 2). On 16 GB, expect one agent at a time with a local model.
 
@@ -122,14 +130,19 @@ mise trust && mise install
 
 - **Hosted:** no local server. Answer `none` in step 3, then add the `openrouter` preset and your key in `/admin` Setup, and launch with `-m kimi`.
 
-**3. Setup.** One command sets up bottle and the starter packs, starts speaker in its container (on `127.0.0.1:3000`, reachable only from this machine), registers this machine and checks the result. It skips any step already done, so run it again after each of the two things only the owner can do:
+**3. Quickstart.** Run the same command three times. It skips what is already done, and stops when it needs the owner in `/admin`:
 
 ```sh
-mise run init single-machine    # asks the model server (127.0.0.1:9931 for Llama, 8080 for llama-server, none for hosted) and which packs
+mise run init quickstart    # asks the model server (127.0.0.1:9931 for Llama, 8080 for llama-server, none for hosted) and which packs
 ```
 
-1. The first run builds speaker's image, which takes a few minutes. Open http://127.0.0.1:3000/admin, choose the owner password, and run `mise run init single-machine` again. It pulls the prebuilt VM image and Pi tree from GHCR (several GB; `mise run bottle build` builds them instead) and registers this machine.
-2. Approve this machine at the link it prints, and run `mise run init single-machine` once more. It ends with `mise run init check`, which you can run any time: one `ok` or `FAIL ... Fix:` line each for Docker, ports, speaker, KVM, the guest image and the host approval.
+| Run | What it does | Then the owner |
+| --- | --- | --- |
+| 1st | Asks about the model and packs, writes the settings to `~/speaker`, then builds and starts speaker (a few minutes) | opens http://127.0.0.1:3000/admin and chooses a password |
+| 2nd | Downloads the VM image (several GB; `mise run bottle build` builds it instead) and registers this computer with speaker | approves this computer at the link it prints |
+| 3rd | Checks everything, and prints `ok` or the fix for each item | launches an agent (step 4) |
+
+Speaker is reachable only from this computer. `mise run init check` repeats the final check at any time.
 
 Speaker keeps every key encrypted and stays locked after each restart until the owner signs in. To run speaker without Docker, use `mise run init speaker` and `mise run speaker`; the shared-folder starter needs the container.
 
@@ -204,7 +217,7 @@ _AI-drafted_
 
 | Command | Purpose |
 | --- | --- |
-| `mise run init single-machine` | Set up everything on this computer |
+| `mise run init quickstart` | Set up everything on this computer |
 | `mise run init speaker \| bottle \| packs` | Set up only that part |
 | `mise run init check` | Test the setup and print the fix for each failure |
 | `mise run install` / `install:locked` / `lock` | Install newest releases / install lockfile / update lockfile |
