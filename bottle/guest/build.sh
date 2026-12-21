@@ -13,7 +13,7 @@ case "$WHAT" in all|guest|pi) ;; *) echo "usage: build.sh [pull] [guest|pi]" >&2
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 MSB=${MSB:-"$ROOT/node_modules/.bin/msb"}
 HOME_DIR=${BOTTLE_HOME:-"$HOME/.bottle"}
-CONFIG=${BOTTLE_CONFIG:-"$HOME_DIR/config.json"}
+CONFIG=${BOTTLE_CONFIG:-"${SPEAKER_HOME:-$HOME/speaker}/bottle/config.json"}
 
 case "$(uname -m)" in
   arm64|aarch64) PLATFORM=linux/arm64 ;;
