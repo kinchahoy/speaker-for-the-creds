@@ -60,7 +60,7 @@ A model entry has `id`, `label`, an optional `alias` (lowercase letters, digits,
 _AI-drafted_
 
 ```sh
-mise run bottle build
+mise run bottle build      # or `pull`: the prebuilt images from GHCR, much faster
 mise run bottle register   # prints the approve link for speaker's /admin
 mise run bottle serve      # optional, foreground; `bottle run` otherwise starts bottle on demand
 mise run bottle down       # stop now; otherwise bottle stops 10 minutes after its last agent
@@ -126,7 +126,7 @@ Each launch template is an agent file, `<id>.md` in `agentsDir` (`mise run init 
 | `trusted` | Plus `parallel-search.read`. |
 | `life`, `brief` | Examples of standing agents: a `schedule` and a prompt body. |
 
-Each of the first three is a superset of the one before. Writes (`.write`, `.run`, write tokens) are in no template; the agent asks mid-run. `bottle run` defaults to `builder`. Model: `-m`, then the template's `model`, then the first model in module order (see Modules: hosted models before local ones; `init` sets each template's `model` to the local model it was given).
+Each of the first three is a superset of the one before. Writes (`.write`, `.run`, write tokens) are in no template; the agent asks mid-run. `bottle run` defaults to `builder`. Model: `-m`, then the template's `model`, then the first model in module order (see Plugins: hosted models before local ones; `init` sets each template's `model` to the local model it was given).
 
 **Folders.** Every folder besides the agent space is a speaker `folder` resource: speaker holds the access, bottle none. `bottle run -f <share>[:rw]` (repeatable; Extra folders in the Herdr mod) adds `<share>.read` (or `<share>.write`) to the launch card, and a template asks for one with `<share>.read` / `<share>.write` (or a structured grant with `subpath` / `exclude`) in `want`. Once granted, bottle (not Pi) mounts it over `sshfs` through speaker's jump server: read-only at `/input/<share>` (with `-o ro` as a second guard), `.write` at `/space/<share>`, unmounted when the grant ends. Speaker enforces any approved `subpath` and `exclude` globs on every SFTP operation; every file operation is audited. Folders and SSH targets are defined in speaker's Setup ([SSH and folders](../speaker/README.md#ssh-and-folders-ssh-folder)). **Agent space.** With `agentSpace` set (the example: `~/agent-space`), every agent gets `<agentSpace>/<agent name, slugged>` (made at launch) read-write at `/space/current`, and the whole `agentSpace` read-only at `/input/archived-ignore`; its briefing says to keep its work and state in `current` and to read `archived-ignore` only when clearly needed. The folder follows the launch name (`--name`, else the template id), so relaunching an agent by the same name gives it its state back. Every agent can read every other agent's folder.
 
@@ -156,7 +156,7 @@ Each of the first three is a superset of the one before. Writes (`.write`, `.run
 
 The `pi` target is only the Pi tree: Pi and its extensions in one pnpm project (`guest/pi-package.json`), plus `plugins.manifest`. bottle mounts `piRoot` read-only at `/opt/pi` in every VM, and `/usr/local/bin/pi` links into it; Pi's own state stays in `~/.pi`. A Pi or extension update is `bottle build pi` (no 4 GB `msb load`), then restart agents; `bottle build guest` rebuilds the system image alone, `bottle build` both.
 
-`bottle build` uses `docker buildx` for the host architecture (`PI_GUEST_PLATFORMS=linux/amd64,linux/arm64` for both system images), then loads the image into microsandbox; it needs internet and about 10 GiB, and the first build takes over 10 minutes. Any OCI image with Node, git, curl, `socat`, `sshfs`, `zmx`, `openssh-client` and `ca-certificates` works as `guestImage`: `docker save <image> | msb load --tag <guestImage>`. bottle never pulls.
+`bottle build` uses `docker buildx` for the host architecture (`PI_GUEST_PLATFORMS=linux/amd64,linux/arm64` for both system images), then loads the image into microsandbox; it needs internet and about 10 GiB, and the first build takes over 10 minutes. Any OCI image with Node, git, curl, `socat`, `sshfs`, `zmx`, `openssh-client` and `ca-certificates` works as `guestImage`: `docker save <image> | msb load --tag <guestImage>`. `bottle pull` fetches the prebuilt images from GHCR; bottle itself never pulls on its own.
 
 **In a container.** If you run bottle in a container of your own (none ships here), it needs no Docker: build the `pi` target as an image (`docker build --target pi -t bottle-pi guest`) and mount it into the bottle service with a compose `type: image` volume (`source: bottle-pi`, `target: /srv/bottle/pi`, read-only), then set `piRoot` to that target. The root-owned, world-readable tree is enough, since bottle only reads it. A Pi update is then a new `bottle-pi` image and a container restart; the system image is loaded into microsandbox only when it changes.
 
@@ -208,4 +208,4 @@ _AI-drafted_
 | `speaker.token is missing` | Register the host first |
 | Guest request returns 403 | Not granted, expired or revoked; the agent asks for the capability |
 | Launch fails: "speaker's proxy certificate is unavailable" | Speaker is locked |
-| bottle shows speaker as not connected after a speaker restart | Speaker asks the owner to approve every host again; approve it at `/admin` |
+| bottle shows speaker as not connected after a speaker restart | Speaker is locked; sign in at `/admin` (host approvals survive restarts) |

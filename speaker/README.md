@@ -10,7 +10,7 @@ _AI-drafted_
 
 - **Keep it on a trusted network.** Speaker has no TLS of its own. It listens on this machine only (`BIND=127.0.0.1`) unless `BIND=0.0.0.0` is set, which `init` does when agents or VMs on other machines must reach it. That is for a LAN or tailnet, or behind a reverse proxy; never the public internet.
 - **Set the owner password first.** `init` does it. In Docker, whoever opens `/admin` first sets it, so open it straight after `docker compose up`.
-- **The password cannot be recovered**, and a restart locks speaker and ends every grant (see [Keys](#security-model-and-design)).
+- **The password cannot be recovered**, and a restart locks speaker until the owner signs in, unless an unlock option is set up (see [Unlocking after a restart](#unlocking-after-a-restart)); pending requests and live SSH or browser sessions end.
 
 ## Running locally
 
@@ -21,7 +21,7 @@ mise trust && mise install
 mise run init speaker
 ```
 
-Run once, on the machine that hosts speaker. It asks for the owner password, the address others reach this machine at (the LAN address, since `127.0.0.1` inside a VM is the VM itself) and whether a reverse proxy sits in front, creates the encrypted store and writes `speaker/.env`. Defaults: data in `~/.local/share/speaker`, web port 3000, secrets proxy 3128, SSH 2222; init does not check that the ports are free. If `speaker/.env` exists, init stops: edit it, or delete it to start over. For scripts:
+Run once, on the machine that hosts speaker. It asks for the owner password, the address others reach this machine at (the LAN address, since `127.0.0.1` inside a VM is the VM itself) and whether a reverse proxy sits in front, creates the encrypted store and writes `~/speaker/.env`. Defaults: data in `~/.local/share/speaker`, web port 3000, secrets proxy 3128, SSH 2222; init does not check that the ports are free. If `~/speaker/.env` exists, init stops: edit it, or delete it to start over. For scripts:
 
 ```sh
 printf '%s\n' "$PASSWORD" | mise run init speaker --yes --password-stdin --data-dir DIR --address IP
@@ -65,7 +65,7 @@ cd speaker && docker compose --env-file ~/speaker/.env logs --tail=100 speaker
 ### Updating an existing install
 
 1. If deploying through Herdr, run `hc machine login <host>` in a terminal and unlock the SSH key there if prompted. Check access with `hc exec --on <host> -- true`. The Speaker owner password is entered at `/admin` after the restart.
-2. Let active Bottle runs finish. Restarting Speaker ends current grants and browser sessions. Pick the same Git revision for Speaker and Bottle. Back up the Speaker data volume and Bottle config, check the live config against the new revision, and prepare both updates before restarting. From the existing Speaker Compose directory, `docker compose build --build-arg LOCKED=1 speaker` builds with the tested lockfile. See [Bottle build and run](../bottle/README.md#build-and-run) and [Guest image](../bottle/README.md#guest-image) for its runtime, guest, and Pi tree.
+2. Let active Bottle runs finish. Restarting Speaker locks it, drops pending requests and ends SSH and browser sessions; other live grants and enrolled agents return once the owner unlocks it. Pick the same Git revision for Speaker and Bottle. Back up the Speaker data volume and Bottle config, check the live config against the new revision, and prepare both updates before restarting. From the existing Speaker Compose directory, `docker compose build --build-arg LOCKED=1 speaker` builds with the tested lockfile. See [Bottle build and run](../bottle/README.md#build-and-run) and [Guest image](../bottle/README.md#guest-image) for its runtime, guest, and Pi tree.
 3. Run `docker compose up -d speaker` from that directory, sign in at `/admin` to unlock Speaker, and start the updated Bottle service. Approve its existing host card; Bottle waits for that.
 4. In `/admin`, expand the host under **Hosts** and check that it says **Connected**. Run a short Bottle task with the `sealed` template and check that its output reaches the run's `artifacts/` directory.
 
@@ -225,11 +225,32 @@ Every route except sign-in takes only `Authorization: Bearer <token>`. Finer dec
 
 **Using it.** The sidebar shows the waiting count and one row per bottle agent. Open the inbox to read why each agent is waiting. **Review in browser** (`r` for the first request) opens the matching approval card at the public address. Running agents show an access count. **Open in browser** opens the agent’s grants, expiry times, and revocation controls in `/admin`. The inbox also has **Join** and **Stop and archive** for running agents, **Open archive** for the last five finished agents, and **New agent** (`n`) for launching a template. The token lives in memory and, within its 12 hours, in the macOS Keychain (`speaker-herdr`) or a Windows DPAPI blob (`speaker.token`). `✧` With Setup's Herdr option on, Herdr shows waiting requests without the password: the view token is kept in the Keychain or DPAPI blob on a Mac or Windows PC, and on Linux in a mode-0600 file `~/.config/herdr-app/speaker.view`. At *see and decide* the decide token replaces it in the Keychain or DPAPI blob. Linux never stores a decide token, so Allow and Deny ask for the password (12 hours, in memory). The mod records recent calls in `~/.config/herdr-app/speaker.log`.
 
+## Troubleshooting
+
+_AI-drafted_
+
+`mise run init check` tests Docker, ports, speaker and bottle in one go and names the fix for each failure. The symptoms below are what agents and the owner see; the quoted words are speaker's own (`messages.md`).
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| "Speaker is locked" (`503`), or "Speaker restarted: sign in at /admin to unlock" | Speaker starts locked and every restart locks it again | Sign in at `PUBLIC_URL/admin`, or set up an unlock option ([Unlocking after a restart](#unlocking-after-a-restart)) |
+| "Speaker has no owner password yet" | First run in Docker, before anyone opened `/admin` | Open `PUBLIC_URL/admin` and choose the password |
+| "This token is not enrolled for this address" | The agent was never enrolled, was removed, or calls from another address than it enrolled from | Enroll again (`GET /_speaker/help`, step 1) |
+| "The owner revoked this agent" | The owner pressed Revoke | Stop and tell the owner; do not enroll again unasked |
+| "The owner has not approved this sandbox host yet" | `bottle register` ran but no one approved the card | Approve the host card in `/admin` |
+| "This sandbox host token was registered from another address" | The host's address changed (new network, VPN, container) | `bottle register` again, then approve the new card |
+| "`<item>` needs the owner's approval" | Nothing is wrong: the request waits for a card to be decided | Approve in `/admin`; the agent retries with `Speaker-Wait` |
+| "no grant covers `<host>`" (proxy) | The agent holds no grant for that host | Ask for `<resource>.read`, `.write` or `site:<host>` |
+| "`<service>` has no key configured yet" | The resource exists but its credential was never entered | Enter the key in `/admin` Setup |
+| "`<service>` did not answer" | The upstream service is down or unreachable from speaker | Check the service and its `baseUrl` from the speaker machine |
+| "Too many enrollments from this network" | More than 20 enrollments in 15 minutes | Wait a few minutes; enroll once per machine |
+| Speaker will not start: address already in use | `PORT`, `PROXY_PORT` or `SSH_PORT` is held by another program | `mise run init check` names the port; stop that program, or change `.env` and recreate the container |
+
 ## Security model and design
 
 _AI-drafted_
 
-**Principles.** The owner grants everything: no agent, rule or timer creates or lengthens access, except reads of `http` resources the owner marked `readPolicy: "open"`. Agents never hold the owner's keys. Agents ask for the minimum, with a reason; groups make review easier, not access wider. One call should be enough when `Speaker-Reason` and `Speaker-Wait` are provided, and failures say what to do next (`403` scope refusals name `held`, `failed`, `need`, and `hint`). Limits are enforced by speaker or the sandbox host, not by configuration on each target. Only settings, encrypted credentials and the append-only log (never keys or request bodies) reach disk; agents, grants, requests, sessions and counts live in memory (host records, with token hashes, are saved in `hosts.json`), and after a restart agents ask again.
+**Principles.** The owner grants everything: no agent, rule or timer creates or lengthens access, except reads of `http` resources the owner marked `readPolicy: "open"`. Agents never hold the owner's keys. Agents ask for the minimum, with a reason; groups make review easier, not access wider. One call should be enough when `Speaker-Reason` and `Speaker-Wait` are provided, and failures say what to do next (`403` scope refusals name `held`, `failed`, `need`, and `hint`). Limits are enforced by speaker or the sandbox host, not by configuration on each target. Only settings, encrypted credentials and the append-only log (never keys or request bodies) reach disk; requests, sessions and counts live in memory. Enrolled agents, sandbox host records (token hashes, in `hosts.json`), host approvals and live non-browser grants are saved in `state.json` and `hosts.json`, so after a restart and unlock they carry on; agents ask again only for pending requests and sessions.
 
 **Keys.** All values (`credentials` for `http` tokens/keys, OAuth `clientSecret` & `refreshToken`, `github_app` `privateKeyPem`, `secret` values, speaker's SSH key, the proxy CA) are sealed with one random data key (AES-256-GCM), wrapped by a key derived from the owner password (scrypt); no password hash is stored. Speaker starts **locked**: until the owner sets a password and signs in, agent, sandbox-host, proxy and certificate calls answer `503 locked` and `/admin` shows only sign-in. Values exist in clear only in memory. A copied disk or backup reveals none; a takeover of the running process can, which is why grants stay short and target accounts limited. Changing the password re-wraps the data key. A forgotten password means deleting `store.json` and entering every key again (and re-adding speaker's SSH key on targets); `config.json` holds no secret values and can be shared.
 
@@ -239,7 +260,7 @@ _AI-drafted_
 
 **Grants and lifecycles.** Approvals, relay sessions and browsers follow transition tables (`lifecycle.ts`). A grant exists only while in force; ending it ends any session or mount it allowed (and revokes minted `github_app` installation tokens). After any Setup change, `reconcile()` ends any pending or granted approval whose resource is gone or whose reach grew beyond what the card showed (what approving opens is stored with the grant). Enrolled agents, revocations, sandbox host approvals and live non-browser grants persist across restarts in `DATA_DIR/state.json`; pending requests and live SSH/browser sessions end on restart.
 
-**Sandbox hosts.** A host (`bottle`) registers unauthenticated, which only adds a pending card, and the owner approves it. Approving removes any older host with the same name and address, with its tokens and agents. Speaker keeps the host record but not its approval, so after a restart every host is a card again; `bottle` keeps waiting for that approval; it stops only if speaker is unreachable for 5 minutes. Per run the host creates an agent (the template's items become its first request), and speaker binds the agent's token to the host's address. The host holds a WebSocket, receives every grant and revocation (`proxyHosts` for `http` proxy hosts, `site`, `folder`, `mcp`, `ext`), applies it in the VM and reports what is in force; silent for 30 seconds, it drops its agents' grants. An extension's sites end with the extension's grant unless the agent asked for them itself.
+**Sandbox hosts.** A host (`bottle`) registers unauthenticated, which only adds a pending card, and the owner approves it. Approving removes any older host with the same name and address, with its tokens and agents. The host record and its approval are saved, so a restart needs only the owner's unlock. `bottle` does not stop when speaker is unreachable: grants drop after 30 seconds and agents wait. Per run the host creates an agent (the template's items become its first request), and speaker binds the agent's token to the host's address. The host holds a WebSocket, receives every grant and revocation (`proxyHosts` for `http` proxy hosts, `site`, `folder`, `mcp`, `ext`), applies it in the VM and reports what is in force; silent for 30 seconds, it drops its agents' grants. An extension's sites end with the extension's grant unless the agent asked for them itself.
 
 `✧` **Host self-requests.** An approved host may also hold grants for itself, by kind: `http` and `secret` resources only (the kinds speaker proxies as a service; `site`, `ext`, `mcp`, `folder`, `schedule`, `ssh` and `browser` only mean something inside an agent VM). It sends `POST /_speaker/requests` with its host token and no `agentId`, the owner sees a card naming the host as the asker, and after approval the host calls `$SPEAKER_URL/<id>/<path>` (or `GET /_speaker/secrets/<id>`) with the same token. Durations are the normal ones, the grant shows on the host's row in **Agents** with **Revoke**, and audit events name `host` instead of `agent`.
 

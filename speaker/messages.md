@@ -33,9 +33,9 @@ Register again: bottle register
 {% when "host_unapproved" -%}
 The owner has not approved this sandbox host yet
 {% when "unknown_token" -%}
-This token is not enrolled for this address. Speaker started at {{ startedAt }}, and a restart forgets every agent and grant
+This token is not enrolled for this address. Speaker started at {{ startedAt }}; it was never enrolled, was removed, or came from another address
 {% when "restarted_tell" -%}
-Speaker restarted at {{ startedAt }}, clearing earlier approvals.
+Speaker restarted at {{ startedAt }}; pending requests were dropped, so ask again.
 {% when "need_host_token" -%}
 A sandbox host token is required here
 {% when "need_agent_token" -%}
