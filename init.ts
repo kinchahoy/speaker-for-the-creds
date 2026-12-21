@@ -1,6 +1,6 @@
 // `mise run init speaker | bottle [flags]`: first-time setup. Every flag is declared here once; --help prints them.
-import { spawn, spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, openSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
@@ -180,7 +180,11 @@ program
     const init = (...args: string[]) => step(join(here, "init.ts"), ...args);
     const cli = join(here, "bottle/src/cli.ts");
     const envFile = join(installDir(), ".env");
-    if (!existsSync(envFile)) init("speaker", "--address", "127.0.0.1");
+    // Speaker runs in Docker here, because the shared-folder starter is served from inside its container; the owner sets the password in /admin.
+    if (!existsSync(envFile)) {
+      mkdirSync(installDir(), { recursive: true });
+      writeFileSync(envFile, "# Written by `mise run init all`.\nPUBLIC_URL=http://127.0.0.1:3000\nPORT=3000\nPROXY_PORT=3128\nSSH_PORT=2222\n", { mode: 0o600 });
+    }
     const env = speakerEnv();
     const configPath = configPathFromEnv();
     if (!existsSync(configPath)) {
@@ -189,10 +193,8 @@ program
     }
     const { up } = await health();
     if (!up) {
-      const logFile = join(installDir(), "speaker.log");
-      const log = openSync(logFile, "a");
-      spawn(process.execPath, [`--env-file=${envFile}`, "server.ts"], { cwd: join(here, "speaker"), detached: true, stdio: ["ignore", log, log] }).unref();
-      return console.log(`Started speaker (log: ${logFile}). Sign in at ${env.PUBLIC_URL}/admin with the owner password, then run mise run init all again.`);
+      if (spawnSync("mise", ["run", "speaker:up"], { cwd: here, stdio: "inherit" }).status !== 0) process.exit(1);
+      return console.log(`Started speaker. Open ${env.PUBLIC_URL}/admin and set (or enter) the owner password, then run mise run init all again.`);
     }
     if (up.locked) return console.log(`Speaker is locked: sign in at ${env.PUBLIC_URL}/admin, then run mise run init all again.`);
     const config = loadConfig(configPath);

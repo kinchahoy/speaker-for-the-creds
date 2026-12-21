@@ -122,16 +122,16 @@ mise trust && mise install
 
 - **Hosted:** no local server. Answer `none` in step 3, then add the `openrouter` preset and your key in `/admin` Setup, and launch with `-m kimi`.
 
-**3. Setup.** One command sets up speaker (native, on `127.0.0.1:3000`, reachable only from this machine), bottle and the starter packs, starts speaker, registers this machine and checks the result. It skips any step already done, so run it again after each of the two things only the owner can do:
+**3. Setup.** One command sets up bottle and the starter packs, starts speaker in its container (on `127.0.0.1:3000`, reachable only from this machine), registers this machine and checks the result. It skips any step already done, so run it again after each of the two things only the owner can do:
 
 ```sh
-mise run init all    # asks the owner password, the model server (127.0.0.1:9931 for Llama, 8080 for llama-server, none for hosted) and which packs
+mise run init all    # asks the model server (127.0.0.1:9931 for Llama, 8080 for llama-server, none for hosted) and which packs
 ```
 
-1. Speaker starts locked. Open http://127.0.0.1:3000/admin, sign in with the owner password, and run `mise run init all` again. It pulls the prebuilt VM image and Pi tree from GHCR (several GB; `mise run bottle build` builds them instead) and registers this machine.
+1. The first run builds speaker's image, which takes a few minutes. Open http://127.0.0.1:3000/admin, choose the owner password, and run `mise run init all` again. It pulls the prebuilt VM image and Pi tree from GHCR (several GB; `mise run bottle build` builds them instead) and registers this machine.
 2. Approve this machine at the link it prints, and run `mise run init all` once more. It ends with `mise run init check`, which you can run any time: one `ok` or `FAIL ... Fix:` line each for Docker, ports, speaker, KVM, the guest image and the host approval.
 
-Speaker keeps every key encrypted and stays locked after each restart until the owner signs in. To run speaker in Docker instead, see [speaker's README](speaker/README.md).
+Speaker keeps every key encrypted and stays locked after each restart until the owner signs in. To run speaker without Docker, use `mise run init speaker` and `mise run speaker`; the shared-folder starter needs the container.
 
 **4. A first agent.**
 
