@@ -16,12 +16,12 @@ export function transition<S extends string, E extends string>(machine: string, 
 }
 
 // One approval: waiting for the owner, then granted or denied. The rules may answer at once: open (an open read, not a
-// grant) or denied. A pending one expires or is revoked; a granted one expires, is extended, or is revoked.
+// grant) or denied. A pending one waits until decided or revoked; a granted one expires, is extended, or is revoked.
 const approvalStates = ['pending', 'open', 'granted', 'denied', 'expired', 'revoked'] as const
 export type ApprovalState = (typeof approvalStates)[number]
 export type ApprovalEvent = 'open' | 'grant' | 'deny' | 'extend' | 'expire' | 'revoke'
 export const approvalTable: Table<ApprovalState, ApprovalEvent> = {
-  pending: { open: 'open', grant: 'granted', deny: 'denied', expire: 'expired', revoke: 'revoked' },
+  pending: { open: 'open', grant: 'granted', deny: 'denied', revoke: 'revoked' },
   open: {},
   granted: { extend: 'granted', expire: 'expired', revoke: 'revoked' },
   denied: {},

@@ -130,8 +130,6 @@ The owner answered but granted and denied nothing.
 Not in force yet after 2 minutes: {{ late | join: ", " }}.
 {% when "request-lost" -%}
 Speaker no longer knows request {{ id }} for {{ want | join: ", " }} (it restarted, or the request is over a day old); it will not be decided.
-{% when "request-expired" -%}
-The request for {{ want | join: ", " }} expired undecided.
 {% # index.ts does not wake an idle agent for a line that starts "Ended:". -%}
 {% when "ended" -%}
 Ended: {{ ended | join: ", " }}.

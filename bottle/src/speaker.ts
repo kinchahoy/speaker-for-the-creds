@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { hc as honoClient } from "hono/client";
+import { WebSocket } from "undici";
 import { z } from "zod";
 import { durationNames } from "../../speaker/grants.ts";
 import type { GrantInput } from "../../speaker/kinds/types.ts";
@@ -32,7 +33,7 @@ const Grant = z.object({
 });
 export type Grant = z.infer<typeof Grant>;
 
-const RequestStatus = z.object({ id: z.string(), status: z.enum(["pending", "decided", "expired", "granted"]) });
+const RequestStatus = z.object({ id: z.string(), status: z.enum(["pending", "decided", "granted"]) });
 const Snapshot = z.object({
   type: z.literal("snapshot"),
   grants: z.array(Grant),

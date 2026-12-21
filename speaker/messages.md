@@ -52,8 +52,6 @@ SSH and folder grants need "sshKey": one throwaway public key of yours (ssh-ed25
 Send "sshKey"; read "2. Call or ask" in GET /_speaker/help
 {% when "pending_next" -%}
 Repeat this call with Speaker-Wait: 60 to keep waiting for the owner
-{% when "expired_next" -%}
-The owner did not decide in time. POST /_speaker/requests again if the task still needs it
 {% when "applying_next" -%}
 Granted; the sandbox is applying it. Retry what was blocked in a few seconds
 {% when "owner_blocks" -%}

@@ -243,7 +243,6 @@ export const changeLines = (before: Known, catalog: CatalogView, help: Record<st
     if (now.pending[id]) continue;
     const request = catalog.requests?.find((entry) => entry.id === id);
     if (!request) lines.push(render("request-lost", { id, want }));
-    else if (request.status === "expired") lines.push(render("request-expired", { want }));
     else {
       const granted = [...(request.granted ?? []), ...(request.applying ?? [])];
       for (const item of granted) covered.add(item);

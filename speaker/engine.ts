@@ -49,7 +49,7 @@ export type CardItem = {
   readOnly: boolean
 }
 
-export type RequestStatus = 'pending' | 'decided' | 'expired'
+export type RequestStatus = 'pending' | 'decided'
 export type Request = {
   id: string
   subject: string
@@ -115,12 +115,7 @@ export function createEngine(env: {
 
   const of = (request: Request) => request.approvals.flatMap((id) => approvals.get(id) ?? [])
   const pendingOf = (request: Request) => of(request).filter((a) => a.state === 'pending')
-  const statusOf = (request: Request): RequestStatus =>
-    pendingOf(request).length
-      ? 'pending'
-      : of(request).some((a) => a.state === 'expired' && a.grantedAt === undefined)
-        ? 'expired'
-        : 'decided'
+  const statusOf = (request: Request): RequestStatus => (pendingOf(request).length ? 'pending' : 'decided')
   const outcomeOf = (request: Request) => {
     const all = of(request)
     const approved = all.filter((a) => a.grantedAt !== undefined)

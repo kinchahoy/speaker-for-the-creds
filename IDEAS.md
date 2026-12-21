@@ -9,7 +9,6 @@ None of this is built. The READMEs describe what runs today. Removed design docs
 - **Delegated subagent grants.** A parent agent mints a narrower child token with no new card (`POST /_speaker/delegate`): child grants are covered by the parent's, take from its call budget, refund on exit, and end with it (`grant:ended` is the cascade point). Finding: inside the parent's VM the child token is no boundary, since both share a guest, so a real one needs a VM per child. It also lets access start without a card, so it needs the owner's yes.
 - **Single-call approvals.** Approve one concrete write or diff on the card, not a time window, for high-risk actions.
 - **Fewer re-approvals after restarts.** Keep approved hosts and narrow recurring profiles in the encrypted store, valid again only once the owner signs in.
-- **Stuck launch.** A request expires after 2 hours; an agent whose launch card expired should ask again or end, not wait in `awaiting-grant`.
 - **Agent questions on the approval surface.** Mid-run questions from unattended agents in the same `/admin` inbox and Web Push.
 - **One address for every call.** Agents put a speaker session address in front of the service's real URL, with no enrol script, token file or resource names.
 
@@ -32,7 +31,6 @@ Today an agent can use a browser site as soon as it is open and granted. Propose
 
 - **Local shares without `sshd`.** Speaker runs `sftp-server` itself behind the same per-operation filter; the target list shows each target's reach.
 - **Full split of the guest image.** uv and Python (1.1 GB), Chromium (0.7 GB), mise tools (0.6 GB) and Pi as separate read-only mounts, leaving about 1.3 GB. Cost: no `uv pip install`, `mise use -g` or `npm -g` without a writable overlay.
-- **Prebuilt guest image** to pull, removing the Docker build and about 10 GiB of disk. It breaks "bottle never pulls".
 - **A low-security bottle** in containers (optionally gVisor) instead of micro-VMs: lighter, but needs the Docker socket or a root-equivalent helper, shares the kernel, and needs `--network none` plus socket mounts. Not planned.
 
 ## A better local model on a 16 GB Mac

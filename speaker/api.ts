@@ -173,11 +173,9 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       ...(retry ? { retry_after: retry } : {}),
       ...(status === 'pending'
         ? { next: say('pending_next'), tell_user: tellUser(c, `request-${request.id}`) }
-        : status === 'expired'
-          ? { next: say('expired_next') }
-          : waiting.length
-            ? { next: say('applying_next') }
-            : {}),
+        : waiting.length
+          ? { next: say('applying_next') }
+          : {}),
     }
   }
   const settled = (request: Request) =>
