@@ -13,12 +13,12 @@ import { initPacks } from "./speaker/packs.ts";
 import { fail, initSpeaker, installDir } from "./speaker/init.ts";
 
 const program = new Command("mise run init").description(
-  "First-time setup, once per machine: speaker, then bottle (or `all` for one laptop). Scripts pass --yes and the flags.",
+  "First-time setup. Everything on one computer: single-machine. Speaker and bottle on different computers: speaker on one, bottle on the other. Scripts pass --yes and the flags.",
 );
 
 program
   .command("speaker")
-  .description("owner password, the address others reach this machine at, and speaker/.env")
+  .description("only speaker, run without Docker: owner password, the address others reach it at, and ~/speaker/.env")
   .option("--yes", "take every default, so scripts never prompt (needs --password-stdin)")
   .option("--data-dir <dir>", "where speaker keeps its data (keys, settings)", join(homedir(), ".local", "share", "speaker"))
   .option("--port <n>", "web port: the admin page and agents use it", "3000")
@@ -34,7 +34,7 @@ program
 
 program
   .command("packs")
-  .description("install packs (agent files, speaker resources, bottle plugins) into the install folder (SPEAKER_HOME, default ~/speaker)")
+  .description("only the packs: agent files, speaker resources and bottle plugins, into the install folder (SPEAKER_HOME, default ~/speaker)")
   .option("--yes", "take every default: the local-folder pack, sharing <install folder>/shared")
   .option("--dir <dir>", "the install folder")
   .option("--packs <ids>", "comma-separated pack ids, such as local-folder,obsidian")
@@ -43,7 +43,7 @@ program
 
 program
   .command("bottle")
-  .description("host checks and ~/.bottle/config.json (BOTTLE_HOME moves it)")
+  .description("only bottle, on the computer that runs the agents' VMs: host checks, speaker's URL and the model, in ~/speaker/bottle/config.json")
   .option("--yes", "take every default, so scripts never prompt (needs --speaker-url and --model-endpoint)")
   .option("--speaker-url <url>", "speaker's URL from this machine: http://127.0.0.1:3000 when speaker runs here, else e.g. http://192.168.1.10:3000")
   .option("--model-endpoint <host:port>", "the local model server, an OpenAI-compatible host:port, or none for hosted models only")
@@ -56,7 +56,7 @@ program
 const here = import.meta.dirname;
 const speakerEnv = () => {
   const file = join(installDir(), ".env");
-  return existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : fail(`${file} is missing`, "run mise run init all");
+  return existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : fail(`${file} is missing`, "run mise run init single-machine");
 };
 const health = async () => {
   const env = speakerEnv();
@@ -104,7 +104,7 @@ const speakerChecks: Check[] = [
     "speaker",
     async () => {
       const { env, up } = await health();
-      if (!up) return fail(`speaker does not answer on port ${env.PORT ?? 3000}`, "mise run speaker:up (Docker), or mise run init all");
+      if (!up) return fail(`speaker does not answer on port ${env.PORT ?? 3000}`, "mise run speaker:up (Docker), or mise run init single-machine");
       return up.locked ? fail("speaker is locked", `sign in at ${env.PUBLIC_URL}/admin`) : "speaker is reachable and unlocked";
     },
   ],
@@ -169,12 +169,12 @@ const runChecks = async () => {
   if (!bottle) console.log(`skip  bottle: not set up (${configPath} is missing); mise run init bottle`);
 };
 
-program.command("check").description("read-only: is Docker, speaker and (if set up) bottle ready; exits 1 with the fix for each failure").action(runChecks);
+program.command("check").description("changes nothing: tests Docker, speaker and (if set up) bottle, and prints the fix for each failure").action(runChecks);
 
 // One command for a single laptop. Each step is skipped when its result exists, so rerunning after the owner acts in /admin continues where it stopped.
 program
-  .command("all")
-  .description("single-laptop setup: speaker, bottle, packs, start speaker, register bottle, then check; rerun after each owner step in /admin")
+  .command("single-machine")
+  .description("everything on this computer: speaker (in Docker), bottle and the starter packs, then check; run it again after each step in /admin")
   .action(async () => {
     const step = (...args: string[]) => spawnSync(process.execPath, args, { stdio: "inherit" }).status === 0 || process.exit(1);
     const init = (...args: string[]) => step(join(here, "init.ts"), ...args);
@@ -183,7 +183,7 @@ program
     // Speaker runs in Docker here, because the shared-folder starter is served from inside its container; the owner sets the password in /admin.
     if (!existsSync(envFile)) {
       mkdirSync(installDir(), { recursive: true });
-      writeFileSync(envFile, "# Written by `mise run init all`.\nPUBLIC_URL=http://127.0.0.1:3000\nPORT=3000\nPROXY_PORT=3128\nSSH_PORT=2222\n", { mode: 0o600 });
+      writeFileSync(envFile, "# Written by `mise run init single-machine`.\nPUBLIC_URL=http://127.0.0.1:3000\nPORT=3000\nPROXY_PORT=3128\nSSH_PORT=2222\n", { mode: 0o600 });
     }
     const env = speakerEnv();
     const configPath = configPathFromEnv();
@@ -194,14 +194,14 @@ program
     const { up } = await health();
     if (!up) {
       if (spawnSync("mise", ["run", "speaker:up"], { cwd: here, stdio: "inherit" }).status !== 0) process.exit(1);
-      return console.log(`Started speaker. Open ${env.PUBLIC_URL}/admin and set (or enter) the owner password, then run mise run init all again.`);
+      return console.log(`Started speaker. Open ${env.PUBLIC_URL}/admin and set (or enter) the owner password, then run mise run init single-machine again.`);
     }
-    if (up.locked) return console.log(`Speaker is locked: sign in at ${env.PUBLIC_URL}/admin, then run mise run init all again.`);
+    if (up.locked) return console.log(`Speaker is locked: sign in at ${env.PUBLIC_URL}/admin, then run mise run init single-machine again.`);
     const config = loadConfig(configPath);
     if (!existsSync(join(config.stateRoot, "speaker.token"))) {
       if (!guestLoaded(config)) step(cli, "pull");
       step(cli, "register");
-      return console.log("Approve this machine in /admin (link above), then run mise run init all again.");
+      return console.log("Approve this machine in /admin (link above), then run mise run init single-machine again.");
     }
     await runChecks();
   });

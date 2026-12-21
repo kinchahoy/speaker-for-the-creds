@@ -125,11 +125,11 @@ mise trust && mise install
 **3. Setup.** One command sets up bottle and the starter packs, starts speaker in its container (on `127.0.0.1:3000`, reachable only from this machine), registers this machine and checks the result. It skips any step already done, so run it again after each of the two things only the owner can do:
 
 ```sh
-mise run init all    # asks the model server (127.0.0.1:9931 for Llama, 8080 for llama-server, none for hosted) and which packs
+mise run init single-machine    # asks the model server (127.0.0.1:9931 for Llama, 8080 for llama-server, none for hosted) and which packs
 ```
 
-1. The first run builds speaker's image, which takes a few minutes. Open http://127.0.0.1:3000/admin, choose the owner password, and run `mise run init all` again. It pulls the prebuilt VM image and Pi tree from GHCR (several GB; `mise run bottle build` builds them instead) and registers this machine.
-2. Approve this machine at the link it prints, and run `mise run init all` once more. It ends with `mise run init check`, which you can run any time: one `ok` or `FAIL ... Fix:` line each for Docker, ports, speaker, KVM, the guest image and the host approval.
+1. The first run builds speaker's image, which takes a few minutes. Open http://127.0.0.1:3000/admin, choose the owner password, and run `mise run init single-machine` again. It pulls the prebuilt VM image and Pi tree from GHCR (several GB; `mise run bottle build` builds them instead) and registers this machine.
+2. Approve this machine at the link it prints, and run `mise run init single-machine` once more. It ends with `mise run init check`, which you can run any time: one `ok` or `FAIL ... Fix:` line each for Docker, ports, speaker, KVM, the guest image and the host approval.
 
 Speaker keeps every key encrypted and stays locked after each restart until the owner signs in. To run speaker without Docker, use `mise run init speaker` and `mise run speaker`; the shared-folder starter needs the container.
 
@@ -204,7 +204,9 @@ _AI-drafted_
 
 | Command | Purpose |
 | --- | --- |
-| `mise run init speaker \| bottle` | First-time setup |
+| `mise run init single-machine` | Set up everything on this computer |
+| `mise run init speaker \| bottle \| packs` | Set up only that part |
+| `mise run init check` | Test the setup and print the fix for each failure |
 | `mise run install` / `install:locked` / `lock` | Install newest releases / install lockfile / update lockfile |
 | `mise run check` / `test` / `format` | Typecheck, lint, format-check; run tests; format |
 | `mise run speaker` / `speaker:up` | Run speaker locally / in its hardened container |
