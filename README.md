@@ -2,7 +2,7 @@
 
 _AI-drafted, except the first bullet_
 
-- `✍︎` Agents are not allowed access to the underlying credential (e.g. your openrouter or homeassistant key), instead they need to ask you for a short lived credential that can be used to make calls similiar to ones they would have, but are intermediated by Speaker for thr creds
+- `✍︎` Agents are not allowed access to the underlying credential (e.g. your openrouter or homeassistant key), instead they need to ask you for a short lived credential that can be used to make calls similar to ones they would have, but are intermediated by Speaker for the creds
 - When an agent makes a request you can see what it wants, why and for how long, and approve or deny it on your phone, in your browser or inside Herdr
 - Access is timebound and finegrained (e.g. read rights to your obsidian notes, one github repo, or a single folder over SFTP) and you can revoke it whenever you want
 - Agents call APIs, git, SSH and MCPs like they normally would (e.g. plain curl or git push) with nothing extra to install
