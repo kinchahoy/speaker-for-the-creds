@@ -751,7 +751,7 @@ function guideControls() {
 
 // Each visit opens on either castle. The toggle and the moon pick one by ?castle.
 const castleNav = (inClay: boolean) =>
-  html`<a class="moon" href="/?castle=${inClay ? 'pixels' : 'clay'}" aria-label="The moon"></a><nav class="castles" aria-label="Castle"><a href="/?castle=pixels"${inClay ? '' : raw(' aria-current="page"')}>Pixels</a><a href="/?castle=clay"${inClay ? raw(' aria-current="page"') : ''}>Clay</a></nav>`
+  html`<a class="moon" href="/?castle=${inClay ? 'pixels' : 'clay'}" aria-label="The moon"></a><nav class="castles" aria-label="Castle"><a href="/?castle=pixels"${inClay ? '' : raw(' aria-current="page"')}>pixelart</a><a href="/?castle=clay"${inClay ? raw(' aria-current="page"') : ''}>claymation</a></nav>`
 const sceneLabel =
   'The Speaker keeps the original keys. A little tracked droid receives a temporary key that lights just one castle door.'
 const pixelScene = html`<div class="scene"><canvas width="240" height="150" data-art="data:image/png;base64,${castleArt}" role="img" aria-label="${sceneLabel}"></canvas>${castleNav(false)}</div><script>(${raw(castle.toString())})(${raw(beats.toString())}, ${raw(JSON.stringify(story))})</script>`
