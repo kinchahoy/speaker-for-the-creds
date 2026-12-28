@@ -329,7 +329,6 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
     .use('/_speaker/help', etag())
     .get('/_speaker/help', (c) => c.text(withAddress(c, core.skill), 200, markdown))
     .get('/_speaker/enroll.sh', (c) => c.text(withAddress(c, core.enroll), 200, { 'content-type': 'text/plain' }))
-    .get('/_speaker/clay', (c) => c.html(frontPage(withAddress(c, core.skill), true)))
     .get(
       `${clayFiles}/:file{(three/build|three/examples/jsm|claymation/skills/claymation/assets)/.+\\.js}`,
       compress(),
@@ -351,7 +350,9 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
             !/(curl|wget|python|node|undici|httpie|claude|anthropic|openai|bot|fetch|spider|crawler|go-http|headless)/i.test(
               ua,
             )))
-      return browser ? c.html(frontPage(withAddress(c, core.skill))) : c.text(withAddress(c, core.skill), 200, markdown)
+      if (!browser) return c.text(withAddress(c, core.skill), 200, markdown)
+      const castle = c.req.query('castle') ?? (Math.random() < 0.5 ? 'clay' : 'pixels')
+      return c.html(frontPage(withAddress(c, core.skill), castle === 'clay'))
     })
     .post('/_speaker/agents', locked, enrollGuard, enrollmentLimit, async (c) => {
       const { tokenHash, want, reason, duration, sshKey, ...identity } = enrollSchema.parse(await c.req.json())

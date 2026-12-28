@@ -276,7 +276,11 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 .front .scene{position:relative}
 .front .moon{position:absolute;left:59%;top:18%;width:8%;height:14%;border-radius:50%}
 .front .clay .moon{top:11%}
-.front .other{display:inline-block;padding:6px 0;margin-top:8px;font-size:14px}
+.front .castles{position:absolute;right:12px;bottom:12px;display:flex;padding:3px;border-radius:99px;background:#060315b3;font-size:13px;line-height:1}
+.front .castles a{padding:8px 13px;border-radius:99px;color:#d9cfff;text-decoration:none}
+.front .castles a:hover{color:#fff}
+.front .castles [aria-current]{background:#fff7c6;color:#1a1236;view-transition-name:castle}
+@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}
 .front .clay canvas{aspect-ratio:8/5;image-rendering:auto}
 .front .clay p{position:absolute;inset:0;display:grid;place-items:center;margin:0;color:#fff7c6;pointer-events:none}
 .front .mode{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--line);border-radius:8px;background:none;color:var(--text,inherit);font-size:20px;line-height:1;cursor:pointer}
@@ -745,17 +749,20 @@ function guideControls() {
   for (const code of guide.querySelectorAll('pre code')) copy(code.parentElement!, 'Copy', code.textContent!)
 }
 
+// Each visit opens on either castle. The toggle and the moon pick one by ?castle.
+const castleNav = (inClay: boolean) =>
+  html`<a class="moon" href="/?castle=${inClay ? 'pixels' : 'clay'}" aria-label="The moon"></a><nav class="castles" aria-label="Castle"><a href="/?castle=pixels"${inClay ? '' : raw(' aria-current="page"')}>Pixels</a><a href="/?castle=clay"${inClay ? raw(' aria-current="page"') : ''}>Clay</a></nav>`
 const sceneLabel =
   'The Speaker keeps the original keys. A little tracked droid receives a temporary key that lights just one castle door.'
-const pixelScene = html`<div class="scene"><canvas width="240" height="150" data-art="data:image/png;base64,${castleArt}" role="img" aria-label="${sceneLabel}"></canvas><a class="moon" href="/_speaker/clay" aria-label="The moon"></a></div><a class="other" href="/_speaker/clay">See it in clay</a><script>(${raw(castle.toString())})(${raw(beats.toString())}, ${raw(JSON.stringify(story))})</script>`
+const pixelScene = html`<div class="scene"><canvas width="240" height="150" data-art="data:image/png;base64,${castleArt}" role="img" aria-label="${sceneLabel}"></canvas>${castleNav(false)}</div><script>(${raw(castle.toString())})(${raw(beats.toString())}, ${raw(JSON.stringify(story))})</script>`
 
-// The easter egg behind the moon: the same story in clay (github.com/fournarin/claymation). Its moon leads back.
+// The same story in clay (github.com/fournarin/claymation).
 export const clayFiles = '/_speaker/clay/files'
-const clayScene = html`<div class="scene clay"><canvas role="img" aria-label="${sceneLabel}"></canvas><p>Rolling out the clay…</p><a class="moon" href="/" aria-label="The moon"></a></div><a class="other" href="/">See it in pixels</a><script type="importmap">${raw(JSON.stringify({ imports: { three: `${clayFiles}/three/build/three.module.js`, 'three/addons/': `${clayFiles}/three/examples/jsm/`, 'claymation/mount': `${clayFiles}/claymation/skills/claymation/assets/stage/stage.js` } }))}</script><script type="module">import { mountStage } from 'claymation/mount'
+const clayScene = html`<div class="scene clay"><canvas role="img" aria-label="${sceneLabel}"></canvas><p>Rolling out the clay…</p>${castleNav(true)}</div><script type="importmap">${raw(JSON.stringify({ imports: { three: `${clayFiles}/three/build/three.module.js`, 'three/addons/': `${clayFiles}/three/examples/jsm/`, 'claymation/mount': `${clayFiles}/claymation/skills/claymation/assets/stage/stage.js` } }))}</script><script type="module">import { mountStage } from 'claymation/mount'
 const [canvas, note] = document.querySelector('.clay').children
 mountStage({ canvas, note, params: new URLSearchParams(location.search), scene: { meta: ${raw(JSON.stringify(clayMeta))}, build: (ctx) => (${raw(clay.toString())})(ctx, ${raw(beats.toString())}) } }).catch((error) => { note.textContent = 'The clay needs WebGL to set.'; throw error })</script>`
 
-export const frontPage = (help: string, inClay = false) => {
+export const frontPage = (help: string, inClay: boolean) => {
   const clean = help.replace(/^---\n[\s\S]*?\n---\n/, '')
   const split = clean.indexOf('\n---\n')
   const introMd = split === -1 ? '' : clean.slice(0, split)

@@ -71,16 +71,13 @@ export function clay({ THREE, kit, scene, camera, set, aspect }: SceneContext, b
   place(model(wall, [5.3, -0.1, 4.7, 0.25], 0x6a54b4, 26, { paint: stone }), 0, 0, wallZ)
   place(model(ground, [5.3, -0.2, 0.08, 3.4], 0x57439c, 24, { paint: tile }), 0, 0, 0)
 
-  // Outside the window: night sky, a crescent moon, stars and far towers.
+  // Outside the window: night sky, a crescent moon and stars.
   const bite = op.move(op.rotateX(sd.cylinder(0, 0, 0, 0.25, 1, 0.02), PI / 2), -0.15, 0.09, 0)
   const moon = model(op.carve(0.03, sd.sphere(0, 0, 0, 0.3), bite), [0.35, -0.35, 0.35, 0.35], 0xffe9a8, 70)
   place(shine(moon, 0xffd98a, 0.75), 1.02, 2.98, wallZ - 0.25)
   place(flat(2.4, 2.4, 0x2b1d6b), 0.55, 2.95, wallZ - 0.7)
   const starY = [3.3, 3.45, 2.75, 2.7]
   const stars = [0.15, 0.5, 0.1, 0.62].map((x, i) => place(light(0.035, 0xffeeb0), x, starY[i], wallZ - 0.4))
-  const tower = model(sd.cone(0, 0, 0, 0.17, 0.02, 0.9), [0.25, -0.05, 1, 0.25], 0x3f2d8c, 40)
-  for (const x of [0, 0.35, 0.8]) place(tower.clone(), x, 1.65 + 0.3 * (x % 0.8), wallZ - 0.4)
-  place(model(sd.capsule([0, 0, 0], [0, 1.95, 0], 0.035), [0.07, -0.05, 2, 0.07], 0x33245f, 60), 0.55, 1.7, wallZ)
   place(model(sd.box(0, 0, 0, 0.92, 0.08, 0.2, 0.05), [1, -0.12, 0.12, 0.25], 0x8a74d0, 36), 0.55, 1.72, wallZ + 0.12)
 
   // Shelves of books.
@@ -88,22 +85,20 @@ export function clay({ THREE, kit, scene, camera, set, aspect }: SceneContext, b
   const sides = pair.map((s) => sd.box(s, 1.28, 0, 0.07, 1.36, 0.24, 0.03))
   const shelf = model(op.union(...boards, ...sides), [1.12, -0.1, 2.7, 0.28], 0x8a4f2c, 34)
   place(shelf, -1.7, 0.08, wallZ + 0.36)
-  const books = [0xc8453f, 0x3f8fb8, 0xd99a3a, 0x7b56c4, 0x5d9a55].map((color) =>
-    model(sd.box(0, 0.27, 0, 0.075, 0.27, 0.15, 0.03), [0.1, -0.03, 0.57, 0.18], color, 50),
-  )
+  const spine = model(sd.box(0, 0.27, 0, 0.075, 0.27, 0.15, 0.03), [0.1, -0.03, 0.57, 0.18], 0xffffff, 50)
+  const dyes = [0xc8453f, 0x3f8fb8, 0xd99a3a, 0x7b56c4, 0x5d9a55].map((dye) => kit.clay(dye, { vertexColors: true }))
   for (let i = 0; i < 27; i++) {
-    const book = place(books[(i * 7) % 5].clone(), -0.84 + (i % 9) * 0.205, 0.05 + 0.85 * floor(i / 9), 0.04, shelf)
+    const book = place(spine.clone(), -0.84 + (i % 9) * 0.205, 0.05 + 0.85 * floor(i / 9), 0.04, shelf)
+    book.material = dyes[(i * 7) % 5]
     book.scale.y = 0.85 + 0.35 * abs(sin(i * 4.1))
     book.rotation.z = 0.05 * sin(i * 3.7)
   }
 
-  // Keys. Each master hangs over the desk; the droid only ever carries a small copy, which starts and ends as a plain
-  // lump: only the master keeps its shape.
-  const triangle: Shape = (x, y, z) => max(abs(x) * 0.88 + y * 0.47 - 0.12, -y - 0.14, abs(z) - 0.06)
+  // Keys. Each master hangs over the desk; the droid only ever carries a small copy, pulled off the end.
   const heads = [
     op.rotateZ(sd.box(0, 0, 0, 0.15, 0.15, 0.06, 0.03), PI / 4),
     op.rotateX(sd.cylinder(0, 0, 0, 0.19, 0.06, 0.03), PI / 2),
-    triangle,
+    ((x, y, z) => max(abs(x) * 0.88 + y * 0.47 - 0.12, -y - 0.14, abs(z) - 0.06)) as Shape,
   ]
   const keys = heads.map((head, i) => {
     const teeth = [0.4, 0.53].map((y) => sd.capsule([0, -y, 0], [0.15, -y, 0], 0.035))
@@ -120,9 +115,9 @@ export function clay({ THREE, kit, scene, camera, set, aspect }: SceneContext, b
     place(key.clone(), 0, -0.5, 0, master)
     return master
   })
-  const copies = keys.map((key) => {
-    key.material = kit.clay(0xffffff, { vertexColors: true })
-    return place(key, 0, 0, 0)
+  const copies = keys.map((key, i) => {
+    key.material = kit.clay(doors[i].color, { vertexColors: true })
+    return place(shine(key, doors[i].color), 0, 0, 0)
   })
 
   // Doors: the leaf swings into a lit passage behind the wall.
@@ -210,16 +205,16 @@ export function clay({ THREE, kit, scene, camera, set, aspect }: SceneContext, b
   const sheet = sd.box(0, 0.2, 0, 0.14, 0.2, 0.018, 0.015)
   const paper = place(model(sheet, [0.18, -0.03, 0.43, 0.05], 0xfff3d2, 110, { lumps: 0.3, paint: lines }), 0, 0, 0)
 
-  const paint = new THREE.Color()
-  const [at, from, to] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]
-  const made = new THREE.Vector3(-1.5, 2.3, -0.45)
+  // A point on a posed thing, as a stop in the room.
+  const on = (thing: Object3D, x: number, y: number, z: number) =>
+    thing.localToWorld(new THREE.Vector3(x, y, z)).toArray()
   // Where the request lands, by visit: over the face, on the brow like a hat, or under the eyes like a beard.
   const spotY = [0.02, 0.42, -0.38]
   const spotZ = [0.42, 0.3, 0.5]
   return {
     resize: fit,
     update(time: number, frame: number) {
-      const { visit, lit, open, keeper, droid: d, paper: p, key: k } = beats(time, frame)
+      const { follow, visit, lit, open, keeper, droid: d, paper: p, key: k } = beats(time, frame)
       const twos = floor(frame / 2),
         gateX = doors[visit].x,
         master = masters[visit]
@@ -253,8 +248,7 @@ export function clay({ THREE, kit, scene, camera, set, aspect }: SceneContext, b
         lid.rotation.z = -side * keeper.frown
       })
 
-      const x = mix(mix(4.3, -0.75, d.arrive), gateX, d.travel),
-        z = mix(mix(0.9, -0.55, d.travel), wallZ - 1.25, d.enter)
+      const [x, z] = follow(d.leg, [4.3, 0.9], [-0.75, 0.9], [gateX, -0.55], [gateX, wallZ - 1.25])
       droid.visible = d.shown
       droid.position.set(x, 0, z)
       droid.rotation.set(d.lean, mix(mix(d.yaw, Math.atan2(gateX + 0.75, -1.45), d.spin), PI, d.turn), 0.02 * d.rock)
@@ -268,31 +262,25 @@ export function clay({ THREE, kit, scene, camera, set, aspect }: SceneContext, b
       masters.forEach((m, i) => (m.rotation.z = 0.02 * sin((time * PI) / 1.5 + i) + (i === visit ? k.knock : 0)))
       for (const posed of [droid, speaker, master]) posed.updateMatrixWorld()
 
-      droid.localToWorld(from.set(0, 0.5, 0.27))
-      head.localToWorld(to.set(0, spotY[visit], spotZ[visit]))
-      arm.localToWorld(at.set(0.7, -0.36, 0.06))
+      const mouth = on(droid, 0, 0.5, 0.27)
+      const face = on(head, 0, spotY[visit], spotZ[visit])
       paper.visible = p.printed > 0 && p.tuck < 1
-      paper.position.lerpVectors(from, to, p.fly).lerp(at, p.peel)
-      paper.position.y += 0.45 * sin(PI * p.fly)
+      paper.position.fromArray(follow(p.leg, mouth, face, on(arm, 0.7, -0.36, 0.06)))
+      paper.position.y += 0.45 * p.hop
       paper.scale.setScalar(1 - 0.85 * p.tuck)
       paper.scale.y *= max(0.01, p.printed)
       paper.rotation.set(-0.15 - 2 * PI * (p.fly % 1) - 0.3 * (p.fly - p.peel), mix(droid.rotation.y, 0.35, p.fly), 0)
 
       master.children[1].scale.set(1 / Math.sqrt(k.stretch), k.stretch, 1)
-      claw.localToWorld(at.set(0, 0.22, 0.32))
       copies.forEach((copy, i) => (copy.visible = i === visit && k.shown))
       const copy = copies[visit]
-      master.localToWorld(to.set(0, -1.2, 0.2))
-      copy.position.lerpVectors(to, made, k.drop * k.drop).lerp(at, k.toss)
-      copy.position.lerp(to.set(gateX + 0.14, 0.95, wallZ + 0.2), k.lock)
-      copy.position.y += 0.5 * sin(PI * k.toss) + 0.25 * k.gone
+      const pulled = on(master, 0, -1.2, 0.2)
+      const held = on(claw, 0, 0.22, 0.32)
+      copy.position.fromArray(follow(k.leg, pulled, [-1.5, 2.3, -0.45], held, [gateX + 0.14, 0.95, wallZ + 0.2]))
+      copy.position.y += 0.5 * k.hop + 0.25 * k.gone
       copy.scale.setScalar(0.62 * (1 - 0.35 * k.lock))
       copy.rotation.set(-1.2 * k.lock, 0, 2 * PI * k.toss + 1.5 * k.twist)
-      const skin = copy.material as MeshStandardMaterial
-      skin.color.set(doors[visit].color).lerp(paint.set(0x0a0612), k.spent)
-      skin.emissive.copy(skin.color)
-      skin.transparent = k.gone > 0
-      skin.opacity = 1 - k.gone
+      Object.assign(copy.material, { transparent: k.gone > 0, opacity: 1 - k.gone })
     },
   }
 }

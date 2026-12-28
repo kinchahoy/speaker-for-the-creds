@@ -8,13 +8,12 @@ export async function castle(beats: Beats, story: typeof Story) {
   stage.imageSmoothingEnabled = false
   // Everything draws on ctx: the stage, or for a moment the droid's own small canvas, so it shrinks as one picture.
   let ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D = stage
-  const bot = new OffscreenCanvas(40, 24).getContext('2d')!
-  bot.translate(20, 24)
+  const small = new OffscreenCanvas(40, 24).getContext('2d')!
+  small.translate(20, 24)
   const art = new Image()
   art.src = canvas.dataset.art!
   await art.decode()
-  const { round, sin, cos, PI, max, abs, floor: down, sqrt } = Math
-  const mix = (a: number, b: number, p: number) => a + (b - a) * p
+  const { round, sin, cos, PI, min, max, abs, floor: down, sqrt } = Math
   const sprite = (sx: number, w: number, h: number, x: number, y: number) =>
     ctx.drawImage(art, sx, 150, w, h, round(x), round(y), w, h)
   const dot = (x: number, y: number, color: string, w = 1, h = 1) => {
@@ -28,31 +27,16 @@ export async function castle(beats: Beats, story: typeof Story) {
     { x: 197, sx: 0, sy: 216, torches: [181, 207], floor: 86, jewel: 50 },
     { x: 225, sx: 98, sy: 216, torches: [207, 235], floor: 91, jewel: 63 },
   ]
-  const copy = new OffscreenCanvas(13, 20).getContext('2d')!
   function draw(frame: number) {
-    const { visit, lit, open, keeper, droid, paper, key } = beats((frame / story.fps) % story.seconds, frame)
+    const { follow, visit, lit, open, keeper, droid, paper, key } = beats((frame / story.fps) % story.seconds, frame)
     const { x: gate, sx, sy, torches, floor, jewel } = doors[visit]
     ctx.drawImage(art, 0, 0, 240, 150, 0, 0, 240, 150)
     const flame = (x: number, y: number) => sprite(96 + 6 * ((down(frame / 3) + x) % 3), 5, 6, x - 2, y - 5)
     flame(4, 60)
     flame(9, 61)
-    if (frame % 55 > 1) sprite(132, 4, 2, 28, 64)
-    if (frame % 72 < 18) dot(136, 49, gold)
-    if (frame % 87 < 9) dot(83, 59, gold, 2)
-    const twinkle = (x: number, y: number, age: number) => {
-      if (age < 0 || age > 6) return
-      if (age >= 2 && age <= 4) {
-        dot(x - 1, y, '#a26fff', 3)
-        dot(x, y - 1, '#a26fff', 1, 3)
-      }
-      dot(x, y, '#fff7c6')
-    }
-    const beat = frame % 96
-    if (frame % 192 < 96) twinkle(126, 39, beat)
-    else {
-      twinkle(141, 37, beat)
-      twinkle(112, 34, beat - 2)
-    }
+    // One star or lamp at a time catches the light.
+    const spark = down(frame / 30) ** 2 % 5
+    if (frame % 30 < 5) sprite(116, 5, 5, [124, 139, 110, 134, 81][spark], [37, 35, 32, 47, 57][spark])
 
     // Torchlight fades in on the matching door, which then slides into its jamb.
     if (lit) {
@@ -73,7 +57,7 @@ export async function castle(beats: Beats, story: typeof Story) {
     if (open) inDoor(128, 46, 28, -6)
     if (droid.enter < 1) leaf()
 
-    // The Speaker: the hood nods, two eyes open in the dark, and the hand rises.
+    // The Speaker: the hood nods, two eyes open in the dark, and the hand rises or points.
     const nod = keeper.nod + 0.15 * keeper.breath > 0.4 ? 1 : keeper.nod < -0.1 ? -1 : 0
     if (nod) {
       if (nod > 0) dot(21, 55, ink, 15)
@@ -84,16 +68,17 @@ export async function castle(beats: Beats, story: typeof Story) {
       dot(x + round(1.4 * keeper.turn), 65 + nod - wide, keeper.wake > 0.2 ? gold : '#a04020', 2, 1 + wide)
     }
     const rise = round(4 * max(0, keeper.raise))
+    const reach = round(12 * max(0, keeper.swing + 0.2))
     dot(37, 70, ink, 12, 10)
-    for (let i = 0; i < 5; i++) ctx.drawImage(art, 37 + i, 70, 1, 10, 37 + i, 70 - round((rise * i) / 4), 1, 10)
-    ctx.drawImage(art, 42, 70, 7, 10, 42, 70 - rise, 7, 10)
+    for (let i = 0; i < 5 + reach; i++)
+      ctx.drawImage(art, 37 + min(i, 4), 70, 1, 10, 37 + i, 70 - round((rise * min(i, 4)) / 4), 1, 10)
+    ctx.drawImage(art, 42, 70, 7, 10, 42 + reach, 70 - rise, 7, 10)
 
     // The droid is a little tank, nine rows of body on five of tracks. Its visor slides round the body to look about.
-    const x = mix(mix(254, 62, droid.arrive), gate, droid.travel),
-      y = mix(mix(mix(133, 105, droid.arrive), floor + 4, droid.travel), floor - 14, droid.enter)
-    const size = 1 - 0.2 * droid.travel - 0.25 * droid.enter
+    const inside = [gate, floor - 14, 0.55]
+    const [x, y, size] = follow(droid.leg, [254, 133, 1], [62, 105, 1], [gate, floor + 4, 0.8], inside)
     if (droid.shown) {
-      ctx = bot
+      ctx = small
       ctx.clearRect(-20, -24, 40, 24)
       ctx.save()
       ctx.drawImage(art, 56, 159, 16, 5, -8, -5, 16, 5)
@@ -121,7 +106,7 @@ export async function castle(beats: Beats, story: typeof Story) {
       ctx.save()
       ctx.translate(round(x), round(y))
       if (droid.spin < 0.5) ctx.scale(-1, 1)
-      ctx.drawImage(bot.canvas, -round(w / 2), -h, w, h)
+      ctx.drawImage(small.canvas, -round(w / 2), -h, w, h)
       ctx.restore()
     }
     if (droid.enter === 1) leaf()
@@ -130,9 +115,8 @@ export async function castle(beats: Beats, story: typeof Story) {
     if (paper.printed && paper.tuck < 1) {
       const py = [60, 51, 68][visit]
       const h = round(11 * paper.printed * abs(cos(2 * PI * paper.fly)) * (1 - paper.tuck))
-      const left = mix(mix(58, 28, paper.fly), 41, paper.peel),
-        bottom = mix(mix(91, py + 11, paper.fly), 72, paper.peel) - 9 * sin(PI * paper.fly)
-      if (h) ctx.drawImage(art, 77, 150, 8, h, round(left), round(bottom - h), 8, h)
+      const [left, bottom] = follow(paper.leg, [58, 91], [28, py + 11], [41, 72])
+      if (h) ctx.drawImage(art, 77, 150, 8, h, round(left), round(bottom - 9 * paper.hop - h), 8, h)
     }
 
     // The master key stretches and shakes on its hook.
@@ -141,27 +125,15 @@ export async function castle(beats: Beats, story: typeof Story) {
       dot(jewel - 6, 40, ink, 12, 20)
       ctx.drawImage(art, jewel - 6, 40, 12, 20, jewel - round(w / 2 - 6 * key.knock), 40, w, round(20 * key.stretch))
     }
-    // The copy takes its colour in a canvas of its own.
-    const kx = mix(mix(mix(jewel, 47, key.drop), x + 13 * size * mix(-1, 1, droid.spin), key.toss), gate, key.lock),
-      ky =
-        mix(mix(mix(56, 45, key.drop ** 2), y - 30 * size, key.toss), 64, key.lock) -
-        10 * sin(PI * key.toss) -
-        5 * key.gone
-    ctx.globalAlpha = 1 - key.gone
     if (key.shown) {
-      const scale = 0.78 * (1 - 0.4 * key.lock)
-      const w = round(13 * scale * (1 - 0.6 * key.twist)),
-        h = round(20 * scale)
-      copy.globalCompositeOperation = 'copy'
-      copy.globalAlpha = 1
-      copy.drawImage(art, 56 + visit * 14, 174, 13, 20, 0, 0, 13, 20)
-      copy.globalCompositeOperation = 'source-atop'
-      copy.globalAlpha = key.spent
-      copy.fillStyle = ink
-      copy.fillRect(0, 0, 13, 20)
-      if (w && h) ctx.drawImage(copy.canvas, round(kx - w / 2), round(ky), w, h)
+      const claw = [x + (droid.spin * 26 - 13) * size, y - 14 * size, 1]
+      const [kx, ky, scale] = follow(key.leg, [jewel, 72, 1], [47, 61, 1], claw, [gate, 73, 0.6])
+      const [w, h] = [round(13 * scale * (1 - 0.6 * key.twist)), round(20 * scale)]
+      const top = round(ky - h - 10 * key.hop - 5 * key.gone)
+      ctx.globalAlpha = 1 - key.gone
+      ctx.drawImage(art, 56 + visit * 14, 174, 13, 20, round(kx - w / 2), top, w, h)
+      ctx.globalAlpha = 1
     }
-    ctx.globalAlpha = 1
   }
 
   // Start at the desk, on any of the three visits. Reduced motion shows the grant instead.

@@ -5,7 +5,7 @@
 export type Beats = typeof beats
 
 // One 24 second visit per door, three in all; `still` is the grant, for reduced motion.
-export const story = { fps: 12, visit: 24, seconds: 72, still: 14.3 }
+export const story = { fps: 12, visit: 24, seconds: 72, still: 16 }
 
 export function beats(time: number, frame: number) {
   const { sin, PI, min, max, floor } = Math
@@ -29,6 +29,12 @@ export function beats(time: number, frame: number) {
       return v + (to - v) * phase(start, length)
     }, value)
   const blink = (...times: number[]) => times.some((b) => t >= b && t < b + 0.17)
+
+  // Where a thing is on its route: `leg` counts the stops passed, and each castle gives the stops in its own space.
+  const follow = (leg: number, ...stops: number[][]) => {
+    const i = min(floor(leg), stops.length - 2)
+    return stops[i].map((from, axis) => from + (stops[i + 1][axis] - from) * (leg - i))
+  }
 
   // Asleep until the request lands on its face. It peels the paper off, stares, reads both lines, stares again, sighs,
   // and only then raises a hand to the rack. It is asleep again before the door has shut.
@@ -74,6 +80,8 @@ export function beats(time: number, frame: number) {
   }
   const droid = {
     ...trip,
+    // From off stage to the desk, its door, and inside.
+    leg: trip.arrive + trip.travel + trip.enter,
     shown: t < 23.6,
     rock: Object.values(trip).some((p) => p > 0 && p < 1) ? [0, 1, 0, -1][twos % 4] : 0,
     yaw: pose(-1.45, '2.6 -1 0.5, 15.9 -1.25 0.2'),
@@ -90,7 +98,7 @@ export function beats(time: number, frame: number) {
     // Where it looks: 0 ahead, 1 at the camera, 2 at its door, and PI right round behind it.
     look: pose(
       0,
-      '3.4 -0.7, 4 1, 4.5 -0.7, 4.7 0, 6.4 -0.8 0.12, 6.9 1, 7.4 -0.8, 8.3 1, 9.2 -0.5, 10.5 0.9, 11.2 -0.7, 14.1 2 0.17, 14.6 -0.7 0.17, 15.4 0.9, 15.9 0, 21.3 3.14, 21.8 0',
+      '3.4 -0.7, 4 1, 4.5 -0.7, 4.7 0, 6.4 -0.8 0.12, 6.9 1, 7.4 -0.8, 8.3 1, 9.2 -0.5, 10.5 0.9, 11.2 -0.7, 15.4 0.9, 15.85 2 0.17, 16.3 0 0.5, 21.3 3.14, 21.8 0',
     ),
     chin: pose(0, '12.6 -0.3, 14.9 0.1 0.2, 15.9 0'),
     blink: blink(4.2, 7.1, 8.6, 8.9, 14.35, 21.5),
@@ -100,32 +108,41 @@ export function beats(time: number, frame: number) {
   }
 
   // The request ratchets out of the slot, flies, and sticks to the Speaker until a hand peels it off.
+  // Its stops are the slot, the face and the hand.
+  const fly = along(5.73, 0.58)
+  const peel = phase(7.7, 0.3)
   const paper = {
     printed: t < 4.7 ? 0 : min(1, floor(1 + (t - 4.7) * 4) / 4),
-    fly: along(5.73, 0.58),
-    peel: phase(7.7, 0.3),
+    leg: fly + peel,
+    hop: sin(PI * fly),
+    fly,
+    peel,
     tuck: phase(10.9, 0.4),
   }
 
   // What Speaker does: it pulls on a master key like toffee until a small copy snaps off, and tosses that to the droid.
-  // The master never leaves its hook. The copy goes black on the last stretch to the door, turns once, and fades away.
+  // The master never leaves its hook. The copy turns once in the lock and fades away.
+  // Its stops are the stretched end of the master, the hand, the claw and the lock.
   const gone = along(20.95, 0.7)
+  const toss = along(14.9, 0.42)
+  const lock = phase(20.5, 0.25)
   const key = {
     stretch: pose(1, '12.2 1.4 0.4, 12.7 1.55 0.3, 13 1.9 0.2, 13.2 0.8 0.08, 13.3 1.1 0.1, 13.45 1 0.15'),
     knock: 0.25 * (phase(13.2, 0.08) - phase(13.6, 1.4)) * sin((t - 13.2) * 9),
     shown: t >= 13.2 && gone < 1,
-    spent: phase(18.6, 2.2),
     gone,
-    drop: along(13.2, 0.4),
-    toss: along(14.9, 0.42),
-    lock: phase(20.5, 0.25),
+    leg: along(13.2, 0.4) ** 2 + toss + lock,
+    hop: sin(PI * toss),
+    toss,
+    lock,
     twist: phase(20.75, 0.2),
   }
 
   return {
+    follow,
     visit,
-    // Torchlight comes up on the one door this key opens. The door thinks about it, opens, and slams behind the droid.
-    lit: phase(13.9, 0.25) - phase(23.65, 0.3),
+    // The Speaker points, and torchlight comes up on the one door this key opens. The door thinks about it, opens, and slams behind the droid.
+    lit: phase(15.75, 0.25) - phase(23.65, 0.3),
     open: pose(0, '21.9 1.06 0.45, 22.35 1 0.17, 23.4 0 0.2'),
     keeper: { ...keeper, tilt: keeper.tilt + 0.12 * (key.stretch - 1) },
     droid,
