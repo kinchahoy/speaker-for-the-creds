@@ -107,73 +107,15 @@ export function beats(time: number, frame: number) {
     tuck: phase(10.9, 0.4),
   }
 
-  // What Speaker does: it makes a small copy of a master key, which never leaves its hook, and tosses it to the droid.
-  // The copy is used up by the time it has turned in the lock, and fades away there.
-  // The page's #hash picks how it is made. Distances are in key heights, from the master.
-  const gone = along(20.95, 0.7),
-    carried = along(15.5, 5.4)
-  const plain = {
-    stretch: 1,
-    from: 13.2,
-    side: 0,
-    low: 0,
-    wide: 1,
-    tall: 1,
-    start: 0.62,
-    tint: '#a9a3b8',
-    shade: 0.15 + 0.85 * carried,
-    opacity: 1,
-    ember: false,
-  }
-  const styles: Record<string, Partial<typeof plain>> = {
-    // Pulled like toffee until it snaps in two. The small half goes grey on the way to the door.
-    taffy: {
-      stretch: pose(1, '12.2 1.4 0.4, 12.7 1.55 0.3, 13 1.9 0.2, 13.2 0.8 0.08, 13.3 1.1 0.1, 13.45 1 0.15'),
-      low: 0.8,
-    },
-    // The master's shadow, slid off sideways like a sticker.
-    shadow: {
-      from: 12.1,
-      side: 0.5 * phase(12.3, 0.8),
-      start: 1,
-      tint: '#6f52e8',
-      shade: 0.9,
-      opacity: 0.65 * phase(12.1, 0.3),
-    },
-    // Wax runs down over the master and slips off. It droops all the way.
-    wax: {
-      from: 12.1,
-      wide: 1.1 - 0.35 * carried,
-      tall: phase(12.1, 0.9) * (1 + 0.6 * carried),
-      start: 1.05,
-      tint: '#f4e6c4',
-      shade: 0.8,
-    },
-    // The master shivers, swells, and pops out a baby.
-    bud: {
-      stretch: 1 + (t > 12.1 && t < 12.7 ? 0.1 * ((twos % 2) * 2 - 1) : 0),
-      from: 12.7,
-      side: 0.6 * phase(12.7, 0.2),
-      wide: pose(0, '12.7 1.4 0.2, 12.95 0.85 0.12, 13.1 1 0.12'),
-      tall: pose(0, '12.7 0.8 0.2, 12.95 1.2 0.12, 13.1 1 0.12'),
-    },
-    // Struck off the master like a match, and burning down from then on.
-    match: {
-      from: 12.6,
-      side: 0.4 * phase(12.6, 0.15),
-      tall: 1 - 0.7 * carried,
-      tint: '#2a2236',
-      shade: 0.8 * carried,
-      ember: t > 12.7 && t < 21,
-    },
-  }
-  const how = { ...plain, ...(styles[location.hash.slice(1)] ?? styles.taffy) }
+  // What Speaker does: it pulls on a master key like toffee until a small copy snaps off, and tosses that to the droid.
+  // The master never leaves its hook. The copy goes black on the last stretch to the door, turns once, and fades away.
+  const gone = along(20.95, 0.7)
   const key = {
-    ...how,
-    opacity: how.opacity * (1 - gone),
+    stretch: pose(1, '12.2 1.4 0.4, 12.7 1.55 0.3, 13 1.9 0.2, 13.2 0.8 0.08, 13.3 1.1 0.1, 13.45 1 0.15'),
+    knock: 0.25 * (phase(13.2, 0.08) - phase(13.6, 1.4)) * sin((t - 13.2) * 9),
+    shown: t >= 13.2 && gone < 1,
+    spent: phase(18.6, 2.2),
     gone,
-    shown: t >= how.from && gone < 1,
-    knock: 0.25 * (phase(how.from, 0.08) - phase(how.from + 0.4, 1.4)) * sin((t - how.from) * 9),
     drop: along(13.2, 0.4),
     toss: along(14.9, 0.42),
     lock: phase(20.5, 0.25),

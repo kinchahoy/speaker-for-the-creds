@@ -158,7 +158,6 @@ export function clay({ THREE, kit, scene, camera, set, aspect }: SceneContext, b
   const candle = model(sd.cylinder(0, 0.12, 0, 0.055, 0.13, 0.03), [0.1, -0.03, 0.28, 0.1], 0xf4e6c4, 80)
   place(candle, -0.45, 0.85, 0.1, desk)
   const candleFlame = place(flame.clone(), -2.65, 1.17, 0.45)
-  const ember = place(flame.clone(), 0, 0, 0)
   const candleLight = place(new THREE.PointLight(0xffa040, 5, 5, 1.6), -2.4, 1.6, 0.95)
 
   // The Speaker: a robe, a hood that turns and nods on its own, eyes and brows in the dark, and one arm.
@@ -283,22 +282,17 @@ export function clay({ THREE, kit, scene, camera, set, aspect }: SceneContext, b
       claw.localToWorld(at.set(0, 0.22, 0.32))
       copies.forEach((copy, i) => (copy.visible = i === visit && k.shown))
       const copy = copies[visit]
-      master.localToWorld(to.set(0.9 * k.side, -0.5 - 0.9 * k.low, 0.2))
+      master.localToWorld(to.set(0, -1.2, 0.2))
       copy.position.lerpVectors(to, made, k.drop * k.drop).lerp(at, k.toss)
       copy.position.lerp(to.set(gateX + 0.14, 0.95, wallZ + 0.2), k.lock)
       copy.position.y += 0.5 * sin(PI * k.toss) + 0.25 * k.gone
-      copy.scale.set(max(0.01, k.wide), max(0.01, k.tall), 1)
-      copy.scale.multiplyScalar(mix(k.start, 0.62, k.drop) * (1 - 0.35 * k.lock))
+      copy.scale.setScalar(0.62 * (1 - 0.35 * k.lock))
       copy.rotation.set(-1.2 * k.lock, 0, 2 * PI * k.toss + 1.5 * k.twist)
       const skin = copy.material as MeshStandardMaterial
-      skin.color.set(doors[visit].color).lerp(paint.set(k.tint), k.shade)
+      skin.color.set(doors[visit].color).lerp(paint.set(0x0a0612), k.spent)
       skin.emissive.copy(skin.color)
-      skin.transparent = k.opacity < 1
-      skin.opacity = k.opacity
-      ember.visible = k.ember
-      ember.position.copy(copy.position)
-      ember.position.y -= 0.6 * copy.scale.y * (1 - k.lock)
-      flicker(ember, 0)
+      skin.transparent = k.gone > 0
+      skin.opacity = 1 - k.gone
     },
   }
 }

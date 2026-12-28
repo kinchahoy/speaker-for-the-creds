@@ -4,8 +4,12 @@ import type { Beats, story as Story } from './castle-beats.ts'
 
 export async function castle(beats: Beats, story: typeof Story) {
   const canvas = document.querySelector('canvas')!
-  const ctx = canvas.getContext('2d')!
-  ctx.imageSmoothingEnabled = false
+  const stage = canvas.getContext('2d')!
+  stage.imageSmoothingEnabled = false
+  // Everything draws on ctx: the stage, or for a moment the droid's own small canvas, so it shrinks as one picture.
+  let ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D = stage
+  const bot = new OffscreenCanvas(40, 24).getContext('2d')!
+  bot.translate(20, 24)
   const art = new Image()
   art.src = canvas.dataset.art!
   await art.decode()
@@ -84,29 +88,40 @@ export async function castle(beats: Beats, story: typeof Story) {
     for (let i = 0; i < 5; i++) ctx.drawImage(art, 37 + i, 70, 1, 10, 37 + i, 70 - round((rise * i) / 4), 1, 10)
     ctx.drawImage(art, 42, 70, 7, 10, 42, 70 - rise, 7, 10)
 
-    // The droid. Its head is the top nine rows of the sprite, so it can look round by itself.
+    // The droid is a little tank, nine rows of body on five of tracks. Its visor slides round the body to look about.
     const x = mix(mix(254, 62, droid.arrive), gate, droid.travel),
       y = mix(mix(mix(133, 105, droid.arrive), floor + 4, droid.travel), floor - 14, droid.enter)
-    const size = 1 - 0.28 * droid.travel - 0.34 * droid.enter
+    const size = 1 - 0.2 * droid.travel - 0.25 * droid.enter
     if (droid.shown) {
+      ctx = bot
+      ctx.clearRect(-20, -24, 40, 24)
+      ctx.save()
+      ctx.drawImage(art, 56, 159, 16, 5, -8, -5, 16, 5)
+      if (droid.rock) {
+        dot(-7, -3, ink, 13)
+        for (let i = 0; i < 6; i++) dot(-7 + 2 * i + (down(frame / 2) % 2), -3, '#a26fff')
+      }
+      if (droid.claw) {
+        for (let i = 0; i < 5; i++) dot(6 + i, -7 - round(i * droid.claw), '#a26fff', 2, 2)
+        sprite(88, 7, 5, 8, -11 - 5 * droid.claw)
+      }
+      ctx.translate(round(8 * droid.lean), 0)
+      dot(-5, -16, '#fff7c6', 1, 3)
+      dot(-6, -18, droid.bulb ? '#ff5a4a' : '#7a2438', 3, 2)
+      sprite(56, 16, 9, -8, -14)
+      const away = droid.turn > 0.5
+      if (!away || droid.look > 2.5) {
+        const visor = away ? -3 : round(-3 + 4 * sin(1.25 - droid.look))
+        dot(visor, -12, ink, 7, 4)
+        if (!droid.blink) for (const eye of [1, 4]) dot(visor + eye, -11, '#22eaff', 2, 2)
+      }
+      ctx.restore()
+      ctx = stage
+      const [w, h] = [round((40 * size) / sqrt(droid.squash)), round(24 * size * droid.squash)]
       ctx.save()
       ctx.translate(round(x), round(y))
-      ctx.scale((droid.spin < 0.5 ? -size : size) / sqrt(droid.squash), size * droid.squash)
-      dot(-11, -1, ink, 22)
-      ctx.drawImage(art, 56, 159, 18, 13, -9, -13, 18, 13)
-      if (droid.rock) for (let i = 0; i < 5; i++) dot(-8 + i * 3 + (down(frame / 2) % 3), -2, '#a26fff')
-      for (let i = 0; i <= 6; i++) dot(6 + i, -10 - round(i * droid.claw), '#a26fff', 2, 2)
-      sprite(88, 7, 5, 10, -14 - 6 * droid.claw)
-      ctx.translate(round(12 * droid.lean), 0)
-      const facing = droid.look > 2.5 || (droid.look > 0.5 && droid.look < 1.5)
-      ctx.save()
-      if (droid.look >= 1.5) ctx.scale(-1, 1)
-      sprite(56, 18, 9, -9, -22)
-      ctx.restore()
-      if (facing) dot(-6, -19, ink, 11, 3)
-      if (facing && !droid.blink) for (const eye of [-4, 1]) dot(eye, -19, '#22eaff', 2, 2)
-      dot(-5, -25, '#fff7c6', 1, 4)
-      dot(-6, -27, droid.bulb ? '#ff5a4a' : '#7a2438', 3, 2)
+      if (droid.spin < 0.5) ctx.scale(-1, 1)
+      ctx.drawImage(bot.canvas, -round(w / 2), -h, w, h)
       ctx.restore()
     }
     if (droid.enter === 1) leaf()
@@ -115,7 +130,7 @@ export async function castle(beats: Beats, story: typeof Story) {
     if (paper.printed && paper.tuck < 1) {
       const py = [60, 51, 68][visit]
       const h = round(11 * paper.printed * abs(cos(2 * PI * paper.fly)) * (1 - paper.tuck))
-      const left = mix(mix(49, 28, paper.fly), 41, paper.peel),
+      const left = mix(mix(58, 28, paper.fly), 41, paper.peel),
         bottom = mix(mix(91, py + 11, paper.fly), 72, paper.peel) - 9 * sin(PI * paper.fly)
       if (h) ctx.drawImage(art, 77, 150, 8, h, round(left), round(bottom - h), 8, h)
     }
@@ -127,29 +142,24 @@ export async function castle(beats: Beats, story: typeof Story) {
       ctx.drawImage(art, jewel - 6, 40, 12, 20, jewel - round(w / 2 - 6 * key.knock), 40, w, round(20 * key.stretch))
     }
     // The copy takes its colour in a canvas of its own.
-    const kx = mix(
-        mix(mix(jewel + 20 * key.side, 47, key.drop), x + 13 * size * mix(-1, 1, droid.spin), key.toss),
-        gate,
-        key.lock,
-      ),
+    const kx = mix(mix(mix(jewel, 47, key.drop), x + 13 * size * mix(-1, 1, droid.spin), key.toss), gate, key.lock),
       ky =
-        mix(mix(mix(40 + 20 * key.low, 45, key.drop ** 2), y - 36 * size, key.toss), 64, key.lock) -
+        mix(mix(mix(56, 45, key.drop ** 2), y - 30 * size, key.toss), 64, key.lock) -
         10 * sin(PI * key.toss) -
         5 * key.gone
-    ctx.globalAlpha = key.opacity
+    ctx.globalAlpha = 1 - key.gone
     if (key.shown) {
-      const scale = 1.25 * mix(key.start, 0.62, key.drop) * (1 - 0.4 * key.lock)
-      const w = round(13 * key.wide * scale * (1 - 0.6 * key.twist)),
-        h = round(20 * key.tall * scale)
+      const scale = 0.78 * (1 - 0.4 * key.lock)
+      const w = round(13 * scale * (1 - 0.6 * key.twist)),
+        h = round(20 * scale)
       copy.globalCompositeOperation = 'copy'
       copy.globalAlpha = 1
       copy.drawImage(art, 56 + visit * 14, 174, 13, 20, 0, 0, 13, 20)
       copy.globalCompositeOperation = 'source-atop'
-      copy.globalAlpha = key.shade
-      copy.fillStyle = key.tint
+      copy.globalAlpha = key.spent
+      copy.fillStyle = ink
       copy.fillRect(0, 0, 13, 20)
       if (w && h) ctx.drawImage(copy.canvas, round(kx - w / 2), round(ky), w, h)
-      if (key.ember) flame(round(kx), round(ky + h + 2))
     }
     ctx.globalAlpha = 1
   }
@@ -164,7 +174,5 @@ export async function castle(beats: Beats, story: typeof Story) {
     if (!document.hidden) timer = window.setInterval(() => draw(++frame), 1000 / story.fps)
   }
   document.addEventListener('visibilitychange', play)
-  // Picking another way to copy the key skips to the copying.
-  addEventListener('hashchange', () => (frame = 11.5 * story.fps))
   play()
 }
