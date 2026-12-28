@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { castle } from './castle.ts'
 import * as clayCastle from './clay-castle.ts'
 import * as clayComedy from './clay-comedy.ts'
+import { stage as clayStage } from './clay-stage.ts'
 import { html, raw } from 'hono/html'
 import hljs from 'highlight.js/lib/core'
 import bash from 'highlight.js/lib/languages/bash'
@@ -756,7 +757,7 @@ const clayScene = (
   clay: (typeof clays)[keyof typeof clays],
 ) => html`<div class="scene clay"><canvas role="img" aria-label="${sceneLabel}"></canvas><p>Rolling out the clay…</p><a class="moon" href="${clay.moon}" aria-label="The moon"></a></div><script type="importmap">${raw(JSON.stringify({ imports: { three: `${clayFiles}/three/build/three.module.js`, 'three/addons/': `${clayFiles}/three/examples/jsm/`, 'claymation/mount': `${clayFiles}/claymation/skills/claymation/assets/stage/stage.js` } }))}</script><script type="module">import { mountStage } from 'claymation/mount'
 const [canvas, note] = document.querySelector('.clay').children
-mountStage({ canvas, note, params: new URLSearchParams(location.search), scene: { meta: ${raw(JSON.stringify(clay.meta))}, build: ${raw(clay.build.toString())} } }).catch((error) => { note.textContent = 'The clay needs WebGL to set.'; throw error })</script>`
+mountStage({ canvas, note, params: new URLSearchParams(location.search), scene: { meta: ${raw(JSON.stringify(clay.meta))}, build: (ctx) => (${raw(clay.script.toString())})((${raw(clayStage.toString())})(ctx)) } }).catch((error) => { note.textContent = 'The clay needs WebGL to set.'; throw error })</script>`
 
 export const frontPage = (help: string, clay?: (typeof clays)[keyof typeof clays]) => {
   const clean = help.replace(/^---\n[\s\S]*?\n---\n/, '')
