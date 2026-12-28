@@ -124,8 +124,6 @@ export function clay({ THREE, kit, scene, camera, set, aspect }: SceneContext, b
     key.material = kit.clay(0xffffff, { vertexColors: true })
     return place(key, 0, 0, 0)
   })
-  const bit = model(sd.sphere(0, 0, 0, 0.05), [0.08, -0.08, 0.08, 0.08], 0xffffff, 70)
-  const bits = [0, 1, 2, 3, 4, 5, 6, 7].map(() => place(bit.clone(), 0, 0, 0))
 
   // Doors: the leaf swings into a lit passage behind the wall.
   const planks: Shape = (x, y, z) =>
@@ -288,7 +286,7 @@ export function clay({ THREE, kit, scene, camera, set, aspect }: SceneContext, b
       master.localToWorld(to.set(0.9 * k.side, -0.5 - 0.9 * k.low, 0.2))
       copy.position.lerpVectors(to, made, k.drop * k.drop).lerp(at, k.toss)
       copy.position.lerp(to.set(gateX + 0.14, 0.95, wallZ + 0.2), k.lock)
-      copy.position.y += 0.5 * sin(PI * k.toss)
+      copy.position.y += 0.5 * sin(PI * k.toss) + 0.25 * k.gone
       copy.scale.set(max(0.01, k.wide), max(0.01, k.tall), 1)
       copy.scale.multiplyScalar(mix(k.start, 0.62, k.drop) * (1 - 0.35 * k.lock))
       copy.rotation.set(-1.2 * k.lock, 0, 2 * PI * k.toss + 1.5 * k.twist)
@@ -301,16 +299,6 @@ export function clay({ THREE, kit, scene, camera, set, aspect }: SceneContext, b
       ember.position.copy(copy.position)
       ember.position.y -= 0.6 * copy.scale.y * (1 - k.lock)
       flicker(ember, 0)
-      ;(bit.material as MeshStandardMaterial).color.set(k.tint)
-      bits.forEach((b, i) => {
-        const { x, fall, size } = k.bits[i]
-        b.visible = size > 0
-        b.scale.setScalar(max(0.01, size))
-        b.position.copy(copy.position)
-        b.position.x += 0.9 * x
-        b.position.y = mix(copy.position.y, 0.05, fall)
-        b.position.z += 0.4 * max(0, fall)
-      })
     },
   }
 }

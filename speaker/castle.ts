@@ -126,7 +126,7 @@ export async function castle(beats: Beats, story: typeof Story) {
       dot(jewel - 6, 40, ink, 12, 20)
       ctx.drawImage(art, jewel - 6, 40, 12, 20, jewel - round(w / 2 - 6 * key.knock), 40, w, round(20 * key.stretch))
     }
-    // The copy takes its colour in a canvas of its own. Its bits fall from wherever it is.
+    // The copy takes its colour in a canvas of its own.
     const kx = mix(
         mix(mix(jewel + 20 * key.side, 47, key.drop), x + 13 * size * mix(-1, 1, droid.spin), key.toss),
         gate,
@@ -134,7 +134,8 @@ export async function castle(beats: Beats, story: typeof Story) {
       ),
       ky =
         mix(mix(mix(40 + 20 * key.low, 45, key.drop ** 2), y - 36 * size, key.toss), 64, key.lock) -
-        10 * sin(PI * key.toss)
+        10 * sin(PI * key.toss) -
+        5 * key.gone
     ctx.globalAlpha = key.opacity
     if (key.shown) {
       const scale = 1.25 * mix(key.start, 0.62, key.drop) * (1 - 0.4 * key.lock)
@@ -150,8 +151,6 @@ export async function castle(beats: Beats, story: typeof Story) {
       if (w && h) ctx.drawImage(copy.canvas, round(kx - w / 2), round(ky), w, h)
       if (key.ember) flame(round(kx), round(ky + h + 2))
     }
-    for (const { x, fall, size } of key.bits)
-      if (size > 0.3) dot(kx + 20 * x, mix(ky + 8, floor + 1, fall), key.tint, 2, size > 0.6 ? 2 : 1)
     ctx.globalAlpha = 1
   }
 

@@ -108,9 +108,9 @@ export function beats(time: number, frame: number) {
   }
 
   // What Speaker does: it makes a small copy of a master key, which never leaves its hook, and tosses it to the droid.
-  // The copy is used up by the time it has turned in the lock, and falls to bits that the slamming door blows away.
+  // The copy is used up by the time it has turned in the lock, and fades away there.
   // The page's #hash picks how it is made. Distances are in key heights, from the master.
-  const gone = along(20.95, 0.4),
+  const gone = along(20.95, 0.7),
     carried = along(15.5, 5.4)
   const plain = {
     stretch: 1,
@@ -123,9 +123,7 @@ export function beats(time: number, frame: number) {
     tint: '#a9a3b8',
     shade: 0.15 + 0.85 * carried,
     opacity: 1,
-    drips: false,
     ember: false,
-    rises: false,
   }
   const styles: Record<string, Partial<typeof plain>> = {
     // Pulled like toffee until it snaps in two. The small half goes grey on the way to the door.
@@ -133,7 +131,7 @@ export function beats(time: number, frame: number) {
       stretch: pose(1, '12.2 1.4 0.4, 12.7 1.55 0.3, 13 1.9 0.2, 13.2 0.8 0.08, 13.3 1.1 0.1, 13.45 1 0.15'),
       low: 0.8,
     },
-    // The master's shadow, slid off sideways like a sticker. It ends as smoke.
+    // The master's shadow, slid off sideways like a sticker.
     shadow: {
       from: 12.1,
       side: 0.5 * phase(12.3, 0.8),
@@ -141,9 +139,8 @@ export function beats(time: number, frame: number) {
       tint: '#6f52e8',
       shade: 0.9,
       opacity: 0.65 * phase(12.1, 0.3),
-      rises: true,
     },
-    // Wax runs down over the master and slips off. It droops and drips all the way.
+    // Wax runs down over the master and slips off. It droops all the way.
     wax: {
       from: 12.1,
       wide: 1.1 - 0.35 * carried,
@@ -151,7 +148,6 @@ export function beats(time: number, frame: number) {
       start: 1.05,
       tint: '#f4e6c4',
       shade: 0.8,
-      drips: true,
     },
     // The master shivers, swells, and pops out a baby.
     bud: {
@@ -172,26 +168,16 @@ export function beats(time: number, frame: number) {
     },
   }
   const how = { ...plain, ...(styles[location.hash.slice(1)] ?? styles.taffy) }
-  const blown = phase(23.4, 0.4)
   const key = {
     ...how,
-    tall: how.tall * (1 - gone),
+    opacity: how.opacity * (1 - gone),
+    gone,
     shown: t >= how.from && gone < 1,
     knock: 0.25 * (phase(how.from, 0.08) - phase(how.from + 0.4, 1.4)) * sin((t - how.from) * 9),
     drop: along(13.2, 0.4),
     toss: along(14.9, 0.42),
     lock: phase(20.5, 0.25),
     twist: phase(20.75, 0.2),
-    bits: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
-      const p = along(20.95 + 0.04 * i, 0.5),
-        drip = (t * 1.2 + i / 3) % 1
-      if (how.drips && i < 3 && carried > 0 && !gone) return { x: 0, fall: drip * drip, size: 0.7 }
-      return {
-        x: (0.3 + 0.05 * i) * p + blown * (0.4 + 0.1 * i),
-        fall: how.rises ? -p : p * p * (1 - 0.06 * (i % 3)),
-        size: p && (how.rises ? 1 - p : 1 - blown),
-      }
-    }),
   }
 
   return {
