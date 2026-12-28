@@ -20,24 +20,14 @@ export async function castle(beats: Beats, story: typeof Story) {
   const ink = '#060315',
     gold = '#ffe24e'
   const doors = [
-    { x: 168, sx: 140, sy: 150, torches: [154, 180], floor: 83, jewel: 38, color: '#22eaff' },
-    { x: 197, sx: 0, sy: 216, torches: [181, 207], floor: 86, jewel: 50, color: '#ff344f' },
-    { x: 225, sx: 98, sy: 216, torches: [207, 235], floor: 91, jewel: 63, color: '#45f646' },
+    { x: 168, sx: 140, sy: 150, torches: [154, 180], floor: 83, jewel: 38 },
+    { x: 197, sx: 0, sy: 216, torches: [181, 207], floor: 86, jewel: 50 },
+    { x: 225, sx: 98, sy: 216, torches: [207, 235], floor: 91, jewel: 63 },
   ]
-  // A lump of clay: a filled oval with an ink outline.
-  const blob = (x: number, y: number, rx: number, ry: number, color: string) => {
-    for (const [grow, fill] of [
-      [1, ink],
-      [0, color],
-    ] as const)
-      for (let i = -round(ry) - grow; i <= round(ry) + grow; i++) {
-        const w = round((rx + grow) * sqrt(max(0, 1 - (i / (ry + grow + 0.5)) ** 2)))
-        dot(round(x) - w, round(y) + i, fill, 2 * w + 1)
-      }
-  }
+  const copy = new OffscreenCanvas(13, 20).getContext('2d')!
   function draw(frame: number) {
     const { visit, lit, open, keeper, droid, paper, key } = beats((frame / story.fps) % story.seconds, frame)
-    const { x: gate, sx, sy, torches, floor, jewel, color } = doors[visit]
+    const { x: gate, sx, sy, torches, floor, jewel } = doors[visit]
     ctx.drawImage(art, 0, 0, 240, 150, 0, 0, 240, 150)
     const flame = (x: number, y: number) => sprite(96 + 6 * ((down(frame / 3) + x) % 3), 5, 6, x - 2, y - 5)
     flame(4, 60)
@@ -130,31 +120,39 @@ export async function castle(beats: Beats, story: typeof Story) {
       if (h) ctx.drawImage(art, 77, 150, 8, h, round(left), round(bottom - h), 8, h)
     }
 
-    // The copy: a lump thrown at the master key, a key that drops out of it, and a lump again once it is spent.
-    if (key.lump && key.spent)
-      blob(
-        gate + 2 + 7 * key.fall,
-        mix(73, floor + 1, key.fall ** 2),
-        (2 + key.plop) * key.size,
-        (3 - key.slump - key.plop) * key.size,
-        key.slump < 1 ? color : '#e8dfc4',
-      )
-    else if (key.lump)
-      blob(
-        mix(46, jewel, key.lob),
-        mix(67 - rise, 50, key.lob) - 6 * sin(PI * key.lob),
-        (3 + key.splat) * key.size,
-        (3 + 3 * key.splat) * key.size,
-        '#e8dfc4',
-      )
-    if (key.copy) {
-      const side = mix(-1, 1, droid.spin)
-      const kx = mix(mix(mix(jewel, 47, key.drop), x + 13 * size * side, key.toss), gate, key.lock),
-        ky = mix(mix(mix(40, 45, key.drop ** 2), y - 36 * size, key.toss), 64, key.lock) - 10 * sin(PI * key.toss)
-      const w = round(13 * (1 - 0.6 * key.lock) * (1 - 0.6 * key.twist)),
-        h = round(20 * key.emerge * (1 - 0.4 * key.lock))
-      if (h) ctx.drawImage(art, 56 + visit * 14, 174, 13, 20 * key.emerge, round(kx - w / 2), round(ky), w, h)
+    // The master key stretches and shakes on its hook.
+    if (key.stretch !== 1 || key.knock) {
+      const w = round(12 / sqrt(key.stretch))
+      dot(jewel - 6, 40, ink, 12, 20)
+      ctx.drawImage(art, jewel - 6, 40, 12, 20, jewel - round(w / 2 - 6 * key.knock), 40, w, round(20 * key.stretch))
     }
+    // The copy takes its colour in a canvas of its own. Its bits fall from wherever it is.
+    const kx = mix(
+        mix(mix(jewel + 20 * key.side, 47, key.drop), x + 13 * size * mix(-1, 1, droid.spin), key.toss),
+        gate,
+        key.lock,
+      ),
+      ky =
+        mix(mix(mix(40 + 20 * key.low, 45, key.drop ** 2), y - 36 * size, key.toss), 64, key.lock) -
+        10 * sin(PI * key.toss)
+    ctx.globalAlpha = key.opacity
+    if (key.shown) {
+      const scale = 1.25 * mix(key.start, 0.62, key.drop) * (1 - 0.4 * key.lock)
+      const w = round(13 * key.wide * scale * (1 - 0.6 * key.twist)),
+        h = round(20 * key.tall * scale)
+      copy.globalCompositeOperation = 'copy'
+      copy.globalAlpha = 1
+      copy.drawImage(art, 56 + visit * 14, 174, 13, 20, 0, 0, 13, 20)
+      copy.globalCompositeOperation = 'source-atop'
+      copy.globalAlpha = key.shade
+      copy.fillStyle = key.tint
+      copy.fillRect(0, 0, 13, 20)
+      if (w && h) ctx.drawImage(copy.canvas, round(kx - w / 2), round(ky), w, h)
+      if (key.ember) flame(round(kx), round(ky + h + 2))
+    }
+    for (const { x, fall, size } of key.bits)
+      if (size > 0.3) dot(kx + 20 * x, mix(ky + 8, floor + 1, fall), key.tint, 2, size > 0.6 ? 2 : 1)
+    ctx.globalAlpha = 1
   }
 
   // Start at the desk, on any of the three visits. Reduced motion shows the grant instead.
@@ -167,5 +165,7 @@ export async function castle(beats: Beats, story: typeof Story) {
     if (!document.hidden) timer = window.setInterval(() => draw(++frame), 1000 / story.fps)
   }
   document.addEventListener('visibilitychange', play)
+  // Picking another way to copy the key skips to the copying.
+  addEventListener('hashchange', () => (frame = 11.5 * story.fps))
   play()
 }

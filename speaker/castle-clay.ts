@@ -120,10 +120,12 @@ export function clay({ THREE, kit, scene, camera, set, aspect }: SceneContext, b
     place(key.clone(), 0, -0.5, 0, master)
     return master
   })
-  const copies = keys.map((key) => place(key, 0, 0, 0))
-  const lump = place(model(sd.sphere(0, 0, 0, 0.15), [0.22, -0.22, 0.22, 0.22], 0xffffff, 60, { lumps: 3 }), 0, 0, 0)
-  const lumpColor = (lump.material as MeshStandardMaterial).color
-  const plain = new THREE.Color(0xd9d2c0)
+  const copies = keys.map((key) => {
+    key.material = kit.clay(0xffffff, { vertexColors: true })
+    return place(key, 0, 0, 0)
+  })
+  const bit = model(sd.sphere(0, 0, 0, 0.05), [0.08, -0.08, 0.08, 0.08], 0xffffff, 70)
+  const bits = [0, 1, 2, 3, 4, 5, 6, 7].map(() => place(bit.clone(), 0, 0, 0))
 
   // Doors: the leaf swings into a lit passage behind the wall.
   const planks: Shape = (x, y, z) =>
@@ -158,6 +160,7 @@ export function clay({ THREE, kit, scene, camera, set, aspect }: SceneContext, b
   const candle = model(sd.cylinder(0, 0.12, 0, 0.055, 0.13, 0.03), [0.1, -0.03, 0.28, 0.1], 0xf4e6c4, 80)
   place(candle, -0.45, 0.85, 0.1, desk)
   const candleFlame = place(flame.clone(), -2.65, 1.17, 0.45)
+  const ember = place(flame.clone(), 0, 0, 0)
   const candleLight = place(new THREE.PointLight(0xffa040, 5, 5, 1.6), -2.4, 1.6, 0.95)
 
   // The Speaker: a robe, a hood that turns and nods on its own, eyes and brows in the dark, and one arm.
@@ -278,33 +281,35 @@ export function clay({ THREE, kit, scene, camera, set, aspect }: SceneContext, b
       paper.scale.y *= max(0.01, p.printed)
       paper.rotation.set(-0.15 - 2 * PI * (p.fly % 1) - 0.3 * (p.fly - p.peel), mix(droid.rotation.y, 0.35, p.fly), 0)
 
-      lump.visible = k.lump
-      lumpColor.copy(plain).lerp(paint.set(doors[visit].color), k.spent ? 1 - k.slump : 0)
-      if (k.spent) {
-        lump.position.set(gateX + 0.14 + 0.36 * k.fall, mix(0.85, 0.06, k.fall * k.fall), wallZ + 0.24 + 0.4 * k.fall)
-        lump.scale.set(
-          mix(0.8, 1, k.slump) + 0.5 * k.plop,
-          mix(1.7, 1, k.slump) - 0.55 * k.plop,
-          mix(0.5, 1, k.slump) + 0.3 * k.plop,
-        )
-      } else {
-        arm.localToWorld(from.set(0.74, 0.12, 0))
-        master.localToWorld(to.set(0, -0.68, 0.22))
-        lump.position.lerpVectors(from, to, k.lob)
-        lump.position.y += 0.25 * sin(PI * k.lob)
-        lump.scale.set(1 + k.splat, 1 + 2 * k.splat, 1 - 0.4 * k.splat)
-      }
-      lump.scale.multiplyScalar(max(0.01, k.size))
+      master.children[1].scale.set(1 / Math.sqrt(k.stretch), k.stretch, 1)
       claw.localToWorld(at.set(0, 0.22, 0.32))
-      copies.forEach((copy, i) => {
-        copy.visible = i === visit && k.copy
-        master.localToWorld(to.set(0, -0.5, mix(0.22, 0.31, k.emerge)))
-        copy.position.lerpVectors(to, made, k.drop * k.drop).lerp(at, k.toss)
-        copy.position.lerp(to.set(gateX + 0.14, 0.95, wallZ + 0.2), k.lock)
-        copy.position.y += 0.5 * sin(PI * k.toss)
-        copy.scale.setScalar(mix(1, 0.62, k.drop) * (1 - 0.35 * k.lock))
-        copy.scale.z *= mix(0.2, 1, k.emerge)
-        copy.rotation.set(-1.2 * k.lock, 0, (1 - k.drop) * k.knock + 2 * PI * k.toss + 1.5 * k.twist)
+      copies.forEach((copy, i) => (copy.visible = i === visit && k.shown))
+      const copy = copies[visit]
+      master.localToWorld(to.set(0.9 * k.side, -0.5 - 0.9 * k.low, 0.2))
+      copy.position.lerpVectors(to, made, k.drop * k.drop).lerp(at, k.toss)
+      copy.position.lerp(to.set(gateX + 0.14, 0.95, wallZ + 0.2), k.lock)
+      copy.position.y += 0.5 * sin(PI * k.toss)
+      copy.scale.set(max(0.01, k.wide), max(0.01, k.tall), 1)
+      copy.scale.multiplyScalar(mix(k.start, 0.62, k.drop) * (1 - 0.35 * k.lock))
+      copy.rotation.set(-1.2 * k.lock, 0, 2 * PI * k.toss + 1.5 * k.twist)
+      const skin = copy.material as MeshStandardMaterial
+      skin.color.set(doors[visit].color).lerp(paint.set(k.tint), k.shade)
+      skin.emissive.copy(skin.color)
+      skin.transparent = k.opacity < 1
+      skin.opacity = k.opacity
+      ember.visible = k.ember
+      ember.position.copy(copy.position)
+      ember.position.y -= 0.6 * copy.scale.y * (1 - k.lock)
+      flicker(ember, 0)
+      ;(bit.material as MeshStandardMaterial).color.set(k.tint)
+      bits.forEach((b, i) => {
+        const { x, fall, size } = k.bits[i]
+        b.visible = size > 0
+        b.scale.setScalar(max(0.01, size))
+        b.position.copy(copy.position)
+        b.position.x += 0.9 * x
+        b.position.y = mix(copy.position.y, 0.05, fall)
+        b.position.z += 0.4 * max(0, fall)
       })
     },
   }

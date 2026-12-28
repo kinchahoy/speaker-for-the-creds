@@ -107,26 +107,91 @@ export function beats(time: number, frame: number) {
     tuck: phase(10.9, 0.4),
   }
 
-  // What Speaker does. A plain lump is lobbed at the master key and pressed on it, a copy pushes out of the lump and
-  // drops into the raised hand, and the master never leaves its hook. The copy is tossed to the droid. Once it has
-  // turned in the lock it is spent: it slumps back into a plain lump, falls off, and is gone by the next visit.
-  const spent = t >= 20.95
+  // What Speaker does: it makes a small copy of a master key, which never leaves its hook, and tosses it to the droid.
+  // The copy is used up by the time it has turned in the lock, and falls to bits that the slamming door blows away.
+  // The page's #hash picks how it is made. Distances are in key heights, from the master.
+  const gone = along(20.95, 0.4),
+    carried = along(15.5, 5.4)
+  const plain = {
+    stretch: 1,
+    from: 13.2,
+    side: 0,
+    low: 0,
+    wide: 1,
+    tall: 1,
+    start: 0.62,
+    tint: '#a9a3b8',
+    shade: 0.15 + 0.85 * carried,
+    opacity: 1,
+    drips: false,
+    ember: false,
+    rises: false,
+  }
+  const styles: Record<string, Partial<typeof plain>> = {
+    // Pulled like toffee until it snaps in two. The small half goes grey on the way to the door.
+    taffy: {
+      stretch: pose(1, '12.2 1.4 0.4, 12.7 1.55 0.3, 13 1.9 0.2, 13.2 0.8 0.08, 13.3 1.1 0.1, 13.45 1 0.15'),
+      low: 0.8,
+    },
+    // The master's shadow, slid off sideways like a sticker. It ends as smoke.
+    shadow: {
+      from: 12.1,
+      side: 0.5 * phase(12.3, 0.8),
+      start: 1,
+      tint: '#6f52e8',
+      shade: 0.9,
+      opacity: 0.65 * phase(12.1, 0.3),
+      rises: true,
+    },
+    // Wax runs down over the master and slips off. It droops and drips all the way.
+    wax: {
+      from: 12.1,
+      wide: 1.1 - 0.35 * carried,
+      tall: phase(12.1, 0.9) * (1 + 0.6 * carried),
+      start: 1.05,
+      tint: '#f4e6c4',
+      shade: 0.8,
+      drips: true,
+    },
+    // The master shivers, swells, and pops out a baby.
+    bud: {
+      stretch: 1 + (t > 12.1 && t < 12.7 ? 0.1 * ((twos % 2) * 2 - 1) : 0),
+      from: 12.7,
+      side: 0.6 * phase(12.7, 0.2),
+      wide: pose(0, '12.7 1.4 0.2, 12.95 0.85 0.12, 13.1 1 0.12'),
+      tall: pose(0, '12.7 0.8 0.2, 12.95 1.2 0.12, 13.1 1 0.12'),
+    },
+    // Struck off the master like a match, and burning down from then on.
+    match: {
+      from: 12.6,
+      side: 0.4 * phase(12.6, 0.15),
+      tall: 1 - 0.7 * carried,
+      tint: '#2a2236',
+      shade: 0.8 * carried,
+      ember: t > 12.7 && t < 21,
+    },
+  }
+  const how = { ...plain, ...(styles[location.hash.slice(1)] ?? styles.taffy) }
+  const blown = phase(23.4, 0.4)
   const key = {
-    lump: spent ? t < 23.9 : t >= 11.5 && t < 13.25,
-    lob: along(12.05, 0.42),
-    splat: phase(12.42, 0.1),
-    knock: 0.2 * (phase(12.42, 0.08) - phase(12.8, 1.4)) * sin((t - 12.42) * 9),
-    size: spent ? 1 - phase(23.55, 0.35) : phase(11.5, 0.2) - phase(12.85, 0.45),
-    copy: t >= 12.65 && !spent,
-    emerge: phase(12.65, 0.35),
-    drop: along(13.4, 0.4),
+    ...how,
+    tall: how.tall * (1 - gone),
+    shown: t >= how.from && gone < 1,
+    knock: 0.25 * (phase(how.from, 0.08) - phase(how.from + 0.4, 1.4)) * sin((t - how.from) * 9),
+    drop: along(13.2, 0.4),
     toss: along(14.9, 0.42),
     lock: phase(20.5, 0.25),
     twist: phase(20.75, 0.2),
-    spent,
-    slump: phase(20.95, 0.25),
-    fall: along(21.1, 0.35),
-    plop: phase(21.4, 0.1),
+    bits: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
+      const p = along(20.95 + 0.04 * i, 0.5),
+        drip = (t * 1.2 + i / 3) % 1
+      if (how.drips && i < 3 && carried > 0 && !gone) return { x: 0, fall: drip * drip, size: 0.7 }
+      return {
+        x: (0.3 + 0.05 * i) * p + blown * (0.4 + 0.1 * i),
+        fall: how.rises ? -p : p * p * (1 - 0.06 * (i % 3)),
+        size: p && (how.rises ? 1 - p : 1 - blown),
+      }
+    }),
   }
 
   return {
@@ -134,7 +199,7 @@ export function beats(time: number, frame: number) {
     // Torchlight comes up on the one door this key opens. The door thinks about it, opens, and slams behind the droid.
     lit: phase(13.9, 0.25) - phase(23.65, 0.3),
     open: pose(0, '21.9 1.06 0.45, 22.35 1 0.17, 23.4 0 0.2'),
-    keeper,
+    keeper: { ...keeper, tilt: keeper.tilt + 0.12 * (key.stretch - 1) },
     droid,
     paper,
     key,
