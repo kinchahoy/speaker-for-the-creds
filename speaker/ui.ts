@@ -3,6 +3,7 @@
 // morphed (idiomorph), so open disclosures and focus stay.
 import { readFileSync } from 'node:fs'
 import { castle } from './castle.ts'
+import { build as clayBuild, meta as clayMeta } from './clay-castle.ts'
 import { html, raw } from 'hono/html'
 import hljs from 'highlight.js/lib/core'
 import bash from 'highlight.js/lib/languages/bash'
@@ -271,6 +272,11 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 .front-nav>a:not(.btn){font-size:13px;color:var(--muted);text-decoration:none}
 .front-nav>a:not(.btn):hover{color:var(--accent)}
 .front canvas{display:block;width:100%;height:auto;image-rendering:pixelated;background:#060315;border-radius:10px;border:1px solid var(--line);box-shadow:0 10px 40px -12px var(--accent)}
+.front .scene{position:relative}
+.front .moon{position:absolute;left:59%;top:18%;width:8%;height:14%;border-radius:50%}
+.front .clay .moon{top:11%}
+.front .clay canvas{aspect-ratio:8/5;image-rendering:auto}
+.front .clay p{position:absolute;inset:0;display:grid;place-items:center;margin:0;color:#fff7c6;pointer-events:none}
 .front .mode{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--line);border-radius:8px;background:none;color:var(--text,inherit);font-size:20px;line-height:1;cursor:pointer}
 .front .mode::before{content:'\u25D1'}
 :root[data-theme=light] .mode::before{content:'\u2600'}
@@ -737,7 +743,17 @@ function guideControls() {
   for (const code of guide.querySelectorAll('pre code')) copy(code.parentElement!, 'Copy', code.textContent!)
 }
 
-export const frontPage = (help: string) => {
+const sceneLabel =
+  'The Speaker keeps the original keys. A little tracked droid receives a temporary key that lights just one castle door.'
+const pixelScene = html`<div class="scene"><canvas width="240" height="150" data-art="data:image/png;base64,${castleArt}" role="img" aria-label="${sceneLabel}"></canvas><a class="moon" href="/_speaker/clay" aria-label="The moon"></a></div><script>(${raw(castle.toString())})()</script>`
+
+// The easter egg behind the moon: the same scene in clay (github.com/fournarin/claymation). Its moon leads back.
+export const clayFiles = '/_speaker/clay/files'
+const clayScene = html`<div class="scene clay"><canvas role="img" aria-label="${sceneLabel}"></canvas><p>Rolling out the clay…</p><a class="moon" href="/" aria-label="The moon"></a></div><script type="importmap">${raw(JSON.stringify({ imports: { three: `${clayFiles}/three/build/three.module.js`, 'three/addons/': `${clayFiles}/three/examples/jsm/`, 'claymation/mount': `${clayFiles}/claymation/skills/claymation/assets/stage/stage.js` } }))}</script><script type="module">import { mountStage } from 'claymation/mount'
+const [canvas, note] = document.querySelector('.clay').children
+mountStage({ canvas, note, params: new URLSearchParams(location.search), scene: { meta: ${raw(JSON.stringify(clayMeta))}, build: ${raw(clayBuild.toString())} } }).catch((error) => { note.textContent = 'The clay needs WebGL to set.'; throw error })</script>`
+
+export const frontPage = (help: string, clay = false) => {
   const clean = help.replace(/^---\n[\s\S]*?\n---\n/, '')
   const split = clean.indexOf('\n---\n')
   const introMd = split === -1 ? '' : clean.slice(0, split)
@@ -745,7 +761,7 @@ export const frontPage = (help: string) => {
     /^\*No POSIX shell\?\* (.+)$/m,
     '<details><summary>Enroll without a POSIX shell</summary>\n\n$1\n\n</details>',
   )
-  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style><script>${raw(themeHeadScript)}</script></head><body><main class="front"><header><div class="auth-brand"><span class="logo" aria-hidden="true">${raw(frontIcon)}</span><span>Speaker for the <em>creds</em></span></div><div class="front-nav">${raw(modeButton)}<a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener" aria-label="Source on GitHub" title="Source on GitHub" class="gh"><svg viewBox="0 0 16 16" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg></a><a href="/admin" class="btn primary">Sign in →</a></div></header><canvas width="240" height="150" data-art="data:image/png;base64,${castleArt}" role="img" aria-label="The Speaker keeps the original keys. A little tracked droid receives a temporary key that lights just one castle door."></canvas><script>(${raw(castle.toString())})()</script>${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}<p>Sign in above to manage access. Agents follow the instructions below.</p></section>` : ''}<section class="agent-guide"><details><summary>Agent instructions</summary><article class="doc"><a href="/_speaker/help">View Markdown</a>${raw(marked.parse(agentMd, { async: false }))}</article></details><template>${help}</template></section><script>(${raw(guideControls.toString())})()</script></main></body></html>`
+  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style><script>${raw(themeHeadScript)}</script></head><body><main class="front"><header><div class="auth-brand"><span class="logo" aria-hidden="true">${raw(frontIcon)}</span><span>Speaker for the <em>creds</em></span></div><div class="front-nav">${raw(modeButton)}<a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener" aria-label="Source on GitHub" title="Source on GitHub" class="gh"><svg viewBox="0 0 16 16" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg></a><a href="/admin" class="btn primary">Sign in →</a></div></header>${clay ? clayScene : pixelScene}${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}<p>Sign in above to manage access. Agents follow the instructions below.</p></section>` : ''}<section class="agent-guide"><details><summary>Agent instructions</summary><article class="doc"><a href="/_speaker/help">View Markdown</a>${raw(marked.parse(agentMd, { async: false }))}</article></details><template>${help}</template></section><script>(${raw(guideControls.toString())})()</script></main></body></html>`
 }
 
 export const signInPage = (

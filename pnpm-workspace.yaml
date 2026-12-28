@@ -26,3 +26,8 @@ allowBuilds:
 permissions:
   agent-browser:
     skills: false
+
+# claymation renders films from the command line with these; speaker only serves its browser files.
+overrides:
+  claymation>gl: "-"
+  claymation>pngjs: "-"

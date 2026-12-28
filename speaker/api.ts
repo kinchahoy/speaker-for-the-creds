@@ -2,9 +2,12 @@ import { randomBytes } from 'node:crypto'
 import { Readable } from 'node:stream'
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import { upgradeWebSocket } from '@hono/node-server'
+import { serveStatic } from '@hono/node-server/serve-static'
 import type { Context, Hono, MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import { compress } from 'hono/compress'
 import { etag } from 'hono/etag'
 import { HTTPException } from 'hono/http-exception'
 import { proxy } from 'hono/proxy'
@@ -35,7 +38,7 @@ import type { MatchResult } from './kinds/http.ts'
 import type { CompiledResource, GrantInput, GrantSpec, ResolvedAuth } from './kinds/types.ts'
 import { say } from './messages.ts'
 import { notesForDirect } from './notes-curl.ts'
-import { frontPage } from './ui.ts'
+import { clayFiles, frontPage } from './ui.ts'
 
 export type SpeakerApi = ReturnType<typeof agentApi>
 
@@ -326,6 +329,16 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
     .use('/_speaker/help', etag())
     .get('/_speaker/help', (c) => c.text(withAddress(c, core.skill), 200, markdown))
     .get('/_speaker/enroll.sh', (c) => c.text(withAddress(c, core.enroll), 200, { 'content-type': 'text/plain' }))
+    .get('/_speaker/clay', (c) => c.html(frontPage(withAddress(c, core.skill), true)))
+    .get(
+      `${clayFiles}/:file{(three/build|three/examples/jsm|claymation/skills/claymation/assets)/.+\\.js}`,
+      compress(),
+      serveStatic({
+        root: fileURLToPath(new URL('./node_modules', import.meta.url)),
+        rewriteRequestPath: (path) => path.slice(clayFiles.length),
+        onFound: (_path, c) => c.header('cache-control', 'max-age=86400'),
+      }),
+    )
     .get('/', (c) => {
       const accept = c.req.header('accept') ?? ''
       const dest = c.req.header('sec-fetch-dest')
