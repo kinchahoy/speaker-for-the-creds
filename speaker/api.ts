@@ -38,7 +38,7 @@ import type { MatchResult } from './kinds/http.ts'
 import type { CompiledResource, GrantInput, GrantSpec, ResolvedAuth } from './kinds/types.ts'
 import { say } from './messages.ts'
 import { notesForDirect } from './notes-curl.ts'
-import { clayFiles, clays, frontPage } from './ui.ts'
+import { clayFiles, frontPage } from './ui.ts'
 
 export type SpeakerApi = ReturnType<typeof agentApi>
 
@@ -329,8 +329,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
     .use('/_speaker/help', etag())
     .get('/_speaker/help', (c) => c.text(withAddress(c, core.skill), 200, markdown))
     .get('/_speaker/enroll.sh', (c) => c.text(withAddress(c, core.enroll), 200, { 'content-type': 'text/plain' }))
-    .get('/_speaker/clay', (c) => c.html(frontPage(withAddress(c, core.skill), clays.castle)))
-    .get('/_speaker/clay/2', (c) => c.html(frontPage(withAddress(c, core.skill), clays.comedy)))
+    .get('/_speaker/clay', (c) => c.html(frontPage(withAddress(c, core.skill), true)))
     .get(
       `${clayFiles}/:file{(three/build|three/examples/jsm|claymation/skills/claymation/assets)/.+\\.js}`,
       compress(),

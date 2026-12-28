@@ -1,12 +1,16 @@
-// Sent to the browser on / only. The bottom strip of castle.png holds the sprites and torchlight for each door.
-export async function castle() {
+// The pixel castle on the front page: castle-beats.ts, drawn with the sprites and torchlight in castle.png's bottom strip.
+// Sent to the browser on / only, so `castle` may use nothing from outside itself but its arguments.
+import type { Beats, story as Story } from './castle-beats.ts'
+
+export async function castle(beats: Beats, story: typeof Story) {
   const canvas = document.querySelector('canvas')!
   const ctx = canvas.getContext('2d')!
   ctx.imageSmoothingEnabled = false
   const art = new Image()
   art.src = canvas.dataset.art!
   await art.decode()
-  const { round, sin, min, max } = Math
+  const { round, sin, cos, PI, max, abs, floor: down, sqrt } = Math
+  const mix = (a: number, b: number, p: number) => a + (b - a) * p
   const sprite = (sx: number, w: number, h: number, x: number, y: number) =>
     ctx.drawImage(art, sx, 150, w, h, round(x), round(y), w, h)
   const dot = (x: number, y: number, color: string, w = 1, h = 1) => {
@@ -20,20 +24,27 @@ export async function castle() {
     { x: 197, sx: 0, sy: 216, torches: [181, 207], floor: 86, jewel: 50, color: '#ff344f' },
     { x: 225, sx: 98, sy: 216, torches: [207, 235], floor: 91, jewel: 63, color: '#45f646' },
   ]
-  let door = 0
+  // A lump of clay: a filled oval with an ink outline.
+  const blob = (x: number, y: number, rx: number, ry: number, color: string) => {
+    for (const [grow, fill] of [
+      [1, ink],
+      [0, color],
+    ] as const)
+      for (let i = -round(ry) - grow; i <= round(ry) + grow; i++) {
+        const w = round((rx + grow) * sqrt(max(0, 1 - (i / (ry + grow + 0.5)) ** 2)))
+        dot(round(x) - w, round(y) + i, fill, 2 * w + 1)
+      }
+  }
   function draw(frame: number) {
-    if (frame % 204 === 0) door = (door + (Math.random() < 0.5 ? 1 : 2)) % doors.length
-    const { x: gate, sx, sy, torches, floor, jewel, color } = doors[door]
-    const tick = frame % 204,
-      t = tick / 12
-    const phase = (start: number, duration: number) => min(1, max(0, (t - start) / duration))
+    const { visit, lit, open, keeper, droid, paper, key } = beats((frame / story.fps) % story.seconds, frame)
+    const { x: gate, sx, sy, torches, floor, jewel, color } = doors[visit]
     ctx.drawImage(art, 0, 0, 240, 150, 0, 0, 240, 150)
-    const flame = (x: number, y: number) => sprite(96 + 6 * ((Math.floor(tick / 3) + x) % 3), 5, 6, x - 2, y - 5)
+    const flame = (x: number, y: number) => sprite(96 + 6 * ((down(frame / 3) + x) % 3), 5, 6, x - 2, y - 5)
     flame(4, 60)
     flame(9, 61)
-    if (tick % 55 > 1) sprite(132, 4, 2, 28, 64)
-    if (tick % 72 < 18) dot(136, 49, gold)
-    if (tick % 87 < 9) dot(83, 59, gold, 2)
+    if (frame % 55 > 1) sprite(132, 4, 2, 28, 64)
+    if (frame % 72 < 18) dot(136, 49, gold)
+    if (frame % 87 < 9) dot(83, 59, gold, 2)
     const twinkle = (x: number, y: number, age: number) => {
       if (age < 0 || age > 6) return
       if (age >= 2 && age <= 4) {
@@ -49,119 +60,111 @@ export async function castle() {
       twinkle(112, 34, beat - 2)
     }
 
-    // Fade in the matching torchlight, then slide the door into its jamb.
-    const light = phase(7, 0.4) - phase(15, 0.6)
-    if (light) {
-      ctx.globalAlpha = light
+    // Torchlight fades in on the matching door, which then slides into its jamb.
+    if (lit) {
+      ctx.globalAlpha = lit
       ctx.drawImage(art, sx, sy, 98, 66, 142, 36, 98, 66)
-      for (const x of torches) flame(x, door === 2 ? 62 : 64)
+      for (const x of torches) flame(x, visit === 2 ? 62 : 64)
       ctx.globalAlpha = 1
     }
-    const open = phase(11.2, 0.75) - phase(14.2, 0.75)
     const arch = new Path2D(`M-6 ${floor}V61L-4 57L0 54L4 57L6 61V${floor}Z`)
-    if (open) {
+    const inDoor = (from: number, y: number, h: number, x: number) => {
       ctx.save()
       ctx.translate(gate, 0)
       ctx.clip(arch)
-      ctx.drawImage(art, 128, 46, 12, 28, -6, 54, 12, floor - 54)
+      ctx.drawImage(art, from, y, 12, h, x, 54, 12, floor - 54)
       ctx.restore()
     }
+    const leaf = () => open && open < 1 && inDoor(gate - 6, 54, floor - 54, -6 - round(12 * open))
+    if (open) inDoor(128, 46, 28, -6)
+    if (droid.enter < 1) leaf()
 
-    // The droid prints a request. The Speaker takes it, reads it and raises a hand.
-    const take = phase(4, 0.65),
-      read = phase(4.65, 0.6),
-      cast = phase(5.6, 0.6) - phase(7, 0.6)
-    const reach = round(3 * (take - read)),
-      rise = round(4 * cast - 2 * (take - read))
+    // The Speaker: the hood nods, two eyes open in the dark, and the hand rises.
+    const nod = keeper.nod + 0.15 * keeper.breath > 0.4 ? 1 : keeper.nod < -0.1 ? -1 : 0
+    if (nod) {
+      if (nod > 0) dot(21, 55, ink, 15)
+      ctx.drawImage(art, 21, 55, 15, 16, 21, 55 + nod, 15, 16)
+    }
+    for (const x of [29, 32]) {
+      const wide = keeper.wake > 0.8 ? 1 : 0
+      dot(x + round(1.4 * keeper.turn), 65 + nod - wide, keeper.wake > 0.2 ? gold : '#a04020', 2, 1 + wide)
+    }
+    const rise = round(4 * max(0, keeper.raise))
     dot(37, 70, ink, 12, 10)
-    for (let i = 0; i < 5 + reach; i++)
-      ctx.drawImage(
-        art,
-        37 + Math.floor((i * 5) / (5 + reach)),
-        70,
-        1,
-        10,
-        37 + i,
-        70 - round((rise * i) / (4 + reach)),
-        1,
-        10,
-      )
-    ctx.drawImage(art, 42, 70, 7, 10, 42 + reach, 70 - rise, 7, 10)
-    if (t >= 3.3 && t < 5.7) {
-      const h = round(11 * phase(3.3, 0.65))
-      if (h) sprite(77, 8, h, 49 - 3 * take - 6 * read, 91 - h - 5 * take)
-    }
+    for (let i = 0; i < 5; i++) ctx.drawImage(art, 37 + i, 70, 1, 10, 37 + i, 70 - round((rise * i) / 4), 1, 10)
+    ctx.drawImage(art, 42, 70, 7, 10, 42, 70 - rise, 7, 10)
 
-    const arrive = phase(0, 3.2),
-      travel = phase(8, 3),
-      approach = phase(12, 1),
-      enter = phase(13, 1.9)
-    const x = round(254 - 192 * arrive + (gate - 74) * travel + 12 * approach)
-    const y = round(133 - 28 * arrive + (floor - 98) * travel - 7 * approach - 14 * enter)
-    if (enter < 1 || open) {
+    // The droid. Its head is the top nine rows of the sprite, so it can look round by itself.
+    const x = mix(mix(254, 62, droid.arrive), gate, droid.travel),
+      y = mix(mix(mix(133, 105, droid.arrive), floor + 4, droid.travel), floor - 14, droid.enter)
+    const size = 1 - 0.28 * droid.travel - 0.34 * droid.enter
+    if (droid.shown) {
       ctx.save()
-      ctx.translate(x, y)
-      const size = 1 - 0.2 * travel - 0.18 * approach - 0.4 * enter
-      ctx.scale(t < 7.5 ? -size : size, size)
+      ctx.translate(round(x), round(y))
+      ctx.scale((droid.spin < 0.5 ? -size : size) / sqrt(droid.squash), size * droid.squash)
       dot(-11, -1, ink, 22)
-      const moving = arrive < 1 || (travel > 0 && travel < 1) || approach > 0
-      dot(-5, -25, '#fff7c6', 1, 5)
-      dot(-5, -26, tick % 12 < 3 ? gold : ink, 2, 2)
-      sprite(56, 18, 22, -9, -22)
-      if (moving) for (let i = 0; i < 5; i++) dot(-8 + i * 3 + (tick % 3), -2, '#a26fff')
-      const lift = phase(6.5, 0.5) - phase(11, 0.5)
-      for (let i = 0; i <= 6; i++) dot(6 + i, -10 - round(i * lift), '#a26fff', 2, 2)
-      sprite(88, 7, 5, 10, -14 - 6 * lift)
-      ctx.restore()
-    }
-
-    // Close the door in front of the receding droid.
-    if (open && open < 1) {
+      ctx.drawImage(art, 56, 159, 18, 13, -9, -13, 18, 13)
+      if (droid.rock) for (let i = 0; i < 5; i++) dot(-8 + i * 3 + (down(frame / 2) % 3), -2, '#a26fff')
+      for (let i = 0; i <= 6; i++) dot(6 + i, -10 - round(i * droid.claw), '#a26fff', 2, 2)
+      sprite(88, 7, 5, 10, -14 - 6 * droid.claw)
+      ctx.translate(round(12 * droid.lean), 0)
+      const facing = droid.look > 2.5 || (droid.look > 0.5 && droid.look < 1.5)
       ctx.save()
-      ctx.translate(gate, 0)
-      ctx.clip(arch)
-      ctx.drawImage(art, gate - 6, 54, 12, floor - 54, -6 - round(12 * open), 54, 12, floor - 54)
+      if (droid.look >= 1.5) ctx.scale(-1, 1)
+      sprite(56, 18, 9, -9, -22)
+      ctx.restore()
+      if (facing) dot(-6, -19, ink, 11, 3)
+      if (facing && !droid.blink) for (const eye of [-4, 1]) dot(eye, -19, '#22eaff', 2, 2)
+      dot(-5, -25, '#fff7c6', 1, 4)
+      dot(-6, -27, droid.bulb ? '#ff5a4a' : '#7a2438', 3, 2)
       ctx.restore()
     }
+    if (droid.enter === 1) leaf()
 
-    // A copy comes off the matching master key and shrinks into the lock.
-    if (t >= 5.8 && t < 7.5)
-      for (let i = 0; i < 8; i++) {
-        const p = phase(5.8 + i / 12, 1.05)
-        if (p > 0 && p < 1) dot(jewel + (56 - jewel) * p, 46 + 20 * p - 5 * sin(p * 3.14), color, 2, 2)
-      }
-    if (t >= 6.8 && t < 11.6) {
-      const carry = phase(7.5, 0.5),
-        lock = phase(10.5, 0.65)
-      const kx = round(56 + 19 * carry + (gate - 75) * travel)
-      const ky = round(60 + 6 * carry + (floor - 92) * travel)
-      if (lock < 1) {
-        ctx.drawImage(
-          art,
-          56 + door * 14,
-          174,
-          13,
-          20,
-          kx - round(6 * (1 - lock)),
-          round(ky + (74 - ky) * lock),
-          round(13 * (1 - lock)),
-          round(20 * (1 - lock)),
-        )
-        if (!lock && tick % 12 < 6) sprite(116, 5, 5, kx + (tick % 24 < 12 ? -9 : 5), ky)
-      } else sprite(116, 5, 5, gate - 2, 72)
+    // The request lands on the face, on the brow like a hat, or under the eyes like a beard.
+    if (paper.printed && paper.tuck < 1) {
+      const py = [60, 51, 68][visit]
+      const h = round(11 * paper.printed * abs(cos(2 * PI * paper.fly)) * (1 - paper.tuck))
+      const left = mix(mix(49, 28, paper.fly), 41, paper.peel),
+        bottom = mix(mix(91, py + 11, paper.fly), 72, paper.peel) - 9 * sin(PI * paper.fly)
+      if (h) ctx.drawImage(art, 77, 150, 8, h, round(left), round(bottom - h), 8, h)
     }
-    if (t >= 15 && t < 16)
-      for (let i = 0; i < 8; i++) dot(gate + sin(i * 7) * 10 * (t - 15), 61 + i * (t - 15) * 2, color)
+
+    // The copy: a lump thrown at the master key, a key that drops out of it, and a lump again once it is spent.
+    if (key.lump && key.spent)
+      blob(
+        gate + 2 + 7 * key.fall,
+        mix(73, floor + 1, key.fall ** 2),
+        (2 + key.plop) * key.size,
+        (3 - key.slump - key.plop) * key.size,
+        key.slump < 1 ? color : '#e8dfc4',
+      )
+    else if (key.lump)
+      blob(
+        mix(46, jewel, key.lob),
+        mix(67 - rise, 50, key.lob) - 6 * sin(PI * key.lob),
+        (3 + key.splat) * key.size,
+        (3 + 3 * key.splat) * key.size,
+        '#e8dfc4',
+      )
+    if (key.copy) {
+      const side = mix(-1, 1, droid.spin)
+      const kx = mix(mix(mix(jewel, 47, key.drop), x + 13 * size * side, key.toss), gate, key.lock),
+        ky = mix(mix(mix(40, 45, key.drop ** 2), y - 36 * size, key.toss), 64, key.lock) - 10 * sin(PI * key.toss)
+      const w = round(13 * (1 - 0.6 * key.lock) * (1 - 0.6 * key.twist)),
+        h = round(20 * key.emerge * (1 - 0.4 * key.lock))
+      if (h) ctx.drawImage(art, 56 + visit * 14, 174, 13, 20 * key.emerge, round(kx - w / 2), round(ky), w, h)
+    }
   }
 
-  // Start at the request. Reduced motion shows the grant instead.
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return draw(88)
-  let frame = 38
+  // Start at the desk, on any of the three visits. Reduced motion shows the grant instead.
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return draw(story.still * story.fps)
+  let frame = (3.2 + story.visit * down(3 * Math.random())) * story.fps
   draw(frame)
   let timer: number
   const play = () => {
     clearInterval(timer)
-    if (!document.hidden) timer = window.setInterval(() => draw(++frame), 1000 / 12)
+    if (!document.hidden) timer = window.setInterval(() => draw(++frame), 1000 / story.fps)
   }
   document.addEventListener('visibilitychange', play)
   play()
