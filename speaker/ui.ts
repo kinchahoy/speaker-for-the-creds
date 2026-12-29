@@ -85,6 +85,8 @@ body>header,.brand{display:flex;align-items:center;gap:10px}
 body>header{position:sticky;top:0;background:var(--bg);z-index:10;height:60px;gap:26px;border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top)}
 .brand{text-decoration:none;color:inherit}
 .brand strong{letter-spacing:-.5px;font-weight:800;font-size:17px;white-space:nowrap}
+.brand .logo svg,.auth-brand .logo svg{transition:transform .25s cubic-bezier(.3,1.8,.6,1)}
+a:is(.brand,.auth-brand):hover .logo svg{transform:scale(.8,1.35)}
 .brand em{color:var(--accent);font-style:normal}
 .logo{display:grid;place-items:center;background:#584ed4;color:#fff;width:32px;height:32px;padding:7px;border-radius:10px;flex:none}
 .logo svg,.ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
@@ -178,7 +180,6 @@ p.warn,.host-warn{padding:9px 13px;border-radius:8px;background:var(--danger-bg)
 #roster .agent-actions{margin-top:10px}
 #roster .agent-body button,#roster .agent-body .btn{min-height:32px;padding:0 10px;font-size:13px}
 #roster details.idle>summary{font-size:13px;color:var(--muted);padding:12px 0;cursor:pointer}
-.footnote{margin-top:14px}
 
 /* Activity */
 #activity{margin:14px 0}
@@ -252,7 +253,7 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 /* Auth pages */
 .auth-wrap{min-height:90dvh;display:grid;place-items:center;padding:20px 0}
 .auth{width:100%;max-width:380px}
-.auth-brand{display:flex;align-items:center;gap:10px;margin-bottom:18px;font-size:19px;font-weight:800;letter-spacing:-.5px}
+.auth-brand{display:flex;align-items:center;gap:10px;margin-bottom:18px;font-size:19px;font-weight:800;letter-spacing:-.5px;color:inherit;text-decoration:none}
 .auth-brand em{color:var(--accent);font-style:normal}
 .auth-card{background:var(--surface);border:1px solid var(--strong);border-radius:12px;padding:20px}
 .auth-card h1{font-size:22px;margin:0 0 6px;letter-spacing:-.4px}
@@ -696,7 +697,7 @@ const themeButton = html`<button type="button" id="theme" aria-label="Change the
 const confirmDialog = html`<dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body"><article><h3 id="confirm-title">Confirm</h3><p id="confirm-body"></p><footer><button type="button" data-no>Keep</button><button type="button" class="danger" id="confirm-yes" data-yes>Confirm</button></footer></article></dialog>`
 
 export const layout = (nonce: string | undefined, section: Section, body: Html | string, pending = 0) =>
-  html`${head(nonce, pending)}<body hx-boost="true" hx-ext="morph,sse" sse-connect="/admin/events"><header><a class="brand" href="/admin">${logo}<strong>Speaker for the <em>creds</em></strong></a><nav aria-label="Sections">${sections.map(
+  html`${head(nonce, pending)}<body hx-boost="true" hx-ext="morph,sse" sse-connect="/admin/events"><header><a class="brand" href="/" hx-boost="false" title="Visit the castle">${logo}<strong>Speaker for the <em>creds</em></strong></a><nav aria-label="Sections">${sections.map(
     ([id, label, href]) =>
       html`<a href="${href}" ${raw(id === section ? 'aria-current="page"' : '')}>${label}${id === 'agents' ? html`<span class="count" id="nav-count" ${raw(pending ? '' : 'hidden')}>${pending}</span>` : ''}</a>`,
   )}</nav><div class="header-right"><span id="live-status" role="status" hidden></span>${themeButton}</div></header><main>${typeof body === 'string' ? raw(body) : body}</main>${confirmDialog}</body></html>`
@@ -712,7 +713,7 @@ const authPage = (
   moved?: string,
   error?: string,
 ) =>
-  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style><script nonce="${nonce ?? ''}">${raw(themeHeadScript)}</script></head><body><main class="auth-wrap"><div class="auth"><div class="auth-brand">${logo}<span>Speaker for the <em>creds</em></span></div><section class="auth-card"><h1>${heading}</h1><p>${intro}</p>${exposed ? html`<p class="warn" role="note">This page uses plain HTTP, so your password crosses the network unencrypted.</p>` : ''}${moved ? html`<p class="warn" role="note">Open speaker at ${moved}, or set PUBLIC_URL to this address and restart; signing in from here will be refused.</p>` : ''}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<form method="post" action="${action}">${fields}<button class="primary">${buttonLabel}</button></form></section></div></main></body></html>`
+  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style><script nonce="${nonce ?? ''}">${raw(themeHeadScript)}</script></head><body><main class="auth-wrap"><div class="auth"><a class="auth-brand" href="/" title="Visit the castle">${logo}<span>Speaker for the <em>creds</em></span></a><section class="auth-card"><h1>${heading}</h1><p>${intro}</p>${exposed ? html`<p class="warn" role="note">This page uses plain HTTP, so your password crosses the network unencrypted.</p>` : ''}${moved ? html`<p class="warn" role="note">Open speaker at ${moved}, or set PUBLIC_URL to this address and restart; signing in from here will be refused.</p>` : ''}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<form method="post" action="${action}">${fields}<button class="primary">${buttonLabel}</button></form></section></div></main></body></html>`
 
 const password = (name: string, label: string, autocomplete: string) =>
   html`<label>${label}<input name="${name}" type="password" autocomplete="${autocomplete}" required></label>`
@@ -1128,7 +1129,7 @@ export function agents(
                 ? 'Read & write'
                 : g.grant.action
         const st = enforcing[g.enforcement as keyof typeof enforcing]
-        const gone = `Revoke ${g.item} for ${a.label}? New calls stop immediately. Streaming responses may finish.`
+        const gone = `Revoke ${g.item} for ${a.label}? New calls stop immediately.`
         return html`<div class="grant"><div><b>${gTitle}</b>${st ? html`<span class="warn-pill" title="${st[1]}">${st[0]}</span>` : ''}<br><small>${gOp} · ${g.expiresAt ? html`${local(Date.parse(g.expiresAt), 'Expires ')} left` : 'Until revoked'}${g.uses ? html` · <a href="/admin/log?grant=${encodeURIComponent(g.id)}">${plural(g.uses, 'use', 'uses')}</a>` : ''}</small></div><div class="grant-actions">${extendable(g) ? postBtn('/admin/grants/extend', hidden('id', g.id), `+${span1(g)}`) : ''}${postBtn('/admin/grants/revoke', hidden('id', g.id), 'Revoke', gone)}</div></div>`
       },
     )}${open.map((s) => html`<div class="grant"><div><b>SSH · ${s.what}</b><span class="warn-pill">live</span><br><small>Open since ${local(s.started, 'Open since ')}</small></div><div class="grant-actions">${postBtn('/admin/ssh/sessions/end', hidden('id', s.id), 'End session', `End this SSH session now? ${s.what}`)}</div></div>`)}${
@@ -1159,7 +1160,7 @@ export function agents(
       rest.length
         ? html`<details class="idle"><summary>No current access · ${rest.length}</summary><div class="active-list">${rest.map(agentRow)}</div></details>`
         : ''
-    }<p class="footnote"><small>Expiry and revocation block new calls; a response already streaming may finish.</small></p></div></div>`,
+    }</div></div>`,
   )
 }
 
@@ -1309,7 +1310,7 @@ export function setup({
   )}</optgroup><optgroup label="Templates">${blanks.map(
     ([k, tcfg]) =>
       html`<option value="" data-config="${JSON.stringify(tcfg, null, 2)}">Blank ${k} (${kindMap[k]?.title ?? k})</option>`,
-  )}</optgroup></select></label>${input('id', 'Resource ID')}</div><label>JSON config<textarea name="config" rows="8">${JSON.stringify(kindMap.http?.blank, null, 2)}</textarea></label>${allSecretFields.map((f) => secretField(f, '· stored separately', true))}<p class="hint"><small>Saving validates the config and updates available resources immediately.</small></p><div class="actions"><button class="primary">Save</button></div></form>`
+  )}</optgroup></select></label>${input('id', 'Resource ID')}</div><label>JSON config<textarea name="config" rows="8">${JSON.stringify(kindMap.http?.blank, null, 2)}</textarea></label>${allSecretFields.map((f) => secretField(f, '· stored separately', true))}<div class="actions"><button class="primary">Save</button></div></form>`
 
   const targetForm = html`<form method="post" action="/admin/ssh/targets/add"><div class="grid">${input('alias', 'Name (agents ask for <name>.run)')}${input('host', 'Host name or address')}</div><div class="grid">${input('account', 'Account (a limited login, not root)')}${input('port', 'SSH port', 'number', '22')}</div><label data-root hidden><input type="checkbox" name="confirmRoot"> I understand: root has no limits</label>${input('from', 'Addresses speaker connects from (blank: detected)')}<div class="actions"><button class="primary">Add target and pin host key</button></div></form>`
 
@@ -1342,9 +1343,8 @@ export function setup({
         html`<button type="button" role="tab" id="tab-${id}" aria-controls="${id}" aria-selected="${i === 0 ? 'true' : 'false'}" data-setup-tab="${id}">${label}</button>`,
     )}</div>
     <section class="panel" id="setup-resources" role="tabpanel" aria-labelledby="tab-setup-resources">
-      <div class="head"><p>Configure the resources agents can request</p></div>
       ${ssh.note ? html`<p class="host-warn" role="status">${ssh.note}</p>` : ''}
-      ${resourceRows.length ? html`<div>${resourceRows}</div>` : empty('No resources configured. Add one from a preset or template below.')}
+      ${resourceRows.length ? html`<div>${resourceRows}</div>` : empty('No resources yet.')}
       <details class="add-box"><summary>＋ Add resource</summary>${addResourceForm}</details>
       <details class="add-box"><summary>＋ Add SSH target with host key probe</summary>${ssh.publicKey ? keyLine(`from="<speaker's address>",restrict ${ssh.publicKey}`) : ''}${targetForm}</details>
     </section>
@@ -1352,14 +1352,12 @@ export function setup({
       <div class="head"><p>Bundle permissions agents often request together</p></div>
       ${groupRows.length ? html`<div>${groupRows}</div>` : empty('No access lists yet.')}
       <details class="add-box"><summary>＋ Add access list</summary>${groupForm('', { items: [] })}</details>
-      <p class="hint"><small>Deleting an access list leaves active grants in place.</small></p>
     </section>
     <section class="panel" id="hosts" role="tabpanel" aria-labelledby="tab-hosts" hidden>
       <div class="head"><p>Manage the machines that run agents in disposable VMs</p></div>
       ${hostRows.length ? html`<div>${hostRows}</div>` : empty('No approved bottle hosts. Pending host registrations appear in Agents.')}
     </section>
     <section class="panel" id="setup-password" role="tabpanel" aria-labelledby="tab-setup-password" hidden>
-      <p class="intro">Configure admin controls</p>
       <details class="card"><summary class="summary"><b>Password</b></summary><div class="card-body"><form method="post" action="/admin/password"><div class="grid">${password('current', 'Current password', 'current-password')}${password('password', 'New password', 'new-password')}</div>${password('confirm', 'Repeat new password', 'new-password')}<div class="actions"><button class="primary">Update password</button></div></form></div></details>
       <p class="hint"><small>Unlocks itself: ${autoUnlock ? `on (key at ${autoUnlock})` : 'off'}</small></p>
       <details class="card"><summary class="summary"><b>Herdr remembers its sign-in</b></summary><div class="card-body"><form method="post" action="/admin/herdr">
@@ -1367,7 +1365,7 @@ export function setup({
         <label><input type="radio" name="level" value="view" ${herdr === 'view' ? 'checked' : ''}> Herdr can always see requests. A view token is kept in ~/.config/herdr-app/ (on a Mac or Windows PC, in the Keychain or DPAPI file); it cannot approve or deny.</label>
         <label><input type="radio" name="level" value="decide" ${herdr === 'decide' ? 'checked' : ''}> Herdr can see and decide. On a Mac the decide token is kept in your login Keychain (entry speaker-herdr), on Windows in a file only your user can read (DPAPI), and on Linux Herdr keeps only a view token in ~/.config/herdr-app/ and asks for the password to decide. Any program running as you on a Mac or Windows machine that can reach that store could approve requests.</label>
         <div class="actions"><button class="primary">Save</button></div></form>
-        ${herdr !== 'off' ? html`<form method="post" action="/admin/herdr/signout"><div class="actions"><button>Sign Herdr out</button><small>Invalidates the saved tokens; the next Herdr sign-in issues new ones.</small></div></form>` : ''}</div></details>
+        ${herdr !== 'off' ? html`<form method="post" action="/admin/herdr/signout"><div class="actions"><button>Sign Herdr out</button></div></form>` : ''}</div></details>
       ${push ? html`<div class="card device"><b>Approval alerts</b><button type="button" data-push-toggle aria-pressed="false">Turn on</button><button type="button" data-push-test hidden>Send test</button><small id="push-status"></small></div>` : ''}
     </section>
   </div>`
