@@ -816,6 +816,7 @@ const postBtn = (action: string, fields: Html | Html[] | string, label: string, 
 const time = (ms: number) => new Date(ms).toISOString().replace('T', ' ').slice(0, 16)
 const local = (ms: number, rel?: string, short?: '') =>
   html`<time datetime="${new Date(ms).toISOString()}" data-local ${raw(rel !== undefined ? `data-rel="${rel}"` : short === undefined ? '' : `data-short="${short}"`)}>${time(ms)} UTC</time>`
+const lastUsed = (ms: number | null) => (ms ? html` · used ${local(ms, 'Last used ')}` : '')
 const registered = (h: { source: string; registeredAt: number }) =>
   html`from ${h.source} · registered ${local(h.registeredAt)}`
 const empty = (text: string) => html`<p class="muted">${text}</p>`
@@ -1094,7 +1095,7 @@ export function agents(
       .filter(Boolean)
       .join(' · ')
 
-    return html`<details class="agent" id="agent-${a.id}"><summary><span class="ktag">${a.sandboxHost ? 'Agent (VM)' : 'Agent'}</span><div>${shortestEl}<b>${a.label}</b>${a.template && a.template !== a.label ? html`<span class="tbadge">${a.template}</span>` : ''}${refused ? html`<span class="warn-pill" title="${c.lastRefusal ?? ''}">${refused}</span>` : ''}${open.length ? html`<span class="warn-pill">live SSH</span>` : ''}<small>${resNames.join(' · ') || 'No active grants'}</small></div></summary><div class="agent-body"><small>${a.source} · ${a.agent}${a.sandboxHost && hosts.length > 1 ? ` · on ${a.sandboxHost}` : ''}${a.title ? ` · ${a.title}` : ''} · enrolled ${local(a.createdAt)}${a.lastUsedAt ? html` · last used ${local(a.lastUsedAt)}` : ''}</small>${mine.map(
+    return html`<details class="agent" id="agent-${a.id}"><summary><span class="ktag">${a.sandboxHost ? 'Agent (VM)' : 'Agent'}</span><div>${shortestEl}<b>${a.label}</b>${a.template && a.template !== a.label ? html`<span class="tbadge">${a.template}</span>` : ''}${refused ? html`<span class="warn-pill" title="${c.lastRefusal ?? ''}">${refused}</span>` : ''}${open.length ? html`<span class="warn-pill">live SSH</span>` : ''}<small>${resNames.join(' · ') || 'No active grants'}${lastUsed(a.lastUsedAt)}</small></div></summary><div class="agent-body"><small>${a.source} · ${a.agent}${a.sandboxHost && hosts.length > 1 ? ` · on ${a.sandboxHost}` : ''}${a.title ? ` · ${a.title}` : ''} · enrolled ${local(a.createdAt)}</small>${mine.map(
       (g) => {
         const gTitle =
           g.kind === 'site'
@@ -1109,7 +1110,7 @@ export function agents(
                 ? 'Read & write · '
                 : `${g.grant.action} · `
         const gone = `Revoke ${g.item} for ${a.label}? New calls stop immediately.`
-        return html`<div class="grant"><div><b>${gTitle}</b><br><small>${gOp}${g.expiresAt ? html`${local(Date.parse(g.expiresAt), 'Expires ')} left` : 'Until revoked'}${g.uses ? html` · <a href="/admin/log?grant=${encodeURIComponent(g.id)}">${plural(g.uses, 'use', 'uses')}</a>` : ''}</small></div><div class="grant-actions">${extendable(g) ? postBtn('/admin/grants/extend', hidden('id', g.id), `+${span1(g)}`) : ''}${postBtn('/admin/grants/revoke', hidden('id', g.id), 'Revoke', gone)}</div></div>`
+        return html`<div class="grant"><div><b>${gTitle}</b><br><small>${gOp}${g.expiresAt ? html`${local(Date.parse(g.expiresAt), 'Expires ')} left` : 'Until revoked'}${g.uses ? html` · <a href="/admin/log?grant=${encodeURIComponent(g.id)}">${plural(g.uses, 'use', 'uses')}</a>` : ''}${lastUsed(g.lastUsedAt)}</small></div><div class="grant-actions">${extendable(g) ? postBtn('/admin/grants/extend', hidden('id', g.id), `+${span1(g)}`) : ''}${postBtn('/admin/grants/revoke', hidden('id', g.id), 'Revoke', gone)}</div></div>`
       },
     )}${open.map((s) => html`<div class="grant"><div><b>SSH · ${s.what}</b><span class="warn-pill">live</span><br><small>Open since ${local(s.started, 'Open since ')}</small></div><div class="grant-actions">${postBtn('/admin/ssh/sessions/end', hidden('id', s.id), 'End session', `End this SSH session now? ${s.what}`)}</div></div>`)}${
       held.length
@@ -1127,7 +1128,11 @@ export function agents(
   const rest = all.filter(idle)
   const downHosts = hosts.filter((h) => h.grant && !connected.has(h.id))
   const hostRow = (h: View['hosts'][number]) =>
-    html`<details class="agent" id="host-grant-${h.id}"><summary><span class="ktag">VM host</span><div><b>${h.name}</b>${connected.has(h.id) ? '' : html`<span class="warn-pill">Not connected</span>`}</div></summary><div class="agent-body"><div class="grant"><div><b>host:${h.id}</b><br><small>Until revoked</small></div><div class="grant-actions">${postBtn(`/admin/hosts/${h.id}/remove`, '', 'Revoke', `Revoke bottle host ${h.name}? Its agents end.`)}</div></div>${grants.filter((g) => g.subject === h.id).map((g) => html`<div class="grant"><div><b>${compiled[g.grant.resource]?.title ?? g.key}</b><br><small>${g.key} · ${g.expiresAt ? html`${local(Date.parse(g.expiresAt), 'Expires ')} left` : 'Until revoked'}</small></div><div class="grant-actions">${postBtn('/admin/grants/revoke', hidden('id', g.id), 'Revoke', `Revoke ${g.key} for bottle host ${h.name}?`)}</div></div>`)}</div></details>`
+    html`<details class="agent" id="host-grant-${h.id}"><summary><span class="ktag">VM host</span><div><b>${h.name}</b>${connected.has(h.id) ? '' : html`<span class="warn-pill">Not connected</span>`}<small>${grants
+      .filter((g) => g.subject === h.id)
+      .map(
+        (g) => html`${compiled[g.grant.resource]?.title ?? g.key}${lastUsed(g.lastUsedAt)}<br>`,
+      )}</small></div></summary><div class="agent-body"><div class="grant"><div><b>host:${h.id}</b><br><small>Until revoked</small></div><div class="grant-actions">${postBtn(`/admin/hosts/${h.id}/remove`, '', 'Revoke', `Revoke bottle host ${h.name}? Its agents end.`)}</div></div>${grants.filter((g) => g.subject === h.id).map((g) => html`<div class="grant"><div><b>${compiled[g.grant.resource]?.title ?? g.key}</b><br><small>${g.key} · ${g.expiresAt ? html`${local(Date.parse(g.expiresAt), 'Expires ')} left` : 'Until revoked'}</small></div><div class="grant-actions">${postBtn('/admin/grants/revoke', hidden('id', g.id), 'Revoke', `Revoke ${g.key} for bottle host ${h.name}?`)}</div></div>`)}</div></details>`
   const approvedHosts = hosts.filter((h) => h.grant)
 
   return String(
