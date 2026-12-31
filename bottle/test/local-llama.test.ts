@@ -37,7 +37,18 @@ test("local-llama discovers presets, locks on active slots and open agents, and 
         res.end(JSON.stringify([{ id: 0, is_processing: slotBusy }]));
         return;
       }
+      if (req.method === "POST" && url.pathname === "/models/unload") {
+        loaded = "";
+        res.end("{}");
+        return;
+      }
       if (req.method === "POST" && url.pathname === "/models/load") {
+        // Like a router started with --models-max 1.
+        if (loaded) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ error: { message: "model limit reached, try again later" } }));
+          return;
+        }
         let raw = "";
         req.on("data", (chunk) => (raw += chunk));
         req.on("end", () => {

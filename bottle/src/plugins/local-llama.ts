@@ -15,7 +15,7 @@ const normalizeStatus = (value?: string): LocalModelStatus["status"] =>
 
 /**
  * A llama.cpp router-mode server (`llama-server --models-preset ...`) on the owner's machines.
- * Reuses local-model's upstream/wake/routing and adds preset discovery, `/slots` and `active_requests` busy detection, and `POST /models/load`.
+ * Reuses local-model's upstream/wake/routing and adds preset discovery, `/slots` and `active_requests` busy detection, and switching with `POST /models/unload` and `/models/load`.
  */
 export default definePlugin({
   schema: localModelSchema,
@@ -64,6 +64,25 @@ export default definePlugin({
       };
     };
 
+    const post = async (action: "load" | "unload", model: string) => {
+      const res = await fetch(`${base}/models/${action}?wait=1`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ model }),
+        signal: AbortSignal.timeout(30_000),
+      }).catch((error: Error) => {
+        throw new StatusError(502, `could not reach llama server ${options.upstream}: ${error.message}`);
+      });
+      if (res.ok) return;
+      const text = (await res.text()).trim();
+      let message = text;
+      try {
+        const parsed = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
+        message = (typeof parsed.error === "string" ? parsed.error : parsed.error?.message) ?? parsed.message ?? text;
+      } catch {}
+      throw new StatusError(res.status === 404 ? 404 : 502, message || `llama server answered ${res.status}`);
+    };
+
     const switchTo = async (model: string, opts?: { force?: boolean }) => {
       if (!(await ready())) throw new StatusError(502, `local llama server ${options.upstream} is not answering`);
       const current = await status();
@@ -78,23 +97,9 @@ export default definePlugin({
         if (current.busy && !opts?.force)
           throw new StatusError(409, `${current.busyReason ?? `local llama server is busy on ${current.active}`}; wait or pass --force`);
 
-        const res = await fetch(`${base}/models/load`, {
-          method: "POST",
-          headers: { ...headers, "content-type": "application/json" },
-          body: JSON.stringify({ model }),
-          signal: AbortSignal.timeout(30_000),
-        }).catch((error: Error) => {
-          throw new StatusError(502, `could not reach llama server ${options.upstream}: ${error.message}`);
-        });
-        if (!res.ok) {
-          const text = (await res.text()).trim();
-          let message = text;
-          try {
-            const parsed = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
-            message = (typeof parsed.error === "string" ? parsed.error : parsed.error?.message) ?? parsed.message ?? text;
-          } catch {}
-          throw new StatusError(res.status === 404 ? 404 : 502, message || `llama server answered ${res.status}`);
-        }
+        // A router at its model limit refuses to load another preset, so the idle one is unloaded first; wait=1 answers once its process has exited.
+        if (current.active) await post("unload", current.active);
+        await post("load", model);
       }
 
       // POST /models/load spawns the child asynchronously; wait until llama-server reports it loaded.
