@@ -108,7 +108,7 @@ button:hover,summary:hover,.btn:hover{background:var(--tint)}
 p.warn,.host-warn{padding:9px 13px;border-radius:8px;background:var(--danger-bg);color:var(--danger);border:1px solid color-mix(in srgb,var(--danger) 35%,transparent);font-size:13.5px;margin:12px 0}
 .host-warn{background:var(--warm);color:var(--warning);border-color:color-mix(in srgb,var(--warning) 35%,transparent)}
 .host-warn a{color:inherit;font-weight:650}
-.tbadge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:5px;border:1px solid var(--line);background:var(--surface-2);color:var(--muted);font-size:12px;font-weight:600;vertical-align:middle}
+.tbadge{margin-left:8px;color:var(--muted);font-size:13px;font-weight:400;letter-spacing:0}
 .warn-pill{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--warm);color:var(--warning);font-size:12px;font-weight:600;vertical-align:middle;text-decoration:none}
 
 /* Agents: queue */
@@ -117,10 +117,8 @@ p.warn,.host-warn{padding:9px 13px;border-radius:8px;background:var(--danger-bg)
 #queue section.old{background:var(--surface-2);border-color:var(--line)}
 #queue section>form{display:grid;grid-template-columns:34% minmax(0,1fr);column-gap:3%}
 #queue .intro{grid-row:1/3;padding-right:6%;border-right:1px solid var(--line);position:relative}
-#queue .intro:before{content:'Access request';display:block;font-size:13px;font-weight:600;color:var(--accent);margin-bottom:4px}
-#queue section[data-host] .intro:before{content:'Host registration'}
 #queue .intro>small.age{position:absolute;top:0;right:0}
-#queue h1{font-size:22px;letter-spacing:-.5px;line-height:1.18;margin:0 0 5px}
+#queue h1{padding-right:58px;font-size:22px;letter-spacing:-.5px;line-height:1.18;margin:0 0 5px}
 #agents i{float:right;font-variant-numeric:tabular-nums;font-style:normal;font-size:13px;color:var(--muted)}
 #queue i{margin:0 12px 0 0}
 .identity,.held{font-size:13px;color:var(--muted)}
@@ -136,7 +134,7 @@ p.warn,.host-warn{padding:9px 13px;border-radius:8px;background:var(--danger-bg)
 .requested svg.ico{flex:none;width:26px;height:26px;padding:5px;border-radius:8px;background:var(--routine-bg);color:var(--routine-ink);fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .requested svg.ico.notable{background:var(--tint);color:var(--accent)}
 .requested svg.ico.sensitive,.requested article{background:var(--warm);color:var(--warning)}
-.requested article{font-size:13px;padding:7px 12px;border-left:2px solid currentColor;border-radius:4px;margin-top:7px}
+.requested article{font-size:13px;padding:7px 12px;border-radius:6px;margin-top:7px}
 .requested article a{color:inherit;font-weight:600}
 .permission{display:flex;align-items:flex-start;gap:4px}
 .permission+.permission{border-top:1px solid var(--line)}
@@ -165,15 +163,12 @@ p.warn,.host-warn{padding:9px 13px;border-radius:8px;background:var(--danger-bg)
 
 /* Agents: roster */
 #roster{margin-top:16px}
-#roster h2{font-size:15px;margin:16px 0 6px}
 .active-list{display:grid;gap:0}
-#roster details.agent{border-top:1px solid var(--line)}
-#roster details.agent>summary{display:flex;align-items:stretch;gap:10px;padding:8px 0;list-style:none;cursor:pointer;overflow-wrap:anywhere}
+#roster details.agent>summary{display:flex;align-items:flex-start;gap:10px;padding:8px 0;list-style:none;cursor:pointer;overflow-wrap:anywhere}
 #roster details.agent>summary::-webkit-details-marker{display:none}
 #roster details.agent>summary small{display:block}
 #roster details.agent>summary>div{min-width:0;flex:1}
-.ktag{flex:none;display:grid;place-items:center;width:6.6em;white-space:nowrap;overflow-wrap:normal;border-radius:7px;border:1px solid var(--line);background:var(--surface-2);color:var(--muted);font-size:11px;font-weight:650;letter-spacing:.02em}
-.ktag.host{color:var(--accent);background:var(--tint)}
+.ktag{flex:none;width:6em;padding-top:2px;white-space:nowrap;overflow-wrap:normal;color:var(--muted);font-size:13px}
 #roster .agent-body{padding:2px 0 12px}
 #roster .grant{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 #roster .grant-actions,#roster .agent-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -189,7 +184,7 @@ p.warn,.host-warn{padding:9px 13px;border-radius:8px;background:var(--danger-bg)
 #activity .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
 #activity .chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--ink);text-decoration:none;font-size:13px;min-height:28px}
 #activity .chip:hover{background:var(--tint)}
-#activity details{border-top:1px solid var(--line)}
+#activity summary:hover{background:var(--surface-2)}
 #activity summary{display:grid;grid-template-columns:72px 145px minmax(0,1fr) minmax(125px,auto);align-items:center;gap:10px;min-height:35px;font-size:14px;padding:3px 0;overflow-wrap:anywhere;list-style:none}
 #activity summary::-webkit-details-marker{display:none}
 #activity time{font-size:13px;color:var(--muted)}
@@ -206,18 +201,16 @@ p.warn,.host-warn{padding:9px 13px;border-radius:8px;background:var(--danger-bg)
 #setup{margin:10px auto;color:var(--ink)}
 #setup .tabs{display:flex;gap:5px;overflow:auto;border-bottom:1px solid var(--line);margin-bottom:6px}
 #setup .tabs button{border:0;border-radius:8px 8px 0 0;background:transparent;color:var(--muted);padding:8px 12px;min-height:38px;white-space:nowrap}
-#setup .tabs button[aria-selected=true]{color:var(--ink);background:var(--tint);box-shadow:inset 0 -2px var(--accent)}
-#setup .head{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:6px}
-#setup .head p,#setup .intro{font-style:italic;font-size:13px;color:var(--muted);margin:6px 0;flex:1}
-#setup .card{border-top:1px solid var(--line);padding:0}
-#setup .card.new-kind{border-top:2px solid var(--strong)}
+#setup .tabs button[aria-selected=true]{color:var(--ink);box-shadow:inset 0 -2px var(--accent)}
+#setup .card{padding:0}
+#setup .card.new-kind{border-top:1px solid var(--line)}
 #setup .card[open]{padding-bottom:10px}
 #setup .summary{display:flex;align-items:center;gap:9px;min-width:0;min-height:38px;padding:4px 0;line-height:1.25;cursor:pointer;list-style:none}
 #setup .summary::-webkit-details-marker{display:none}
 #setup .summary:after{content:'⌄';color:var(--accent);margin-left:4px}
 #setup details[open]>.summary:after{content:'⌃'}
 #setup .type{display:flex;align-items:center;gap:8px;flex:0 0 106px;font-size:13px;color:var(--muted)}
-#setup .kind{width:26px;height:26px;flex:none;padding:5px;background:var(--routine-bg);color:var(--routine-ink);border-radius:8px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#setup .kind{width:18px;height:18px;flex:none;color:var(--muted);fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #setup .desc{flex:1;min-width:0;display:grid;grid-template-columns:minmax(150px,28%) minmax(0,1fr);align-items:center;gap:10px;overflow-wrap:anywhere}
 #setup .rid{font-weight:400;color:var(--muted);margin-left:6px;font-size:12.5px}
 #setup .readiness{flex:none;width:7.5em;text-align:right}
@@ -225,8 +218,8 @@ p.warn,.host-warn{padding:9px 13px;border-radius:8px;background:var(--danger-bg)
 #setup .readiness.warn{color:var(--warning);font-weight:600}
 #setup .card-body{padding:4px 0 6px}
 #setup label{display:block;font-size:13px;color:var(--muted);margin:9px 0 4px}
-#setup label:has(input[type=checkbox]){display:flex;align-items:center;gap:8px;cursor:pointer}
-#setup input:not([type=checkbox]),#setup select,#setup textarea{display:block;width:100%;margin-top:4px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:39px}
+#setup label:has(input[type=checkbox],input[type=radio]){display:flex;align-items:center;gap:8px;cursor:pointer}
+#setup input:not([type=checkbox]):not([type=radio]),#setup select,#setup textarea{display:block;width:100%;margin-top:4px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:39px}
 #setup textarea{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical;min-height:120px}
 #setup .grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
 #setup .actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:10px 0}
@@ -237,7 +230,6 @@ p.warn,.host-warn{padding:9px 13px;border-radius:8px;background:var(--danger-bg)
 #setup .keyline button{flex:none}
 #setup .device{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0}
 #setup .device b{margin-right:auto}
-#setup details.add-box{border-top:1px solid var(--line);margin-top:6px}
 #setup details.add-box>summary{padding:10px 0;font-weight:600;color:var(--accent);list-style:none}
 #setup details.add-box>summary::-webkit-details-marker{display:none}
 #setup .hint{margin:6px 0}
@@ -353,9 +345,8 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
  #queue section{padding:10px;border-left:3px solid var(--accent);scroll-margin-top:56px}
  #queue section>form{display:block}
  #queue .intro{padding:0;border:none;margin-bottom:6px}
- #queue .intro:before{display:none}
  #queue .intro>small.age{top:4px}
- #queue .intro h1{padding-right:58px;font-size:20px}
+ #queue .intro h1{font-size:20px}
  #queue .intro p{margin:5px 0 7px;font-size:15px;line-height:1.35}
  #queue .intro i{font-size:13px;margin:0}
  #queue .intro .identity,#queue .intro .held{line-height:1.3}
@@ -384,7 +375,6 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 }
 @media(max-width:670px){
  #setup .type{flex:0 0 50px;flex-direction:column;gap:1px;font-size:12px}
- #setup .type svg{width:22px;height:22px;padding:3px}
  #setup .summary{gap:6px;min-height:44px}
  #setup .readiness{width:auto}
  #setup .desc{display:block}
@@ -622,7 +612,7 @@ const syncPush = async () => {
   const sub = await reg?.pushManager.getSubscription()
   btn.textContent = sub ? 'Turn off' : 'Turn on'
   btn.setAttribute('aria-pressed', String(Boolean(sub)))
-  note.textContent = sub ? 'Enabled on this device.' : 'Off on this device.'
+  note.textContent = ''
   const test = document.querySelector('[data-push-test]')
   if (test) test.hidden = !sub
 }
@@ -713,7 +703,7 @@ const authPage = (
   moved?: string,
   error?: string,
 ) =>
-  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style><script nonce="${nonce ?? ''}">${raw(themeHeadScript)}</script></head><body><main class="auth-wrap"><div class="auth"><a class="auth-brand" href="/" title="Visit the castle">${logo}<span>Speaker for the <em>creds</em></span></a><section class="auth-card"><h1>${heading}</h1><p>${intro}</p>${exposed ? html`<p class="warn" role="note">This page uses plain HTTP, so your password crosses the network unencrypted.</p>` : ''}${moved ? html`<p class="warn" role="note">Open speaker at ${moved}, or set PUBLIC_URL to this address and restart; signing in from here will be refused.</p>` : ''}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<form method="post" action="${action}">${fields}<button class="primary">${buttonLabel}</button></form></section></div></main></body></html>`
+  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style><script nonce="${nonce ?? ''}">${raw(themeHeadScript)}</script></head><body><main class="auth-wrap"><div class="auth"><a class="auth-brand" href="/" title="Visit the castle">${logo}<span>Speaker for the <em>creds</em></span></a><section class="auth-card"><h1>${heading}</h1>${intro ? html`<p>${intro}</p>` : ''}${exposed ? html`<p class="warn" role="note">This page uses plain HTTP, so your password crosses the network unencrypted.</p>` : ''}${moved ? html`<p class="warn" role="note">Open speaker at ${moved}, or set PUBLIC_URL to this address and restart; signing in from here will be refused.</p>` : ''}${error ? html`<p class="warn" role="alert">${error}</p>` : ''}<form method="post" action="${action}">${fields}<button class="primary">${buttonLabel}</button></form></section></div></main></body></html>`
 
 const password = (name: string, label: string, autocomplete: string) =>
   html`<label>${label}<input name="${name}" type="password" autocomplete="${autocomplete}" required></label>`
@@ -771,7 +761,7 @@ export const frontPage = (help: string, inClay: boolean) => {
     /^\*No POSIX shell\?\* (.+)$/m,
     '<details><summary>Enroll without a POSIX shell</summary>\n\n$1\n\n</details>',
   )
-  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style><script>${raw(themeHeadScript)}</script></head><body><main class="front"><header><div class="auth-brand"><span class="logo" aria-hidden="true">${raw(frontIcon)}</span><span>Speaker for the <em>creds</em></span></div><div class="front-nav">${raw(modeButton)}<a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener" aria-label="Source on GitHub" title="Source on GitHub" class="gh"><svg viewBox="0 0 16 16" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg></a><a href="/admin" class="btn primary">Sign in →</a></div></header>${inClay ? clayScene : pixelScene}${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}<p>Sign in above to manage access. Agents follow the instructions below.</p></section>` : ''}<section class="agent-guide"><details><summary>Agent instructions</summary><article class="doc"><a href="/_speaker/help">View Markdown</a>${raw(marked.parse(agentMd, { async: false }))}</article></details><template>${help}</template></section><script>(${raw(guideControls.toString())})()</script></main></body></html>`
+  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style><script>${raw(themeHeadScript)}</script></head><body><main class="front"><header><div class="auth-brand"><span class="logo" aria-hidden="true">${raw(frontIcon)}</span><span>Speaker for the <em>creds</em></span></div><div class="front-nav">${raw(modeButton)}<a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener" aria-label="Source on GitHub" title="Source on GitHub" class="gh"><svg viewBox="0 0 16 16" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg></a><a href="/admin" class="btn primary">Sign in →</a></div></header>${inClay ? clayScene : pixelScene}${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}</section>` : ''}<section class="agent-guide"><details><summary>Agent instructions</summary><article class="doc"><a href="/_speaker/help">View Markdown</a>${raw(marked.parse(agentMd, { async: false }))}</article></details><template>${help}</template></section><script>(${raw(guideControls.toString())})()</script></main></body></html>`
 }
 
 export const signInPage = (
@@ -784,7 +774,7 @@ export const signInPage = (
   authPage(
     nonce,
     'Admin sign-in',
-    'Signing in unlocks the keys speaker stores.',
+    '',
     password('password', 'Owner password', 'current-password'),
     'Sign in',
     request ? `/admin/signin?request=${request}` : '/admin/signin',
@@ -803,7 +793,7 @@ export const setPasswordPage = (
   authPage(
     nonce,
     'Set the owner password',
-    'It protects every key speaker stores, and the owner signs in with it after each restart. Use at least 8 characters.',
+    'Use at least 8 characters. This password encrypts every key speaker stores, and it cannot be recovered.',
     html`${password('password', 'Owner password', 'new-password')}${password('confirm', 'Repeat the password', 'new-password')}`,
     'Set password',
     request ? `/admin/setup?request=${request}` : '/admin/setup',
@@ -837,11 +827,6 @@ type Grant = View['grants'][number]
 const tierRank: Record<Tier, number> = { routine: 0, notable: 1, sensitive: 2 }
 const tierLabel: Record<Tier, string> = { routine: 'Routine', notable: 'Notable', sensitive: 'Sensitive' }
 const scopeNames: Record<string, string> = { repo: 'repository', argv: 'command', subpath: 'subfolder' }
-
-const enforcing = {
-  sent: ['not confirmed', 'Approved, applying'],
-  'host-offline': ['offline', 'Host unavailable; enforcement unconfirmed'],
-} as const
 
 const span = (ms: number) =>
   ms % 86_400_000 === 0
@@ -1026,7 +1011,6 @@ export function agents(
       return html`${sec.name ? html`<div class="group-hdr"><b>${sec.name}</b>${sec.description ? html` · ${sec.description}` : ''}</div>` : ''}${Object.values(byRes).map((list) => (list?.length ? renderResourceRow(list) : ''))}`
     })
 
-    const hasFullSsh = r.items.some((i) => i.kind === 'ssh' && !i.grant.params.argv)
     const hasBrowser = r.items.some((i) => i.kind === 'browser')
     const hasSecret = r.items.some((i) => i.kind === 'secret')
 
@@ -1066,7 +1050,6 @@ export function agents(
       </div>
       <div class="requested" aria-label="Requested permissions">
         ${rows}
-        ${hasFullSsh ? html`<article data-reminder="ssh">Full SSH command access</article>` : ''}
         ${hasBrowser ? html`<article data-reminder="browser">Signed-in browser access · <a href="/admin/setup#setup-resources" hx-boost="false">Manage session</a></article>` : ''}
         ${hasSecret ? html`<article data-reminder="secret">Agent receives the secret value directly</article>` : ''}
       </div>
@@ -1085,7 +1068,6 @@ export function agents(
     const mine = grants.filter((g) => g.subject === a.id).sort((x, y) => end(x) - end(y))
     const open = sessions.filter((s) => s.agent === a.id)
     const held = a.launched ?? []
-    const waiting = cards.filter((r) => r.subject === a.id)
     const c = a.counts
     const extendable = (g: Grant) => g.expiresAt !== null && g.grantedMs !== undefined
     const toExtend = mine.filter(extendable)
@@ -1108,13 +1090,11 @@ export function agents(
       ]),
     ]
 
-    const hasOffline = mine.some((g) => g.enforcement === 'host-offline')
-    const hasUnconfirmed = !hasOffline && mine.some((g) => g.enforcement !== 'enforced')
     const refused = [c.refused && `${c.refused} refused`, c.blocked && `${c.blocked} blocked`]
       .filter(Boolean)
       .join(' · ')
 
-    return html`<details class="agent" id="agent-${a.id}"><summary><span class="ktag">${a.sandboxHost ? 'Agent (VM)' : 'Agent'}</span><div>${shortestEl}<b>${a.label}</b>${a.template && a.template !== a.label ? html`<span class="tbadge">${a.template}</span>` : ''}${hasOffline ? html`<span class="warn-pill" title="Host unavailable; enforcement unconfirmed">offline</span>` : ''}${hasUnconfirmed ? html`<span class="warn-pill" title="Some access is not yet confirmed in force">not confirmed</span>` : ''}${refused ? html`<span class="warn-pill" title="${c.lastRefusal ?? ''}">${refused}</span>` : ''}${open.length ? html`<span class="warn-pill">live SSH</span>` : ''}${waiting.length ? html`<span class="warn-pill">request waiting</span>` : ''}<small>${resNames.join(' · ') || 'No active grants'}</small></div></summary><div class="agent-body"><small>${a.source} · ${a.agent}${a.sandboxHost ? ` [Bottle VM · ${a.sandboxHost}]` : ''}${a.title ? ` · ${a.title}` : ''} · id <code>${a.id}</code> · enrolled ${local(a.createdAt)}${a.lastUsedAt ? html` · last used ${local(a.lastUsedAt)}` : ''}</small>${mine.map(
+    return html`<details class="agent" id="agent-${a.id}"><summary><span class="ktag">${a.sandboxHost ? 'Agent (VM)' : 'Agent'}</span><div>${shortestEl}<b>${a.label}</b>${a.template && a.template !== a.label ? html`<span class="tbadge">${a.template}</span>` : ''}${refused ? html`<span class="warn-pill" title="${c.lastRefusal ?? ''}">${refused}</span>` : ''}${open.length ? html`<span class="warn-pill">live SSH</span>` : ''}<small>${resNames.join(' · ') || 'No active grants'}</small></div></summary><div class="agent-body"><small>${a.source} · ${a.agent}${a.sandboxHost && hosts.length > 1 ? ` · on ${a.sandboxHost}` : ''}${a.title ? ` · ${a.title}` : ''} · enrolled ${local(a.createdAt)}${a.lastUsedAt ? html` · last used ${local(a.lastUsedAt)}` : ''}</small>${mine.map(
       (g) => {
         const gTitle =
           g.kind === 'site'
@@ -1122,15 +1102,14 @@ export function agents(
             : `${compiled[g.grant.resource]?.title ?? chipLabel(g.grant)}${formatScopeLabel(g.grant) ? ` · ${formatScopeLabel(g.grant)}` : ''}`
         const gOp =
           g.kind === 'site'
-            ? 'Connect'
+            ? ''
             : g.detail.readOnly
-              ? 'Read only'
+              ? 'Read only · '
               : g.grant.action === 'write'
-                ? 'Read & write'
-                : g.grant.action
-        const st = enforcing[g.enforcement as keyof typeof enforcing]
+                ? 'Read & write · '
+                : `${g.grant.action} · `
         const gone = `Revoke ${g.item} for ${a.label}? New calls stop immediately.`
-        return html`<div class="grant"><div><b>${gTitle}</b>${st ? html`<span class="warn-pill" title="${st[1]}">${st[0]}</span>` : ''}<br><small>${gOp} · ${g.expiresAt ? html`${local(Date.parse(g.expiresAt), 'Expires ')} left` : 'Until revoked'}${g.uses ? html` · <a href="/admin/log?grant=${encodeURIComponent(g.id)}">${plural(g.uses, 'use', 'uses')}</a>` : ''}</small></div><div class="grant-actions">${extendable(g) ? postBtn('/admin/grants/extend', hidden('id', g.id), `+${span1(g)}`) : ''}${postBtn('/admin/grants/revoke', hidden('id', g.id), 'Revoke', gone)}</div></div>`
+        return html`<div class="grant"><div><b>${gTitle}</b><br><small>${gOp}${g.expiresAt ? html`${local(Date.parse(g.expiresAt), 'Expires ')} left` : 'Until revoked'}${g.uses ? html` · <a href="/admin/log?grant=${encodeURIComponent(g.id)}">${plural(g.uses, 'use', 'uses')}</a>` : ''}</small></div><div class="grant-actions">${extendable(g) ? postBtn('/admin/grants/extend', hidden('id', g.id), `+${span1(g)}`) : ''}${postBtn('/admin/grants/revoke', hidden('id', g.id), 'Revoke', gone)}</div></div>`
       },
     )}${open.map((s) => html`<div class="grant"><div><b>SSH · ${s.what}</b><span class="warn-pill">live</span><br><small>Open since ${local(s.started, 'Open since ')}</small></div><div class="grant-actions">${postBtn('/admin/ssh/sessions/end', hidden('id', s.id), 'End session', `End this SSH session now? ${s.what}`)}</div></div>`)}${
       held.length
@@ -1148,7 +1127,7 @@ export function agents(
   const rest = all.filter(idle)
   const downHosts = hosts.filter((h) => h.grant && !connected.has(h.id))
   const hostRow = (h: View['hosts'][number]) =>
-    html`<details class="agent" id="host-grant-${h.id}"><summary><span class="ktag host">VM Host</span><div><b>${h.name}</b>${connected.has(h.id) ? '' : html`<span class="warn-pill">Not connected</span>`}<small>${connected.has(h.id) ? 'Connected' : 'Not connected'}</small></div></summary><div class="agent-body"><div class="grant"><div><b>host:${h.id}</b><br><small>Until revoked</small></div><div class="grant-actions">${postBtn(`/admin/hosts/${h.id}/remove`, '', 'Revoke', `Revoke bottle host ${h.name}? Its agents end.`)}</div></div>${grants.filter((g) => g.subject === h.id).map((g) => html`<div class="grant"><div><b>${compiled[g.grant.resource]?.title ?? g.key}</b><br><small>${g.key} · ${g.expiresAt ? html`${local(Date.parse(g.expiresAt), 'Expires ')} left` : 'Until revoked'}</small></div><div class="grant-actions">${postBtn('/admin/grants/revoke', hidden('id', g.id), 'Revoke', `Revoke ${g.key} for bottle host ${h.name}?`)}</div></div>`)}</div></details>`
+    html`<details class="agent" id="host-grant-${h.id}"><summary><span class="ktag">VM host</span><div><b>${h.name}</b>${connected.has(h.id) ? '' : html`<span class="warn-pill">Not connected</span>`}</div></summary><div class="agent-body"><div class="grant"><div><b>host:${h.id}</b><br><small>Until revoked</small></div><div class="grant-actions">${postBtn(`/admin/hosts/${h.id}/remove`, '', 'Revoke', `Revoke bottle host ${h.name}? Its agents end.`)}</div></div>${grants.filter((g) => g.subject === h.id).map((g) => html`<div class="grant"><div><b>${compiled[g.grant.resource]?.title ?? g.key}</b><br><small>${g.key} · ${g.expiresAt ? html`${local(Date.parse(g.expiresAt), 'Expires ')} left` : 'Until revoked'}</small></div><div class="grant-actions">${postBtn('/admin/grants/revoke', hidden('id', g.id), 'Revoke', `Revoke ${g.key} for bottle host ${h.name}?`)}</div></div>`)}</div></details>`
   const approvedHosts = hosts.filter((h) => h.grant)
 
   return String(
@@ -1156,7 +1135,7 @@ export function agents(
       downHosts.length
         ? html`<p class="host-warn">${plural(downHosts.length, 'Bottle host', 'Bottle hosts')} disconnected (${downHosts.map((h) => h.name).join(', ')}). <a href="/admin/setup#hosts">Manage bottle hosts</a></p>`
         : ''
-    }${cards.length ? html`<div id="queue">${cards.map(cardHtml)}</div>` : ''}<div id="roster"><h2>Active · ${current.length + approvedHosts.length}</h2>${current.length + approvedHosts.length ? html`<div class="active-list">${approvedHosts.map(hostRow)}${current.map(agentRow)}</div>` : empty('No agent has current access.')}${
+    }${cards.length ? html`<div id="queue">${cards.map(cardHtml)}</div>` : ''}<div id="roster">${current.length + approvedHosts.length ? html`<div class="active-list">${approvedHosts.map(hostRow)}${current.map(agentRow)}</div>` : empty('No agent has current access.')}${
       rest.length
         ? html`<details class="idle"><summary>No current access · ${rest.length}</summary><div class="active-list">${rest.map(agentRow)}</div></details>`
         : ''
@@ -1269,7 +1248,7 @@ export function setup({
         ? html`<small class="readiness warn">Finish setup</small>`
         : secretKeys.length && !keyed
           ? html`<small class="readiness warn">Needs key</small>`
-          : html`<small class="readiness">Configured</small>`
+          : html`<small class="readiness"></small>`
 
     const displayTitle = comp?.title || id
     const showRid = displayTitle.toLowerCase() !== id.toLowerCase()
@@ -1283,7 +1262,7 @@ export function setup({
 
     const ops = html`${actions.map(actionEl)}${kind === 'browser' ? browserActions(id, until) : ''}${target ? postBtn('/admin/ssh/targets/check', hidden('alias', id), 'Re-check') : ''}<a class="btn" href="/admin/log?resource=${encodeURIComponent(id)}">Activity</a>${deleteBtn}`
 
-    return html`<details class="card${newKind ? ' new-kind' : ''}"><summary class="summary"><span class="type">${glyph(kind, 'kind')}${setupKindName[kind] ?? kind}</span><span class="desc"><span><b>${displayTitle}</b>${showRid ? html`<code class="rid">${id}</code>` : ''}</span><small>${dest}</small></span>${statusEl}</summary><div class="card-body">${target ? html`${keyLine(target.line)}<p class="hint"><small>Host key <code>${target.fingerprint}</code></small></p>` : ''}<div class="actions">${ops}</div><form method="post" action="/admin/resources/save">${hidden('id', id)}<label>JSON config<textarea name="config" rows="8">${JSON.stringify(rawCfg, null, 2)}</textarea></label>${secretKeys.map((k) => secretField(k, sec[k] ? '· leave blank to keep current' : '· not set'))}<p class="hint"><small>Saving ends any grant that now reaches further or is no longer allowed.</small></p><div class="actions"><button class="primary">Save</button></div></form></div></details>`
+    return html`<details class="card${newKind ? ' new-kind' : ''}"><summary class="summary"><span class="type">${glyph(kind, 'kind')}${setupKindName[kind] ?? kind}</span><span class="desc"><span><b>${displayTitle}</b>${showRid ? html`<code class="rid">${id}</code>` : ''}</span><small>${dest}</small></span>${statusEl}</summary><div class="card-body">${target ? html`${keyLine(target.line)}<p class="hint"><small>Host key <code>${target.fingerprint}</code></small></p>` : ''}<div class="actions">${ops}</div><form method="post" action="/admin/resources/save">${hidden('id', id)}<label>JSON config<textarea name="config" rows="8">${JSON.stringify(rawCfg, null, 2)}</textarea></label>${secretKeys.map((k) => secretField(k, sec[k] ? '· leave blank to keep current' : '· not set'))}<p class="hint"><small>If this change widens or removes access that an agent already holds, saving ends that grant.</small></p><div class="actions"><button class="primary">Save</button></div></form></div></details>`
   })
 
   const secretRules = Object.fromEntries(
@@ -1326,7 +1305,7 @@ export function setup({
   const hostRows = hosts.map((h) => {
     const online = connected.has(h.id)
     const delConfirm = `Revoke bottle host ${h.name} and disconnect its agents?`
-    return html`<details class="card" id="host-${h.id}"><summary class="summary"><span class="desc"><b>${h.name}</b><small>${h.source} · ${h.kinds.join(', ') || 'no kinds'}</small></span><small class="readiness${online ? '' : ' warn'}">${online ? 'Connected' : 'Not connected'}</small></summary><div class="card-body"><p class="hint"><small>Id <code>${h.id}</code> · ${registered(h)} · kinds: ${h.kinds.join(', ') || 'none'}</small></p><div class="actions">${postBtn(`/admin/hosts/${h.id}/remove`, '', 'Revoke host', delConfirm, 'danger')}</div></div></details>`
+    return html`<details class="card" id="host-${h.id}"><summary class="summary"><span class="desc"><b>${h.name}</b><small>${h.source} · ${h.kinds.join(', ') || 'no kinds'}</small></span>${online ? '' : html`<small class="readiness warn">Not connected</small>`}</summary><div class="card-body"><p class="hint"><small>Id <code>${h.id}</code> · registered ${local(h.registeredAt)}</small></p><div class="actions">${postBtn(`/admin/hosts/${h.id}/remove`, '', 'Revoke host', delConfirm, 'danger')}</div></div></details>`
   })
 
   const tabs = [
@@ -1346,24 +1325,22 @@ export function setup({
       ${ssh.note ? html`<p class="host-warn" role="status">${ssh.note}</p>` : ''}
       ${resourceRows.length ? html`<div>${resourceRows}</div>` : empty('No resources yet.')}
       <details class="add-box"><summary>＋ Add resource</summary>${addResourceForm}</details>
-      <details class="add-box"><summary>＋ Add SSH target with host key probe</summary>${ssh.publicKey ? keyLine(`from="<speaker's address>",restrict ${ssh.publicKey}`) : ''}${targetForm}</details>
+      <details class="add-box"><summary>＋ Add SSH target</summary>${ssh.publicKey ? keyLine(`from="<speaker's address>",restrict ${ssh.publicKey}`) : ''}${targetForm}</details>
     </section>
     <section class="panel" id="groups" role="tabpanel" aria-labelledby="tab-groups" hidden>
-      <div class="head"><p>Bundle permissions agents often request together</p></div>
       ${groupRows.length ? html`<div>${groupRows}</div>` : empty('No access lists yet.')}
       <details class="add-box"><summary>＋ Add access list</summary>${groupForm('', { items: [] })}</details>
     </section>
     <section class="panel" id="hosts" role="tabpanel" aria-labelledby="tab-hosts" hidden>
-      <div class="head"><p>Manage the machines that run agents in disposable VMs</p></div>
       ${hostRows.length ? html`<div>${hostRows}</div>` : empty('No approved bottle hosts. Pending host registrations appear in Agents.')}
     </section>
     <section class="panel" id="setup-password" role="tabpanel" aria-labelledby="tab-setup-password" hidden>
       <details class="card"><summary class="summary"><b>Password</b></summary><div class="card-body"><form method="post" action="/admin/password"><div class="grid">${password('current', 'Current password', 'current-password')}${password('password', 'New password', 'new-password')}</div>${password('confirm', 'Repeat new password', 'new-password')}<div class="actions"><button class="primary">Update password</button></div></form></div></details>
-      <p class="hint"><small>Unlocks itself: ${autoUnlock ? `on (key at ${autoUnlock})` : 'off'}</small></p>
-      <details class="card"><summary class="summary"><b>Herdr remembers its sign-in</b></summary><div class="card-body"><form method="post" action="/admin/herdr">
-        <label><input type="radio" name="level" value="off" ${herdr === 'off' ? 'checked' : ''}> Off: Herdr asks for the password every 12 hours.</label>
-        <label><input type="radio" name="level" value="view" ${herdr === 'view' ? 'checked' : ''}> Herdr can always see requests. A view token is kept in ~/.config/herdr-app/ (on a Mac or Windows PC, in the Keychain or DPAPI file); it cannot approve or deny.</label>
-        <label><input type="radio" name="level" value="decide" ${herdr === 'decide' ? 'checked' : ''}> Herdr can see and decide. On a Mac the decide token is kept in your login Keychain (entry speaker-herdr), on Windows in a file only your user can read (DPAPI), and on Linux Herdr keeps only a view token in ~/.config/herdr-app/ and asks for the password to decide. Any program running as you on a Mac or Windows machine that can reach that store could approve requests.</label>
+      <p class="hint"><small>${autoUnlock ? `Speaker unlocks itself after a restart, using the key at ${autoUnlock}` : 'After a restart, speaker stays locked until you sign in'}</small></p>
+      <details class="card"><summary class="summary"><b>Herdr sign-in</b></summary><div class="card-body"><form method="post" action="/admin/herdr">
+        <label><input type="radio" name="level" value="off" ${herdr === 'off' ? 'checked' : ''}> Ask for the password every 12 hours</label>
+        <label><input type="radio" name="level" value="view" ${herdr === 'view' ? 'checked' : ''}> Stay signed in to see requests; ask for the password to approve or deny</label>
+        <label><input type="radio" name="level" value="decide" ${herdr === 'decide' ? 'checked' : ''}> Stay signed in to see, approve and deny requests (Mac and Windows only; any program running under your account there could approve requests too)</label>
         <div class="actions"><button class="primary">Save</button></div></form>
         ${herdr !== 'off' ? html`<form method="post" action="/admin/herdr/signout"><div class="actions"><button>Sign Herdr out</button></div></form>` : ''}</div></details>
       ${push ? html`<div class="card device"><b>Approval alerts</b><button type="button" data-push-toggle aria-pressed="false">Turn on</button><button type="button" data-push-test hidden>Send test</button><small id="push-status"></small></div>` : ''}
@@ -1421,13 +1398,12 @@ const outcome = (e: LogEntry): { text: string; denied?: boolean } => {
 
 const structuredKeys = ['agent', 'resource', 'grant', 'target', 'share'] as const
 
-const countText = (shown: number, total: number, callCount: number) =>
-  `${total > shown ? `${shown} of ${total} events` : plural(total, 'event', 'events')} · ${plural(callCount, 'call', 'calls')}`
+const countText = (shown: number, total: number) =>
+  total > shown ? `${shown} of ${total} events` : plural(total, 'event', 'events')
 
 export function logList(
   entries: LogEntry[],
   total: number,
-  callCount: number,
   query: Record<string, string | undefined>,
   choices: Record<string, [string, string][]>,
   oob = false,
@@ -1451,7 +1427,7 @@ export function logList(
         : html`<span class="agent muted">${agentLabel}</span>`
     }<span class="resource" title="${summaryText}">${summaryText}</span><span class="result${out.denied ? ' denied' : ''}">${out.text}</span></summary><dl class="kv">${Object.entries(e).map(([k, v]) => html`<dt>${k}</dt><dd>${typeof v === 'string' ? v : JSON.stringify(v)}</dd>`)}</dl></details>`
   })
-  return html`${oob ? html`<small id="log-count" class="count" aria-live="polite" hx-swap-oob="outerHTML">${countText(entries.length, total, callCount)}</small>` : ''}<div id="log-list">${
+  return html`${oob ? html`<small id="log-count" class="count" aria-live="polite" hx-swap-oob="outerHTML">${countText(entries.length, total)}</small>` : ''}<div id="log-list">${
     activeStructured.length
       ? html`<div class="chips">${activeStructured.map((k) => {
           const val = k === 'resource' ? (query.resource ?? query.service ?? '') : (query[k] ?? '')
@@ -1466,7 +1442,6 @@ export function logList(
 export function log(
   entries: LogEntry[],
   total: number,
-  callCount: number,
   query: Record<string, string | undefined>,
   choices: Record<string, [string, string][]>,
 ) {
@@ -1476,7 +1451,7 @@ export function log(
       const v = k === 'resource' ? (query.resource ?? query.service) : query[k]
       return v ? hidden(k, v) : ''
     },
-  )}<input type="search" name="q" value="${query.q ?? ''}" placeholder="Search activity" aria-label="Search activity"><select name="type" aria-label="Filter activity"><option value="" ${raw(type === '' ? 'selected' : '')}>All activity</option><option value="decisions" ${raw(type === 'decisions' ? 'selected' : '')}>Decisions</option><option value="calls" ${raw(type === 'calls' ? 'selected' : '')}>Calls</option><option value="request_created" ${raw(type === 'request_created' ? 'selected' : '')}>Requests</option></select><small id="log-count" class="count" aria-live="polite">${countText(entries.length, total, callCount)}</small></form>${logList(entries, total, callCount, query, choices)}</div>`
+  )}<input type="search" name="q" value="${query.q ?? ''}" placeholder="Search activity" aria-label="Search activity"><select name="type" aria-label="Filter activity"><option value="" ${raw(type === '' ? 'selected' : '')}>All activity</option><option value="decisions" ${raw(type === 'decisions' ? 'selected' : '')}>Decisions</option><option value="calls" ${raw(type === 'calls' ? 'selected' : '')}>Calls</option><option value="request_created" ${raw(type === 'request_created' ? 'selected' : '')}>Requests</option></select><small id="log-count" class="count" aria-live="polite">${countText(entries.length, total)}</small></form>${logList(entries, total, query, choices)}</div>`
 }
 
 // The live view of one open browser site: frames drawn on a canvas, the owner's mouse and keys sent back (browser.ts relays
@@ -1507,4 +1482,4 @@ document.onpaste = (e) => { for (const c of e.clipboardData.getData('text')) cha
 document.querySelectorAll('time[data-local]').forEach((t) => { t.textContent = new Date(t.dateTime).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) })`
 
 export const browserPage = (nonce: string | undefined, site: string, until: number) =>
-  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${site} · Speaker for the creds</title><style>${raw(css)}</style><script nonce="${nonce ?? ''}">${raw(themeHeadScript)}</script></head><body><main class="browser-view"><h1>${site} <small id="status">Connecting</small></h1><p>Click into the page and sign in; paste works for passwords. Agents holding <code>${site}.use</code> use this session until ${local(until)}. <a href="/admin/setup#setup-resources">Back to Setup</a></p><canvas width="1280" height="720" tabindex="0" aria-label="Live view of ${site}"></canvas><script nonce="${nonce ?? ''}">${raw(viewScript)}</script></main></body></html>`
+  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${site} · Speaker for the creds</title><style>${raw(css)}</style><script nonce="${nonce ?? ''}">${raw(themeHeadScript)}</script></head><body><main class="browser-view"><h1>${site} <small id="status">Connecting</small></h1><p>Sign in below. Agents you approve for <code>${site}.use</code> can use this session until ${local(until)}. <a href="/admin/setup#setup-resources">Back to Setup</a></p><canvas width="1280" height="720" tabindex="0" aria-label="Live view of ${site}"></canvas><script nonce="${nonce ?? ''}">${raw(viewScript)}</script></main></body></html>`

@@ -172,12 +172,10 @@ export type Agent = Usage & {
   lastSeen: number
 }
 
-type Enforcement = 'enforced' | 'sent' | 'host-offline'
 type GrantView = Approval & {
   item: string
   label: string
   agent: string
-  enforcement: Enforcement
   detail: ReturnType<Engine['describe']>
 }
 type VaultState = { state: 'unset' } | { state: 'locked' } | { state: 'unlocked'; store: Store }
@@ -710,7 +708,6 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
           item: grant.key,
           label: agent?.label ?? hosts.get(grant.subject)?.name ?? '',
           agent: agent?.agent ?? '',
-          enforcement: hostLink.enforcement(grant),
           detail: engine.describe(grant),
         }
       }),

@@ -390,7 +390,6 @@ self.addEventListener('notificationclick', (e) => {
           (Array.isArray(e.items) &&
             e.items.some((i) => String(i).startsWith(`${resFilter}.`) || String(i).includes(`:${resFilter}`)))),
     )
-    const callCount = base.filter((e) => callEvents.has(e.event)).length
     const matches = base.filter(
       (e) =>
         !type ||
@@ -411,13 +410,12 @@ self.addEventListener('notificationclick', (e) => {
       share: ids(ssh.shares),
     }
     const entries = matches.slice(0, 500)
-    if (c.req.header('hx-target') === 'log-list')
-      return c.html(logList(entries, matches.length, callCount, query, choices, true))
+    if (c.req.header('hx-target') === 'log-list') return c.html(logList(entries, matches.length, query, choices, true))
     return c.html(
       layout(
         c.get('secureHeadersNonce'),
         'log',
-        log(entries, matches.length, callCount, query, choices),
+        log(entries, matches.length, query, choices),
         core.engine.cards().length,
       ),
     )
