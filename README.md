@@ -41,11 +41,17 @@ What this project hasn't solved yet:
 
 _AI-drafted (based on my evolving guidance)_
 
-**speaker** holds every real API key, token, SSH login and browser session in a vault unlocked only in memory; agents ask for access, the owner approves a card for a set time, and speaker inserts the real credential on the way out. **bottle** runs agents in throwaway micro-VMs with no network card, so speaker's grants are their only doors. Both enforce OS and network boundaries rather than prompt rules, which fail whenever an agent reads untrusted input. Agents need nothing installed: standard `curl`, `git`, `ssh`, `scp`, `sftp` and MCP clients work.
+**speaker** stores every real API key, token, SSH login and browser session in an encrypted vault that is decrypted only in memory. An agent asks for access, the owner approves the request (shown as a card) for a set time, and speaker adds the real credential as it forwards each call. **bottle** runs agents in throwaway micro-VMs with no network card, so an agent in one can reach only what its grants allow. Both enforce limits at the operating system and network level, because rules written in a prompt fail when an agent reads untrusted input. Agents need nothing installed: standard `curl`, `git`, `ssh`, `scp`, `sftp` and MCP clients work.
 
-The parts: [speaker](speaker/README.md) (keys, `/admin`, the proxies, grants, and its [security model](speaker/README.md#security-model-and-design)); [bottle](bottle/README.md) (the Pi coding agent in [microsandbox](https://github.com/superradcompany/microsandbox) micro-VMs); and an optional Herdr mod (`herdr/mods/speaker`) with the live inbox in the owner's terminal. Unbuilt ideas are in [IDEAS.md](IDEAS.md).
+The project has three parts:
 
-`✧` How the parts connect. A direct agent talks to speaker itself; a bottled agent reaches speaker only through its VM's doors, which bottle runs on the host.
+- [speaker](speaker/README.md): keys, the `/admin` web page, the proxies, grants, and its [security model](speaker/README.md#security-model-and-design).
+- [bottle](bottle/README.md): runs the Pi coding agent in [microsandbox](https://github.com/superradcompany/microsandbox) micro-VMs.
+- An optional Herdr mod (`herdr/mods/speaker`): shows the live inbox of requests in the owner's terminal.
+
+Unbuilt ideas are in [IDEAS.md](IDEAS.md).
+
+`✧` How the parts connect. A direct agent (one outside a VM) calls speaker itself. A bottled agent reaches speaker only through its VM's doors, the few socket connections that bottle serves on the host.
 
 ```mermaid
 flowchart LR
@@ -66,7 +72,7 @@ flowchart LR
   Speaker -->|real credentials, proxy, SSH jump| Services[APIs, git, SSH hosts, folders, browser]
 ```
 
-Known limit: speaker bounds *when* and *where* an agent may act, not *what* it does inside an active grant. Mixing untrusted web input with private reads or write access still leaves prompt injection and data exfiltration open; keep sensitive grants narrow, short and away from public web egress.
+Known limit: speaker controls *when* and *where* an agent may act, not *what* it does inside an active grant. An agent that reads untrusted web content while it can read private data or write is still open to prompt injection and data exfiltration. Keep sensitive grants narrow and short, and do not combine them with public web access.
 
 ## Try it in two minutes
 
@@ -74,7 +80,7 @@ _AI-drafted_
 
 Try Speaker in **2 minutes** with your own Claude Code, Codex, or LLM key (OpenRouter, Anthropic, OpenAI)—or in **~10 minutes** run the full stack locally on any 16 GB+ MacBook (or Linux box) with totally local inferencing ([Getting started](#getting-started)).
 
-Speaker ships with a built-in `demo` HTTP resource (no real keys; reads are open, writes need approval). Start it with Docker or [mise](https://mise.jdx.dev):
+Speaker ships with a built-in `demo` HTTP resource, which needs no real keys. Reads are open and writes need approval. Start it with Docker or [mise](https://mise.jdx.dev):
 
 ```sh
 docker compose -f speaker/compose.yaml up -d
@@ -98,7 +104,7 @@ The write pauses and a card appears in `/admin`. Approve it and the call finishe
 
 _AI-drafted_
 
-Ready for supervised use on a private network, not yet for long unattended runs. Check real upstream URLs, TLS, private routing and the approval flow before relying on it. Spending is capped by model requests, model tokens, run time and per-grant call budgets, not dollars; the activity log has no export.
+Ready for supervised use on a private network, not yet for long unattended runs. Before relying on it, check your real upstream URLs, TLS, private routing and the approval flow. Spending limits count model requests, model tokens, run time and calls per grant; there is no dollar limit. The activity log cannot be exported.
 
 ## Getting started
 
@@ -112,7 +118,7 @@ Pick the setup that fits:
 | **Only speaker,** for agents that already run elsewhere, such as Claude Code | `docker compose -f speaker/compose.yaml up -d` | [Try it in two minutes](#try-it-in-two-minutes) |
 | **Speaker on a server, bottle on another computer** | speaker in Docker on the server, `mise run init bottle` on the other | [speaker's README](speaker/README.md#docker-deployment), then [bottle's](bottle/README.md#host-setup) |
 
-The quickstart takes about 30 minutes, most of it downloads. It puts speaker in its container, with bottle and its VMs beside it, and uses a local or hosted model.
+The quickstart takes about 30 minutes, most of it downloads. It runs speaker in its container and bottle with its VMs beside it, using a local or hosted model.
 
 **Needs:** macOS on Apple silicon, or Linux with `/dev/kvm` (add the account to the `kvm` group); Docker (on macOS, [OrbStack](https://orbstack.dev) or Docker Desktop); [mise](https://mise.jdx.dev); about 20 GiB free for bottle, or about 60 GB with a local model; and a model, local or hosted (step 2). On 16 GB, expect one agent at a time with a local model.
 
@@ -165,7 +171,7 @@ mise run bottle run -t sealed "Write a haiku about bottles to /output/haiku.txt,
 
 Pi, the agent, opens in the terminal and works in a throwaway Linux VM with no network of its own. `Ctrl-\` detaches and leaves it running; `mise run bottle attach` comes back. The `sealed` template needs no approval. The default, `builder`, also asks for package registries, GitHub downloads, docs, and web search (`group:developer`, `group:research`): one card appears in `/admin`, and the agent waits until the owner approves it.
 
-**Where the work goes.** Each run gets a folder, `~/.bottle/output/<date_time>--<name>--<id>/`. Its `artifacts/` is the VM's `/output`, so the agent's files appear there as it writes them. A run started with a prompt ends when the agent writes `/output/DONE` (its "finished" signal); bottle then stops the VM and adds `_control/`: the transcript (`transcript.html`), every model call and every grant. A run without a prompt waits for the owner and is archived by `mise run bottle stop`. `mise run bottle ls` lists live agents, and finished agents with their folders. Anything an agent should keep between runs goes in `/space/current`, which is `~/agent-space/<agent name>` on this machine.
+**Where the work goes.** Each run gets a folder, `~/.bottle/output/<date_time>--<name>--<id>/`. Its `artifacts/` is the VM's `/output`, so the agent's files appear there as it writes them. A run started with a prompt ends when the agent writes `/output/DONE` (its "finished" signal); bottle then stops the VM and adds `_control/`: the transcript (`transcript.html`), every model call and every grant. A run without a prompt waits for the owner until `mise run bottle stop` archives it. `mise run bottle ls` lists live agents, and finished agents with their folders. Anything an agent should keep between runs goes in `/space/current`, which is `~/agent-space/<agent name>` on this machine.
 
 **Next.**
 
@@ -190,7 +196,7 @@ One folder holds everything a person edits. It is `~/speaker/`, or `$SPEAKER_HOM
   agents/                agent files, one <id>.md per launch template
 ```
 
-Docker mounts `.env` and `speaker/` into the speaker container, so `speaker/config.json` is the file speaker reads and /admin Setup saves to. Speaker reloads it within 2 seconds of an edit. What nobody edits by hand stays out of the folder: the encrypted keystore (secrets, grants, approvals) and the audit log live in Docker's `speaker_data` volume, and bottle keeps run archives, sessions and VM disks in `~/.bottle`. Backing up the install folder is copying one folder. Secrets never sit in it.
+Docker mounts `.env` and `speaker/` into the speaker container, so `speaker/config.json` is the file speaker reads and /admin Setup saves to. Speaker reloads it within 2 seconds of an edit. Files that nobody edits by hand are kept elsewhere: the encrypted keystore (secrets, grants, approvals) and the audit log are in Docker's `speaker_data` volume, and bottle keeps run archives, sessions and VM disks in `~/.bottle`. To back up the settings, copy the install folder. It never contains secrets.
 
 ## `✧` Plugins and packs
 

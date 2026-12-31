@@ -6,9 +6,9 @@ None of this is built. The READMEs describe what runs today. Removed design docs
 
 ## Access and approvals
 
-- **Delegated subagent grants.** A parent agent mints a narrower child token with no new card (`POST /_speaker/delegate`): child grants are covered by the parent's, take from its call budget, refund on exit, and end with it (`grant:ended` is the cascade point). Finding: inside the parent's VM the child token is no boundary, since both share a guest, so a real one needs a VM per child. It also lets access start without a card, so it needs the owner's yes.
+- **Delegated subagent grants.** A parent agent creates a narrower child token with no new card (`POST /_speaker/delegate`): the parent's grants cover the child's, which draw on its call budget, refund it on exit, and end with it (`grant:ended` is the cascade point). Finding: inside the parent's VM the child token restricts nothing, since both share a guest, so a real boundary needs a VM per child. It also lets access start without a card, so building it needs the owner's approval.
 - **Single-call approvals.** Approve one concrete write or diff on the card, not a time window, for high-risk actions.
-- **Fewer re-approvals after restarts.** Keep approved hosts and narrow recurring profiles in the encrypted store, valid again only once the owner signs in.
+- **Fewer re-approvals after restarts.** Keep approved hosts and narrow, recurring sets of grants in the encrypted store. They become valid again only after the owner signs in.
 - **Agent questions on the approval surface.** Mid-run questions from unattended agents in the same `/admin` inbox and Web Push.
 - **One address for every call.** Agents put a speaker session address in front of the service's real URL, with no enrol script, token file or resource names.
 
@@ -16,8 +16,8 @@ None of this is built. The READMEs describe what runs today. Removed design docs
 
 Today an agent can use a browser site as soon as it is open and granted. Proposed:
 
-- A fresh profile starts in **private sign-in**: no agent commands, DOM or screenshots until the owner picks **Share this session** (agent and time shown). **Pause access** returns to private, draining agent work first. Keep this state on the server so a stale card cannot skip it.
-- The owner pastes from their own password manager into the focused field. Speaker checks the top-level HTTPS origin against listed login origins and refuses after navigation, focus change or a cross-origin frame. Pasted values never reach arguments, logs, recordings or the store.
+- A fresh profile starts in **private sign-in**: no agent commands, DOM or screenshots until the owner picks **Share this session** (agent and time shown). **Pause access** lets current agent work finish, then returns to private sign-in. Keep this state on the server so a stale card cannot skip it.
+- The owner pastes from their own password manager into the focused field. Speaker checks the page's top-level HTTPS origin against the listed login origins, and refuses the paste after navigation, a focus change or in a cross-origin frame. Pasted values never reach arguments, logs, recordings or the store.
 - Later, a one-time, short-lived invitation so another account holder can sign in from their device, with no access to `/admin`.
 - Verify with a test login: nothing visible before handoff, access lost on pause or revoke, no pasted values in records, paste refused on another origin.
 
@@ -25,11 +25,11 @@ Today an agent can use a browser site as soon as it is open and granted. Propose
 
 - **Spend.** OpenTelemetry (`gen_ai.*`) reporting from bottle's model door, dollar caps beside the request and token caps, and an activity export.
 - **Long private-data jobs** (index notes, classify photos): a sealed, local-model template with a resumable cursor, small batches and idempotent output, since the model server can freeze or sleep mid-job.
-- **Mail and calendar.** Calendar by secret iCal URL is the easy part. Mail carries untrusted text and sign-in codes, so it wants a sealed reader.
+- **Mail and calendar.** Calendar access through a secret iCal URL is the easy part. Mail contains untrusted text and sign-in codes, so it needs a reader agent with no network access.
 
 ## Deployment
 
-- **Local shares without `sshd`.** Speaker runs `sftp-server` itself behind the same per-operation filter; the target list shows each target's reach.
+- **Local shares without `sshd`.** Speaker would run `sftp-server` itself, behind the same check on every file operation, and the target list would show what each target can access.
 - **Full split of the guest image.** uv and Python (1.1 GB), Chromium (0.7 GB), mise tools (0.6 GB) and Pi as separate read-only mounts, leaving about 1.3 GB. Cost: no `uv pip install`, `mise use -g` or `npm -g` without a writable overlay.
 - **A low-security bottle** in containers (optionally gVisor) instead of micro-VMs: lighter, but needs the Docker socket or a root-equivalent helper, shares the kernel, and needs `--network none` plus socket mounts. Not planned.
 
