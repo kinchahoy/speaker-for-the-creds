@@ -21,7 +21,7 @@ import 'reflect-metadata'
 import * as x509 from '@peculiar/x509'
 import { z } from 'zod'
 import { covers, coversAny } from './grants.ts'
-import { consumeHttpGrant, hopAndOverrideHeaders, httpRefusal, PolicyBodyError, readPolicyBody } from './http-call.ts'
+import { strippedHeaders, httpRefusal, policyQuery, PolicyBodyError, readPolicyBody } from './http-call.ts'
 import type { HttpCall, HttpResource } from './kinds/http.ts'
 import type { Approval } from './engine.ts'
 import type { KindEnv } from './kinds/types.ts'
@@ -96,7 +96,7 @@ type ProxyHooks = {
   allowsSite(agent: string, host: string): boolean
   ca(): Promise<Ca>
   log(event: string, fields: Record<string, unknown>): void
-  onGrantUsed?(approval: Approval, agentId: string): void
+  consume(approval: Approval, agentId: string, ambient?: boolean): boolean
 }
 
 async function createCa(): Promise<Ca> {
@@ -118,13 +118,7 @@ async function createCa(): Promise<Ca> {
 
 function cleanHeaders(incoming: IncomingMessage['headers'], hostHeader: string): OutgoingHttpHeaders {
   const headers: OutgoingHttpHeaders = { ...incoming, host: hostHeader }
-  const conn = typeof incoming.connection === 'string' ? incoming.connection : ''
-  for (const name of conn
-    .split(',')
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean))
-    delete headers[name]
-  for (const name of hopAndOverrideHeaders) delete headers[name]
+  for (const name of strippedHeaders(incoming.connection)) delete headers[name]
   return headers
 }
 
@@ -178,41 +172,41 @@ const refuse = (socket: Socket, status: number, message: string) =>
 
 function createProxy(hooks: ProxyHooks): Server {
   let signer: Promise<{ ca: x509.X509Certificate; key: CryptoKey }> | undefined
-  const leaves = new Map<string, Promise<{ key: string; cert: string }>>()
+  const leaves = new Map<string, { made: Promise<{ key: string; cert: string }>; until: number }>()
   const leaf = (host: string) => {
-    let made = leaves.get(host)
-    if (!made) {
-      made = (async () => {
-        signer ??= hooks.ca().then(({ cert, key }) => ({
-          ca: new x509.X509Certificate(cert),
-          key: createPrivateKey(key).toCryptoKey(algorithm, false, ['sign']) as CryptoKey,
-        }))
-        const { ca, key } = await signer.catch((error) => {
-          signer = undefined
-          throw error
-        })
-        const keys = await subtle.generateKey(algorithm, true, ['sign', 'verify'])
-        const cert = await x509.X509CertificateGenerator.create({
-          serialNumber: Buffer.from(crypto.getRandomValues(new Uint8Array(8))).toString('hex'),
-          subject: `CN=${host}`,
-          issuer: ca.subject,
-          notBefore: new Date(Date.now() - 3600_000),
-          notAfter: new Date(Date.now() + year),
-          signingAlgorithm: algorithm,
-          signingKey: key,
-          publicKey: keys.publicKey,
-          extensions: [
-            new x509.BasicConstraintsExtension(false, undefined, true),
-            new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true),
-            new x509.ExtendedKeyUsageExtension([x509.ExtendedKeyUsage.serverAuth]),
-            new x509.SubjectAlternativeNameExtension([{ type: isIP(host) ? 'ip' : 'dns', value: host }]),
-          ],
-        })
-        return { key: exportKey(keys.privateKey), cert: cert.toString('pem') }
-      })()
-      leaves.set(host, made)
-      made.catch(() => leaves.delete(host))
-    }
+    const cached = leaves.get(host)
+    if (cached && cached.until > Date.now()) return cached.made
+    const made = (async () => {
+      signer ??= hooks.ca().then(({ cert, key }) => ({
+        ca: new x509.X509Certificate(cert),
+        key: createPrivateKey(key).toCryptoKey(algorithm, false, ['sign']) as CryptoKey,
+      }))
+      const { ca, key } = await signer.catch((error) => {
+        signer = undefined
+        throw error
+      })
+      const keys = await subtle.generateKey(algorithm, true, ['sign', 'verify'])
+      const cert = await x509.X509CertificateGenerator.create({
+        serialNumber: Buffer.from(crypto.getRandomValues(new Uint8Array(8))).toString('hex'),
+        subject: `CN=${host}`,
+        issuer: ca.subject,
+        notBefore: new Date(Date.now() - 3600_000),
+        notAfter: new Date(Date.now() + year),
+        signingAlgorithm: algorithm,
+        signingKey: key,
+        publicKey: keys.publicKey,
+        extensions: [
+          new x509.BasicConstraintsExtension(false, undefined, true),
+          new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true),
+          new x509.ExtendedKeyUsageExtension([x509.ExtendedKeyUsage.serverAuth]),
+          new x509.SubjectAlternativeNameExtension([{ type: isIP(host) ? 'ip' : 'dns', value: host }]),
+        ],
+      })
+      return { key: exportKey(keys.privateKey), cert: cert.toString('pem') }
+    })()
+    if (leaves.size >= 512) leaves.delete(leaves.keys().next().value!)
+    leaves.set(host, { made, until: Date.now() + 86400_000 })
+    made.catch(() => leaves.delete(host))
     return made
   }
 
@@ -221,7 +215,8 @@ function createProxy(hooks: ProxyHooks): Server {
       const rawUrl = req.url ?? '/'
       const qIdx = rawUrl.indexOf('?')
       const rawPath = qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx)
-      const query = Object.fromEntries(new URLSearchParams(qIdx === -1 ? '' : rawUrl.slice(qIdx + 1)).entries())
+      const params = new URLSearchParams(qIdx === -1 ? '' : rawUrl.slice(qIdx + 1))
+      const query = policyQuery(params)
       const method = (req.method ?? 'GET').toUpperCase()
       const answer = (status: number, message: string, event = 'secret_proxy') => {
         hooks.log(event, { agent, host, method, path: rawPath, status, reason: message })
@@ -232,6 +227,7 @@ function createProxy(hooks: ProxyHooks): Server {
         res.writeHead(status, { 'content-type': 'application/json', connection: 'close' }).end(JSON.stringify(body))
       }
 
+      let pathSecret: string | undefined
       const forward = (path: string, headers: OutgoingHttpHeaders, buffered?: Buffer, pinned?: LookupAddress[]) => {
         const pinnedLookup: LookupFunction | undefined = pinned
           ? (_hostname, opts, cb) => {
@@ -252,6 +248,7 @@ function createProxy(hooks: ProxyHooks): Server {
           (reply) => {
             hooks.log('secret_proxy', { agent, host, method, path: rawPath, status: reply.statusCode })
             const { connection, 'keep-alive': _, ...replyHeaders } = reply.headers
+            if (pathSecret && replyHeaders.location?.includes(pathSecret)) delete replyHeaders.location
             res.writeHead(reply.statusCode ?? 502, replyHeaders)
             reply.pipe(res)
           },
@@ -306,16 +303,22 @@ function createProxy(hooks: ProxyHooks): Server {
           mcpReadOnlyTools,
         })
         if (!result.ok) return answerJson(403, httpRefusal(approval.grant, result))
-        consumeHttpGrant(approval, result.ambient, () => hooks.onGrantUsed?.(approval, agent))
+        if (!hooks.consume(approval, agent, result.ambient))
+          return answer(403, say('proxy_access_ended', { host }), 'secret_proxy_refused')
 
         const targetUrl = new URL(rawUrl, `https://${hostHeader}`)
         const authHeaders = new Headers()
         auth.apply(authHeaders, targetUrl)
+        if (http.config.auth.type === 'path' && auth.proxySecret) pathSecret = encodeURIComponent(auth.proxySecret)
         if (matched.headerName) delete headers[matched.headerName]
         const authHadPlaceholder =
           typeof headers.authorization === 'string' &&
           extractAuthTokens(headers.authorization).includes(matched.placeholder)
-        if (authHadPlaceholder && auth.proxySecret && matched.http.config.auth.type !== 'header') {
+        if (
+          authHadPlaceholder &&
+          auth.proxySecret &&
+          !['header', 'path', 'basic'].includes(matched.http.config.auth.type)
+        ) {
           headers.authorization = swapInAuth(headers.authorization as string, matched.placeholder, auth.proxySecret)
         } else {
           if (authHadPlaceholder) delete headers.authorization
@@ -380,7 +383,7 @@ export function createCredentialProxy(
     kindEnv: KindEnv
     mcpReadOnlyTools(id: string, body?: unknown): Promise<ReadonlySet<string> | undefined>
     audit: ProxyHooks['log']
-    onGrantUsed: NonNullable<ProxyHooks['onGrantUsed']>
+    consume: ProxyHooks['consume']
   },
 ) {
   let authority: Promise<Ca> | undefined
@@ -437,7 +440,7 @@ export function createCredentialProxy(
         ),
     ca: certificateAuthority,
     log: env.audit,
-    onGrantUsed: env.onGrantUsed,
+    consume: env.consume,
   })
   const sockets = new Set<Socket>()
   server.on('connection', (socket) => {

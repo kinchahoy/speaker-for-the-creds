@@ -4,6 +4,7 @@ import { hc as honoClient } from "hono/client";
 import { WebSocket } from "undici";
 import { z } from "zod";
 import { durationNames } from "../../speaker/grants.ts";
+import type { RunFailure } from "../../speaker/host-link.ts";
 import type { GrantInput } from "../../speaker/kinds/types.ts";
 import { type Table, transition } from "../../speaker/lifecycle.ts";
 import type { SpeakerApi } from "../../speaker/api.ts";
@@ -41,6 +42,7 @@ const Snapshot = z.object({
   ready: z.array(z.string()),
 });
 export type Snapshot = {
+  silent?: boolean;
   grants: Grant[];
   requests: z.infer<typeof Snapshot>["requests"];
   ready: string[];
@@ -225,7 +227,7 @@ export const watchGrants = (
       if (dropped || Date.now() - heardAt < dropMs) return;
       dropped = true;
       console.error(`no word from speaker for ${dropMs / 1000} s; all grants dropped until it is back`);
-      onSnapshot({ grants: [], requests: [], ready: [] });
+      onSnapshot({ silent: true, grants: [], requests: [], ready: [] });
     },
     Math.min(1_000, dropMs / 4),
   ).unref();
@@ -241,5 +243,9 @@ export const watchGrants = (
     clearTimeout(timer);
     socket?.close();
   };
-  return Object.assign(report, { stop, status, catalog: setCatalog, titles: setTitles });
+  const failed = (label: string, reason: RunFailure["reason"]) => {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "run_failed", label, reason } satisfies RunFailure));
+    else console.error(`Could not alert Speaker about ${label} (${reason}): ${status()}`);
+  };
+  return Object.assign(report, { stop, status, catalog: setCatalog, titles: setTitles, failed });
 };

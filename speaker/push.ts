@@ -94,17 +94,29 @@ export function createPush(env: {
   audit(event: string, fields?: Record<string, unknown>): void
 }): Feature {
   const failed = (endpoint: string, error: string) => env.audit('push_failed', { endpoint, error })
-  const notify = (id: string) => {
+  const notify = (payload: PushPayload) => {
     const store = env.store()
     if (!env.enabled() || !store?.vault.pushSubscriptions?.length) return
+    void sendPush(store, env.publicUrl, payload, failed).catch((error) =>
+      env.audit('push_failed', { error: String(error) }),
+    )
+  }
+  const request = (id: string) => {
     const card = env.cards().find((item) => item.id === id)
-    if (card) void sendPush(store, env.publicUrl, requestAlert(card), failed)
+    if (card) notify(requestAlert(card))
   }
   return {
     hooks: {
-      'request:created': notify,
+      'request:created': request,
+      'run:failed': ({ label, reason }) =>
+        notify({
+          title: `Scheduled run failed · ${label}`,
+          body: reason,
+          url: '/admin/log?type=scheduled_run_failed',
+          tag: `speaker-run-${label}`,
+        }),
       unlocked: () => {
-        for (const card of env.cards()) notify(card.id)
+        for (const card of env.cards()) notify(requestAlert(card))
       },
     },
     adminRoutes(admin) {

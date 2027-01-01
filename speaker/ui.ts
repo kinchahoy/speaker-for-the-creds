@@ -1021,11 +1021,12 @@ export function agents(
         ? html`<select name="duration" aria-label="Duration">${r.durations.map((value) => html`<option value="${value}" ${raw(value === r.duration ? 'selected' : '')}>${labels[value] ?? value}</option>`)}</select>`
         : hidden('duration', r.durations[0])
 
+    const duplicate = twin(a)
     const allowText = registering
       ? 'Approve host'
       : `Allow ${r.duration === 'permanent' ? 'until revoked' : `for ${r.duration}`}`
 
-    return html`<section id="request-${r.id}" ${raw(registering ? 'data-host' : '')} class="${Date.now() - r.createdAt > 2 * 3600_000 ? 'old' : ''}" data-card-version="${JSON.stringify([r.reason, r.duration, r.items])}"><form method="post" action="/admin/requests/${r.id}/approve">
+    return html`<section id="request-${r.id}" ${raw(registering ? 'data-host' : '')} class="${Date.now() - r.createdAt > 2 * 3600_000 ? 'old' : ''}" data-card-version="${JSON.stringify([r.reason, r.duration, r.items, heldGrants.map((g) => [g.id, g.expiresAt]), combo, duplicate])}"><form method="post" action="/admin/requests/${r.id}/approve">
       ${r.items.map((i) => hidden('shown', i.key))}
       <div class="intro">
         <small class="age"><i>${local(r.createdAt, 'Requested ')}</i></small>
@@ -1037,7 +1038,7 @@ export function agents(
         }</div>
         ${registering ? html`<p>Wants to register as a bottle host.</p>` : host ? html`<p>The host itself asks, not an agent on it.</p>${r.reason ? html`<p>“${r.reason}”</p>` : ''}` : r.reason ? html`<p>“${r.reason}”</p>` : html`<p class="muted">No reason given</p>`}
         ${r.trigger ? html`<small>Triggered by <code>${r.trigger}</code></small>` : ''}
-        ${twin(a)}
+        ${duplicate}
         ${combo ? html`<div class="notice">${combo}</div>` : ''}
         ${
           heldGrants.length
@@ -1330,7 +1331,7 @@ export function setup({
       ${ssh.note ? html`<p class="host-warn" role="status">${ssh.note}</p>` : ''}
       ${resourceRows.length ? html`<div>${resourceRows}</div>` : empty('No resources yet.')}
       <details class="add-box"><summary>＋ Add resource</summary>${addResourceForm}</details>
-      <details class="add-box"><summary>＋ Add SSH target</summary>${ssh.publicKey ? keyLine(`from="<speaker's address>",restrict ${ssh.publicKey}`) : ''}${targetForm}</details>
+      <details class="add-box"><summary>＋ Add SSH target</summary>${ssh.publicKey ? keyLine(`from="<speaker-address>",restrict ${ssh.publicKey}`) : ''}${targetForm}</details>
     </section>
     <section class="panel" id="groups" role="tabpanel" aria-labelledby="tab-groups" hidden>
       ${groupRows.length ? html`<div>${groupRows}</div>` : empty('No access lists yet.')}
@@ -1348,7 +1349,7 @@ export function setup({
         <label><input type="radio" name="level" value="decide" ${herdr === 'decide' ? 'checked' : ''}> Stay signed in to see, approve and deny requests (Mac and Windows only; any program running under your account there could approve requests too)</label>
         <div class="actions"><button class="primary">Save</button></div></form>
         ${herdr !== 'off' ? html`<form method="post" action="/admin/herdr/signout"><div class="actions"><button>Sign Herdr out</button></div></form>` : ''}</div></details>
-      ${push ? html`<div class="card device"><b>Approval alerts</b><button type="button" data-push-toggle aria-pressed="false">Turn on</button><button type="button" data-push-test hidden>Send test</button><small id="push-status"></small></div>` : ''}
+      ${push ? html`<div class="card device"><b>Approvals and failed runs</b><button type="button" data-push-toggle aria-pressed="false">Turn on</button><button type="button" data-push-test hidden>Send test</button><small id="push-status"></small></div>` : ''}
     </section>
   </div>`
 }

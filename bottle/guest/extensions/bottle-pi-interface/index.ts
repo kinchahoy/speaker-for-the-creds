@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, isBashToolResult, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -148,7 +148,9 @@ export default async function (pi: ExtensionAPI) {
   const fetchCatalog = async (signal?: AbortSignal) => {
     const view = (await call(speaker, "GET", "catalog", undefined, signal)) as CatalogView;
     if (view.ssh?.[0]?.knownHosts?.line && existsSync("/run/speaker")) {
-      writeFileSync("/run/speaker/known_hosts", `${view.ssh[0].knownHosts.line}\n`);
+      const file = "/run/speaker/known_hosts";
+      writeFileSync(`${file}.new`, `${view.ssh[0].knownHosts.line}\n`);
+      renameSync(`${file}.new`, file);
     }
     const model = process.env.BOTTLE_MODEL_SERVICE;
     if (!model) return view;

@@ -162,6 +162,13 @@ export const singletonParam: Record<string, string> = { site: 'host', ext: 'id',
 const singletonPrefix = new RegExp(`^(${Object.keys(singletonParam).join('|')}):(.+)$`)
 const actionShorthand = /^([a-zA-Z0-9_-]+)\.([a-zA-Z0-9_-]+)$/
 
+const supportsMax = (kind: string) => ['http', 'browser', 'secret'].includes(kind)
+
+export const live = (a: Approval) =>
+  a.state === 'granted' &&
+  (a.remaining === undefined || (a.remaining > 0 && supportsMax(a.kind))) &&
+  (a.expiresAt === null || Date.parse(a.expiresAt) > Date.now())
+
 function buildGrant(
   compiledMap: Record<string, CompiledResource>,
   resource: string,
@@ -174,6 +181,8 @@ function buildGrant(
   if (!compiled.actions.includes(action))
     throw new Error(`Unknown action "${action}" for "${resource}" (valid: ${compiled.actions.join(', ')})`)
   if (max !== undefined && (!Number.isInteger(max) || max <= 0)) throw new Error('max must be a positive integer')
+  if (max !== undefined && !supportsMax(compiled.kind))
+    throw new Error(`max is unsupported for ${compiled.kind} grants`)
   const shape = Object.fromEntries(
     Object.entries(compiled.params).map(([name, spec]) => {
       const schema = paramSchema(spec)
@@ -253,6 +262,8 @@ export function canonicalGrantKey(grant: GrantSpec, paramsSpec?: Record<string, 
 
 export function grantCovers(compiled: CompiledResource, parent: Approval, child: GrantSpec): boolean {
   if (parent.grant.resource !== child.resource || compiled.id !== child.resource) return false
+  if (compiled.kind === 'schedule' && (parent.grant.params.mode ?? 'fresh') !== (child.params.mode ?? 'fresh'))
+    return false
   const parentIdx = compiled.actions.indexOf(parent.grant.action)
   const childIdx = compiled.actions.indexOf(child.action)
   if (parentIdx === -1 || childIdx === -1 || childIdx > parentIdx) return false

@@ -59,14 +59,11 @@ function registerSecretRoutes(app: Hono<Env>, { core, selfName }: AgentRouteCont
     const value = core.secretsOf(id).value
     if (compiled?.kind !== 'secret' || !value)
       return agentError(c, 404, 'not_found', say('unknown_route'), { next: say('secrets_next') })
-    const grant = core.engine.coveringGrant(who.id, { resource: id, action: 'read', params: {} })
+    const grant = core.engine.coveringGrant(who.id, { resource: id, action: 'read', params: {}, max: 1 })
     if (!grant)
       return agentError(c, 403, 'denied', say('secret_not_granted', { name: id }), { next: say('catalog_hint') })
-    if (grant.remaining !== undefined && grant.remaining <= 0)
+    if (!core.consume(grant, caller.role === 'agent' ? who.id : undefined))
       return agentError(c, 403, 'denied', say('scope_max', { max: grant.grant.max ?? 0 }))
-    if (grant.remaining !== undefined) grant.remaining--
-    core.useOf(grant)
-    if (caller.role === 'agent') core.useOf(caller.agent)
     core.audit('secret_released', {
       ...(caller.role === 'agent' ? { agent: who.id, as: selfName(c) } : { host: who.id }),
       secret: id,

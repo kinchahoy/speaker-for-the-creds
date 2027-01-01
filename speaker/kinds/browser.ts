@@ -71,13 +71,11 @@ function registerBrowserRoutes(app: Hono<Env>, { core, agentCaller, selfName, re
         ['click', 'fill', 'type'].includes(args[0]) ? say('browser_refs_next') : undefined,
       )
     const spec: GrantSpec = { resource: id, action: 'use', params: {} }
-    const held = core.engine.coveringGrant(agent.id, spec)
+    const held = core.engine.coveringGrant(agent.id, { ...spec, max: 1 })
     const gated = held
       ? { grant: held }
       : await requestInline(c, agent, spec, compiled, `browser ${id}`, `browser ${id} ${args[0]}`)
     if (gated instanceof Response) return gated
-    if (gated.grant.remaining !== undefined && gated.grant.remaining <= 0)
-      return agentError(c, 403, 'denied', say('scope_max', { max: gated.grant.grant.max ?? 0 }))
     if (!core.browser.ready)
       return agentError(c, 503, 'upstream_unavailable', say('browser_not_set_up'), {
         tell_user: say('browser_not_set_up_tell'),
@@ -87,11 +85,10 @@ function registerBrowserRoutes(app: Hono<Env>, { core, agentCaller, selfName, re
         next: say('browser_closed_next'),
         tell_user: say('browser_closed_tell', { site: id, base: core.baseOf(c) }),
       })
+    if (!core.consume(gated.grant, agent.id))
+      return agentError(c, 403, 'denied', say('proxy_access_ended', { host: id }))
     const result = await core.browser.run(['--session', id, ...args], args[0] === 'screenshot')
     core.browser.touch(id)
-    if (gated.grant.remaining !== undefined) gated.grant.remaining--
-    core.useOf(gated.grant)
-    core.useOf(agent)
     core.audit('browser_command', { agent: agent.id, as: selfName(c), site: id, command: args[0], ok: result.ok })
     if (!result.ok) return agentError(c, 422, 'invalid', String(result.error), { next: say('browser_failed_next') })
     if (result.png) return c.body(Buffer.from(result.png, 'base64'), 200, { 'content-type': 'image/png' })

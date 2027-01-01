@@ -15,7 +15,7 @@ import type { Sandbox as MicroVm } from "microsandbox";
 import { request, type Dispatcher } from "undici";
 import { z } from "zod";
 import { render } from "../guest/extensions/bottle-pi-interface/prompts.ts";
-import { microsandboxHome, plugins, PRIVATE_SUBNETS, type Config } from "./config.ts";
+import { microsandboxHome, modelServices, plugins, PRIVATE_SUBNETS, type Config } from "./config.ts";
 import { note, type Route } from "./plugin.ts";
 import { speakerApi } from "./speaker.ts";
 import { coversAny, errorBody } from "../../speaker/grants.ts";
@@ -119,6 +119,7 @@ export const egressDecision = async (live: Live, route: ReturnType<typeof proxyR
 /** Direct connections resolve to public IPv4 addresses only. */
 const publicLookup = ((hostname: string, options: dns.LookupOptions, callback: (...result: unknown[]) => void) =>
   dns.lookup(hostname, { ...options, family: 4 }, (error, address, family) => {
+    if (error || !address) return callback(error ?? new Error("no address"));
     const addresses = typeof address === "string" ? [address] : address.map((entry) => entry.address);
     callback(error ?? (addresses.some(isInternalIp) ? new Error(`${hostname} resolves to an internal address`) : null), address, family);
   })) as unknown as typeof dns.lookup;
@@ -264,6 +265,7 @@ const forward = async (
   // `json` is merged into a JSON request body (the agent's SSH key into its requests to speaker).
   const body = options.json ? Buffer.from(JSON.stringify({ ...JSON.parse(sent.toString()), ...options.json })) : sent;
   const { host: _host, connection: _connection, "content-length": _length, ...headers } = req.headers;
+  if (options.record) headers["accept-encoding"] = "identity";
   const method = req.method ?? "GET";
   const send = () =>
     request(target, {
@@ -506,14 +508,7 @@ export async function boot(
   const servers = [
     await serveEgress(egress, `${socketDir}/egress.sock`),
     await listen(`${socketDir}/model.sock`, modelDoor(config, live, speaker, paths.modelCalls), modelReply),
-    await listen(
-      `${socketDir}/speaker.sock`,
-      speakerDoor(
-        speaker,
-        key.public,
-        plugins(config).sources.flatMap((source) => source.services ?? []),
-      ),
-    ),
+    await listen(`${socketDir}/speaker.sock`, speakerDoor(speaker, key.public, modelServices(config))),
     await listen(`${socketDir}/control.sock`, async (req, res) => forward(req, res, behind(`http://127.0.0.1:${config.guestPort}`, req.url))),
     await serveSsh(`${socketDir}/ssh.sock`, new URL(config.speaker.url).hostname, config.speaker.sshPort),
   ];

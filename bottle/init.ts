@@ -184,15 +184,15 @@ export async function initBottle(flags: BottleFlags) {
     // A 16 GB machine holding a local model has room for one VM beside it.
     if (totalmem() < 17 * 1024 ** 3) config.maxAgents = 1;
   } else delete config.plugins["local-model"];
+  // Agent files come from packs (`mise run init packs`); the folder is where bottle looks for them.
+  const agentsDir = join(installHome(), "agents");
+  mkdirSync(agentsDir, { recursive: true });
+  config.agentsDir = agentsDir;
   try {
     validateConfig(config);
   } catch (error) {
     fail(`these settings are not valid: ${(error as Error).message}`, "correct the answer");
   }
-  // Agent files come from packs (`mise run init packs`); the folder is where bottle looks for them.
-  const agentsDir = join(installHome(), "agents");
-  mkdirSync(agentsDir, { recursive: true });
-  config.agentsDir = agentsDir;
   mkdirSync(dirname(configPath), { recursive: true });
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   // The shared folder the starter templates mount read-write into every agent.

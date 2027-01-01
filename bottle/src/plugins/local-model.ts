@@ -64,11 +64,12 @@ export const createLocalUpstream = ({ upstream, models, wake, apiKey }: LocalMod
         models: piModels(models),
       },
     }),
-    // Every path but a hosted provider's: Pi's local provider calls /v1/...
+    // Only the host manages model presets and slots.
     route: (path: string) => {
       if (path.startsWith("/hosted/")) return undefined;
       const target = new URL(path, base);
       if (target.origin !== new URL(base).origin) return { refuse: render("http-one-host") };
+      if (!["/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/embeddings", "/v1/models"].includes(target.pathname)) return undefined;
       return { target, headers, ...(wake && { revive: async () => !(await up()) && ready() }) };
     },
     up,

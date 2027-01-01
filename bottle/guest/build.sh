@@ -22,7 +22,7 @@ case "$(uname -m)" in
 esac
 [ -f "$CONFIG" ] || { echo "$CONFIG not found. Fix: run mise run init bottle first" >&2; exit 1; }
 MSB_HOME=${MSB_HOME:-"$HOME_DIR/microsandbox"}
-setting() { node -p "JSON.parse(require('node:fs').readFileSync(process.argv[1], 'utf8')).$1" "$CONFIG"; }
+setting() { node -p 'const value = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]]; if (typeof value !== "string" || !value.trim()) throw Error("Missing " + process.argv[2]); value' "$CONFIG" "$1"; }
 IMAGE=$(setting guestImage)
 PIROOT=$(setting piRoot)
 

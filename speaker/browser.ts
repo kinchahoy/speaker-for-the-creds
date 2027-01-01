@@ -223,7 +223,9 @@ export function createBrowser(env: Env) {
         let upstream: WebSocket | undefined
         return {
           onOpen(_event, ws) {
-            upstream = new WebSocket(`ws://127.0.0.1:${sessions.get(site)?.port}/?maxFps=10`)
+            const port = sessions.get(site)?.port
+            if (!port) return ws.close(1011, 'browser stream is closed')
+            upstream = new WebSocket(`ws://127.0.0.1:${port}/?maxFps=10`)
             // Frames go to the page as binary JPEG.
             upstream.on('message', (data) => {
               const message = parseJson(String(data)) as { type?: string; data?: string } | undefined

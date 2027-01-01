@@ -55,7 +55,7 @@ cd speaker && docker compose --env-file ~/speaker/.env logs --tail=100 speaker
 ```
 
 - The install folder (`~/speaker`, or `SPEAKER_HOME`) holds `.env` and `speaker/config.json`; compose mounts the `speaker/` folder (not the single file, so saving by rename works) at `/config` and sets `CONFIG_FILE=/config/config.json`. The container runs as uid 1000, so on Linux that folder should be owned by uid 1000, as a first user's home usually is. Every `docker compose` command here needs `--env-file ~/speaker/.env`. The keystore, grants and audit log stay in the `data` volume.
-- `PUBLIC_URL` is the exact URL opened in the browser, with scheme and any nonstandard port: `http://localhost:3000` locally, `https://speaker.example.com` behind a proxy. After changing `.env`, run `docker compose up -d --force-recreate`; a plain restart does not reload it.
+- The installer writes `PUBLIC_URL` to the install folder’s `.env`. Set it to the address the owner uses to open Speaker in a browser, including the scheme and port. For example, use `http://localhost:3000` locally or `https://speaker.example.com` behind a proxy. After changing `.env`, run `docker compose up -d --force-recreate`; a plain restart does not reload it.
 - Compose binds `PORT` and `PROXY_PORT` to `127.0.0.1` and publishes `SSH_PORT` on every address. **When bottle runs on another machine**, publish `PROXY_PORT` on an address it can reach too (edit its `ports` line, as `compose.yaml`'s header shows), and keep both off the public internet. The SSH port never goes through a web reverse proxy.
 - The image installs the newest release of each dependency; `docker compose build --build-arg LOCKED=1` installs the tested set in `pnpm-lock.yaml` instead. Chromium adds about 740 MB.
 - Bring a reverse proxy for HTTPS. Raise its timeout above 120 s, because speaker holds waiting calls that long. Set `TRUSTED_PROXY` to its IP or Docker service name (speaker looks the name up again every 30 seconds); speaker then takes the last `X-Forwarded-For` entry from it and ignores that header from everyone else. External login middleware, if any, goes on `/admin` and its child paths only, so agents can still use their tokens.
@@ -108,7 +108,7 @@ An `http` resource exposes `baseUrl` (`$SPEAKER_URL/<id>/<path>`), `hosts` (`HTT
 - **Policies and classification.** `readPolicy` is `open`, `ask` (default), or `never`, and `open` is not allowed when `hosts` is set. `writePolicy` is `ask` (default) or `never`. `read` defaults to `GET **`, `HEAD **`, `OPTIONS **`, plus MCP housekeeping (`initialize`, `tools/list`, etc.) and tools annotated `readOnlyHint: true` when `mcp: true` (MCP tools are discovered from the server and refreshed when listed). Everything else is `write`.
 - **Resource-level controls:**
   - `ambientRead`: harmless identity/metadata routes (e.g. `GET api.github.com/user`) allowed whenever the agent holds *any* live grant on the resource, even scoped.
-  - `policy`: ceiling rules enforced on every call to the resource, even under unscoped `write`.
+  - `policy` applies to every call, even with unscoped write access. For example, `query.branch=main` requires every value of `branch` to be `main`. The rule `body.project=*` requires the field to exist, and `body.project=!` requires it to be absent.
   - `credential`: optional ID in `store.json` `credentials` to share a key or OAuth refresh token across multiple resources.
 - **Scopes (`scopes`).** Each scope declares a named parameter (`type`: `atom`, `slug` with optional `minSegments`, or `set`), `allow` rules, optional `example` and `hints`:
   - `git:<host>/{slot}` expands into Git Smart-HTTP routes for `{slot}` and `{slot}.git` (`read`: `info/refs?service=git-upload-pack` and `POST .../git-upload-pack`; `write`: `git-receive-pack`) so slugs that contain `/` never collide with REST API paths.
@@ -143,6 +143,8 @@ SSH targets and shared folders are configured as `resources` of kind `ssh` and `
 
 _AI-drafted_
 
+**Sign-in is visible to agents with access.** All agents with a grant for the same site share its open browser. Before entering a password, the owner should check that no agent holds access and leave new requests pending until sign-in is complete. A grant allows actions the signed-in account can take, including changes that last beyond the grant.
+
 - **Browser sites (`kind: "browser"`):** Configured in `config.json` with `startUrl` and allowed `domains` (list every domain the sign-in flow loads from, including CDNs; others are blocked). Action: `use`. On the browser's Setup resource row, **Open** (lifetime `1h`, `8h`, or `1d`) starts headless Chromium and a live view where the owner logs in (only while an agent holds or asks for `<site>.use`). An agent sends allowlisted commands to `POST /_speaker/browser/<site>`: `snapshot`, `click`, `fill`, `type`, `press`, `scroll`, `wait`, `open` (the site's domains only), `back`, `forward`, `reload`, `get`, `screenshot`. Agents never get cookies, storage, JavaScript evaluation, uploads, downloads, or the debugging port. The log records each command without arguments. Sessions close when no agent holds or asks for them, after 15 minutes idle, at lifetime end, on resource change, or when speaker stops.
   - Chromium runs as its own OS user behind `browser-broker.ts` on `127.0.0.1` (`BROWSER_BROKER_URL` and `BROWSER_BROKER_TOKEN` >= 32 chars). Docker starts it automatically; outside Docker, run `sudo -u <browser user> env BROWSER_BROKER_PORT=3100 BROWSER_BROKER_TOKEN=<token> AGENT_BROWSER_EXECUTABLE_PATH=<chromium> node browser-broker.ts` (note that any local process can reach Chromium's debug/stream ports without container isolation).
 - **Released secrets (`kind: "secret"`):** For plain single-line values that cannot be proxied (such as a guest Wi-Fi password). Action: `read`. After approval, the agent reads the value with `GET /_speaker/secrets/<id>` (audit event `secret_released`). Once the agent has read it, the owner cannot take it back. (CLI tokens with `hosts` + `env` are `http` resources, not `secret` resources.)
@@ -172,23 +174,32 @@ Anywhere an agent, template, or group specifies capabilities (`want`, `groups.<n
 | Item / grant | Grants | Who may ask |
 | --- | --- | --- |
 | `<id>.read`, `<id>.write` (`http`) | REST/MCP/proxy reads or writes, optionally narrowed by scope params and `max` | any |
-| `<target>.run` (`ssh`) | SSH command execution, optionally narrowed by `argv` and `max`; unnarrowed, also SFTP | any |
-| `<share>.read`, `<share>.write` (`folder`) | SFTP share access, optionally narrowed by `subpath`, `exclude`, and `max` | any |
+| `<target>.run` (`ssh`) | SSH commands restricted by `argv`. Omitting `argv` also allows SFTP | any |
+| `<share>.read`, `<share>.write` (`folder`) | SFTP share access, optionally restricted by `subpath` and `exclude` | any |
 | `<id>.read` (`secret`), `<id>.use` (`browser`) | Released plain secret; logged-in browser commands | any |
 | `site:<host>`, `site:*.<domain>` | Direct website egress from a VM | sandboxed |
 | `mcp:<id>`, `ext:<id>` | In-VM MCP server or Pi extension from `bottle/catalog.json` | sandboxed |
 | `{"resource":"schedule","action":"run","cron":["0","*/3","*","*","*"],"mode":"fresh","compactAt":"60000"}` | Ask to become a scheduled agent: `cron` is the five fields as an array (they contain spaces), `mode` is `fresh` (default) or `resume`, `compactAt` is optional tokens. It holds no secret. The sandbox host acts on the approved grant until it expires, and must list `schedule` in its `kinds`. | sandboxed |
 | `group:<name>` | Every item in the group | any, if it may ask for all of them |
 
-`grantCovers()` decides whether one grant already covers another. It compares:
+**Call limits.** Only HTTP, browser and secret grants accept `max`. For example, `"max": 1` allows one HTTP request, one browser command or one read of a secret. Speaker counts a call before sending it, so two simultaneous calls cannot use the last allowance. A failed upstream call counts. Reads covered by `ambientRead` are free while the grant is active. The grant ends when the allowance runs out. Restarting Speaker preserves the remaining allowance.
 
-- actions, where `write` covers `read`;
-- parameters: `ANY` covers narrower values, `argv` `"*"` matches one slot, and for a `set`, `include` must be a subset and `exclude` a superset;
-- `max` call budgets.
+The following rules determine whether an existing grant covers a request.
+
+- A write grant covers reads.
+- An unrestricted parameter covers narrower values. In `argv`, `"*"` matches one argument. A request can include fewer members of a set or exclude more of them.
+- A schedule defaults to `fresh`. Continuing a conversation with `resume` requires separate approval.
+- A limited grant covers a request only if the request specifies a limit within the remaining allowance.
 
 ### Sandbox host connection
 
 Speaker sends its current grants and request status over the host WebSocket. Bottle reports which grants are in effect. An agent that starts with a hosted-model prompt waits until Speaker confirms that its live grant covers that model. Speaker sends snapshots when grants change and periodically while connected. The owner inbox refreshes independently.
+
+### Alerts on this device
+
+In **Setup → Account → Approvals and failed runs**, the owner can turn on Web Push and select **Send test**. Each subscribed device receives approval requests and failures from scheduled Bottle runs. A failure alert shows the agent file's name and a short reason. Opening it shows the failures in **Activity**. Prompts, transcripts and raw errors stay out of failure alerts.
+
+Speaker records each report as `scheduled_run_failed` even with notifications off. Delivery needs an active host connection and an unlocked Speaker. Bottle does not queue missed alerts.
 
 ### Enrolment, asking, and self-limiting
 
@@ -213,13 +224,15 @@ The Herdr mod reads pending requests and counts active grants through `/admin/ap
 | Route | Does |
 | --- | --- |
 | `POST /admin/api/signin` `{ "password" }` | `{ token, publicUrl }`; same check, rate limit and unlock as the form; token lives in memory for 12 hours. With `"remember": true` and Setup's Herdr option on, also `{ viewToken, level }` (see below) |
-| `GET /admin/api/pending` | `{ pending: [card] }` with `items` carrying `grant`, `label`, `params`, `wider`, `warning`, `risk`, and `tier` |
+| `GET /admin/api/pending` | `{ pending: [card] }` with `items` carrying `key`, `grant`, `label`, `params`, `wider`, `warning`, `risk`, and `tier` |
 | `GET /admin/api/active` | `{ grants: [{ id, key, kind, who, item, grant, label, readOnly, scopeLabel?, params, expiresAt, summary, reach, warning?, risk? }] }` |
-| `POST /admin/api/requests/<id>/approve` `{ "duration": "2h" }` | approves every pending item on the card (`204`) |
+| `POST /admin/api/requests/<id>/approve` `{ "duration": "2h", "shown": ["notes.read"] }` | approves the displayed keys that are still pending (`204`) |
 | `POST /admin/api/requests/<id>/deny` | denies the card (`204`) |
 | `POST /admin/api/grants/<id>/revoke` | ends the grant (`204`) |
 | `POST /admin/api/grants/<id>/extend` | extends the grant |
 | `GET /admin/api/events` | server-sent events announcing changes |
+
+To approve a card, put each displayed item’s `key` in the `shown` array. For example, if the owner saw only `notes.read`, a later addition to the card stays pending. Rebuild the Herdr mod with `mise run herdr:build` when updating Speaker so it sends these keys.
 
 Every route except sign-in takes only `Authorization: Bearer <token>`. Finer decisions (unticking items, Setup) stay in `/admin`.
 
@@ -227,7 +240,11 @@ Every route except sign-in takes only `Authorization: Bearer <token>`. Finer dec
 
 **Installing the mod.** From the repository root: `mise run herdr:build` (`main.js` is built, not committed), then `ln -s "$PWD/herdr/mods/speaker" ~/.config/herdr-app/mods/speaker`, then `herdr-app check ~/.config/herdr-app/mods/speaker` (source is `herdr/mods/speaker/main.ts`). The mod does not place itself anywhere in the layout (`"place": "none"`). Copy `herdr/layouts/main-speaker.json` (Herdr's `main` plus a Speaker section under Agents in the sidebar) to `~/.config/herdr-app/layouts/`, or add `{"id":"speaker","type":"block","size":{"weight":0.6},"min":70,"content":{"mod":"speaker","props":{"part":"side"}}}` to the `sidebar-lists` column of another layout. For a key, add `"global": { "alt-s": "speaker.open" }` to `~/.config/herdr-app/keys.json`; the command palette has Speaker: approvals, new agent and sign in. In the inbox's Connections enter speaker's URL (a tailnet address that skips a reverse proxy's login works), bottle's control URL and, when bottle runs on another Herdr machine, that machine's name; then sign in.
 
-**Using it.** The sidebar shows the waiting count and one row per bottle agent. Open the inbox to read why each agent is waiting. **Review in browser** (`r` for the first request) opens the matching approval card at the public address. Running agents show an access count. **Open in browser** opens the agent’s grants, expiry times, and revocation controls in `/admin`. The inbox also has **Join** and **Stop and archive** for running agents, **Open archive** for the last five finished agents, and **New agent** (`n`) for launching a template. The mod keeps the token in memory and, for its 12 hours, in the macOS Keychain (`speaker-herdr`) or a file encrypted with Windows DPAPI (`speaker.token`). `✧` With Setup's Herdr option on, Herdr shows waiting requests without the password: the view token is kept in the Keychain or DPAPI blob on a Mac or Windows PC, and on Linux in a mode-0600 file `~/.config/herdr-app/speaker.view`. At *see and decide* the decide token replaces it in the Keychain or DPAPI blob. Linux never stores a decide token, so Allow and Deny ask for the password (12 hours, in memory). The mod records recent calls in `~/.config/herdr-app/speaker.log`.
+**Using it.** The sidebar shows the waiting count and one row per bottle agent. Open the inbox to read why each agent is waiting. **Review in browser** (`r` for the first request) opens the matching approval card at the public address. Running agents show an access count. **Open in browser** opens the agent’s grants, expiry times, and revocation controls in `/admin`. The inbox also has **Join** and **Stop and archive** for running agents, **Open archive** for the last five finished agents, and **New agent** (`n`) for launching a template. The mod records recent calls in `~/.config/herdr-app/speaker.log`.
+
+**Where Herdr saves tokens.** With remembered access enabled, Herdr stores a view token on Linux in `~/.config/herdr-app/speaker.view` (mode 0600). On macOS it uses the Keychain, and on Windows it uses DPAPI. On those two platforms, choosing *see and decide* saves the decide token instead.
+
+**Known limitation.** Turning remembered access off prevents Speaker from issuing long-lived tokens. The current mod can still save the 12-hour sign-in token, including in the plain-text Linux file. Anyone who can read that token can approve requests until it expires or the session ends. Changing the owner password ends all sessions.
 
 ## Troubleshooting
 
@@ -262,7 +279,9 @@ _AI-drafted_
 
 **Approval.** Only `/admin`, behind the owner's sign-in (HttpOnly, SameSite=Strict session cookie, Secure over HTTPS) with same-origin checks (Fetch Metadata, or an `Origin` matching `PUBLIC_URL`); do not disable them or add wildcard origins. Network identity such as a tailnet login is never accepted as the owner, because agents on the owner's machines share it. Plain HTTP from another machine works, with a warning on the sign-in page. Card details from the agent are shown as claims; the source address and fingerprint are speaker's own. A direct agent running as the owner's user on the Herdr machine could read the mod's stored token.
 
-**Grants and lifecycles.** Approvals, relay sessions and browsers follow transition tables (`lifecycle.ts`). A grant exists only while in force; ending it ends any session or mount it allowed (and revokes minted `github_app` installation tokens). After any Setup change, `reconcile()` ends any pending or granted approval whose resource is gone or whose reach grew beyond what the card showed (what approving opens is stored with the grant). Enrolled agents, revocations, sandbox host approvals and live non-browser grants persist across restarts in `DATA_DIR/state.json`; pending requests and live SSH/browser sessions end on restart.
+**Changes to grants.** Speaker checks grants when the owner edits resources and when the vault unlocks. Removing a resource or a scope used by a grant ends that grant. For example, renaming `repo` to `project` revokes an existing grant for `repo=org/notes`. Speaker also revokes a grant if its destinations expand beyond those the owner approved. Changes to the rules inside an existing scope can still change what a grant allows. Revoke affected grants before widening those rules.
+
+Speaker saves enrolled agents, revocations, host approvals and active non-browser grants in `DATA_DIR/state.json`. Pending requests and live SSH and browser sessions end on restart.
 
 **Sandbox hosts.** A host (`bottle`) registers unauthenticated, which only adds a pending card, and the owner approves it. Approving removes any older host with the same name and address, with its tokens and agents. The host record and its approval are saved, so a restart needs only the owner's unlock. `bottle` does not stop when speaker is unreachable: grants drop after 30 seconds and agents wait. Per run the host creates an agent (the template's items become its first request), and speaker binds the agent's token to the host's address. The host keeps a WebSocket open to speaker, receives every grant and revocation (`proxyHosts` for `http` proxy hosts, `site`, `folder`, `mcp`, `ext`), applies it in the VM and reports what is in force. After 30 seconds without hearing from speaker, it drops its agents' grants. An extension's sites end with the extension's grant unless the agent asked for them itself.
 
@@ -272,7 +291,7 @@ _AI-drafted_
 
 **Proxy boundary.** Speaker keeps each reverse-proxied request on the resource's origin and under its base path. Before adding the credential it strips caller credentials, cookies, proxy identity, hop-by-hop headers, and method-override headers. It streams replies, returns upstream redirects without following them, and redacts a `path` credential from replies and logs. It checks read/write, `policy`, `ambientRead`, and scope parameters on every call. Response bodies stream through without filtering.
 
-**Limits.** Speaker cannot stop an agent misusing access it was granted, and revocation cannot undo completed operations or reliably cancel a request already forwarded. Under `http` body/query conditions, speaker checks its own JSON/query parse and forwards the original bytes, so an upstream that interprets duplicate JSON keys, key case, or repeated query keys differently can see something else. On `folder` shares, a change by another process between SFTP check and operation could escape the share. An agent with its own upstream credentials or a local vault mount bypasses speaker; remove those routes if speaker must control all access. For these reasons, keep grants short, upstream tokens least-privilege and target accounts limited. Everything is logged, and revoking takes one click.
+**Limits.** Speaker cannot stop an agent misusing access it was granted, and revocation cannot undo completed operations or reliably cancel a request already forwarded. Speaker checks every value of a repeated query parameter. It forwards the original request body, so an upstream that interprets duplicate JSON keys or letter case differently may read a different value. On `folder` shares, a change by another process between SFTP check and operation could escape the share. An agent with its own upstream credentials or a local vault mount bypasses speaker; remove those routes if speaker must control all access. For these reasons, keep grants short, upstream tokens least-privilege and target accounts limited. Everything is logged, and revoking takes one click.
 
 ## Deploy on Fly.io
 

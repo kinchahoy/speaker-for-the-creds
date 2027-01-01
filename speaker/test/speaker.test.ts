@@ -87,8 +87,11 @@ test('owner setup, enrollment, scoped HTTP approval, and revocation', async (t) 
   assert.equal(allowed.status, 200)
   assert.equal(f.seen.at(-1)?.headers.authorization, `Bearer ${KEY}`)
   assert.ok(!(await allowed.text()).includes(KEY))
-  assert.equal((await call('work')).status, 200)
-  assert.equal(await error(await call('work')), 'denied', 'the grant reached its call budget')
+  const last = await Promise.all([call('work'), call('work')])
+  assert.deepEqual(last.map((res) => res.status).sort(), [200, 403])
+  assert.ok(!(await f.grants()).some((g) => g.grant.resource === 'notes'), 'spent grants end')
+
+  await f.decide(await ask(), 'approve')
 
   const active = (await f.grants()).find((g) => g.grant.resource === 'notes')!
   await f.revoke(active.key)
@@ -560,6 +563,7 @@ test('schedule: an agent asks to become a scheduled agent; host approvals surviv
   const want = { resource: 'schedule', action: 'run', cron: ['0', '*/3', '*', '*', '*'], compactAt: '60000' }
   assert.equal((await h.ask([{ ...want, cron: ['x', '*', '*', '*', '*'] }])).status, 400)
   assert.equal((await h.ask([{ ...want, mode: 'sometimes' }])).status, 400)
+  assert.equal((await h.ask([{ ...want, max: 1 }])).status, 400)
   const asked = await h.ask([want])
   assert.equal(asked.status, 202)
   const request = (await body(asked)).id

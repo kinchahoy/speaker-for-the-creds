@@ -40,7 +40,7 @@ curl -s -H @"$H" -H 'Speaker-Agent: <task-id>' \
   "$SPEAKER_URL/<resource>/<path>"
 ```
 
-- **`want` items:** shorthand `"<resource>.<action>"` (e.g. `notes.read`, `github.write`, `homelab.run`, `amazon.use`), `"group:<name>"`, or scoped JSON `{"resource":"gitlab","action":"write","project":"org/app","max":40}`.
+- **`want` items:** shorthand `"<resource>.<action>"` (e.g. `notes.read`, `github.write`, `homelab.run`, `amazon.use`), `"group:<name>"`, or scoped JSON `{"resource":"gitlab","action":"write","project":"org/app","max":40}`. Only HTTP, browser and secret grants support `max`.
 - **Durations:** `30m` | `1h` | `2h` | `1d` | `30d`. Repeating the same items joins an existing pending card.
 
 ## 3. Resource reference

@@ -195,7 +195,7 @@ The owner revoked this agent. Stop and tell the owner
 {% when "proxy_unknown_token" -%}
 Unknown token or address. Enroll again (read "1. Enroll once per machine" in GET /_speaker/help)
 {% when "proxy_access_ended" -%}
-speaker: your access to {{ host }} ended (revoked or expired). Check GET /_speaker/catalog.
+Access to {{ host }} ended. Check GET /_speaker/catalog for current grants.
 {% when "proxy_unreachable" -%}
 speaker: could not reach {{ host }}: {{ why }}
 {% when "proxy_connect_only" -%}

@@ -281,8 +281,14 @@ const groupRequestItems = (items: PendingItem[]): GroupedRow[] => {
   }
   if (sites.length > 1) {
     const names = sites.map((s) => s.scopeLabel || s.label || s.title || s.item);
-    const preview = names.length > 2 ? `${names.slice(0, 2).join(", ")}, +${names.length - 2}` : names.join(", ");
-    rows.push({ icon: iconFor("site"), tier: maxTier(sites), res: "Web", op: `${sites.length} sites`, scope: preview, any: false });
+    rows.push({
+      icon: iconFor("site"),
+      tier: maxTier(sites),
+      res: "Web",
+      op: `${sites.length} sites`,
+      scope: names.join(", "),
+      any: sites.some((i) => i.wider || i.item.includes("*")),
+    });
   }
   return rows;
 };
@@ -641,7 +647,7 @@ export default class Speaker extends View {
     cx.spawn(async (cx) => {
       try {
         if (!canDecide) throw new Error("Herdr only holds a view token; sign in with the password to decide");
-        if (allow) await api(`/requests/${r.id}/approve`, { duration });
+        if (allow) await api(`/requests/${r.id}/approve`, { duration, shown: r.items.map((item) => item.item) });
         else await api(`/requests/${r.id}/deny`, {});
         this.error = undefined;
         this.toast(`${allow ? `Allowed ${duration}` : "Denied"}: ${r.who.label}`);
@@ -793,7 +799,7 @@ export default class Speaker extends View {
 
   openWeb(cx: ViewContext, suffix = "") {
     const base = (publicUrl || settings()?.url)?.replace(/\/$/, "");
-    if (base) cx.open_url(`${base}/admin${suffix}`);
+    if (base && /^https?:\/\//i.test(base)) cx.open_url(`${base}/admin${suffix}`);
   }
 
   currentRequest(): { idx: number; card: PendingCard | undefined } {
@@ -1039,10 +1045,9 @@ export default class Speaker extends View {
         .slice(0, 2)
         .map((g) => [g.label || g.item, g.scopeLabel, g.readOnly ? "Read only" : undefined, until(g.expiresAt)].filter(Boolean).join(" · "))
         .join("; ");
-      const reminder =
-        card.items.find((i) => i.warning)?.warning ||
-        card.items.find((i) => i.risk)?.risk ||
-        (card.items.some((i) => i.kind === "browser") ? "Signed-in browser access" : undefined);
+      const reminder = [
+        ...new Set(card.items.flatMap((i) => [i.warning, i.risk, i.hint, i.kind === "browser" ? "Signed-in browser access" : undefined]).filter(Boolean)),
+      ].join(" · ");
 
       const pager =
         this.pending.length > 1
@@ -1122,7 +1127,6 @@ export default class Speaker extends View {
                       div()
                         .flex_1()
                         .min_w(0)
-                        .truncate()
                         .text_size(12)
                         .text_color(row.any ? t.blocked : t.muted)
                         .when(row.any, (el) => el.font_semibold())

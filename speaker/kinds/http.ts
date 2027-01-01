@@ -46,7 +46,7 @@ export type HttpCall = {
   method: string
   host?: string
   path: string
-  query?: Record<string, string>
+  query?: Record<string, string | string[]>
   body?: { json: unknown }
   mcp?: boolean
   mcpReadOnlyTools?: ReadonlySet<string>
@@ -186,7 +186,7 @@ function matchGit(
   method: string,
   host: string,
   segs: string[],
-  query: Record<string, string>,
+  query: Record<string, string | string[]>,
   bindings: Bindings | undefined,
   allowWrite: boolean,
 ): boolean {
@@ -208,10 +208,11 @@ function matchGit(
   return [expected, withGit].some((c) => c.length === repo.length && c.every((part, i) => part === repo[i]))
 }
 
-function walkPath(root: unknown, keys: string[]): [boolean, unknown] {
+function walkPath(root: unknown, keys: string[]): [boolean, unknown] | undefined {
   let at = root
   for (const key of keys) {
-    if (typeof at !== 'object' || at === null || Array.isArray(at) || !Object.hasOwn(at, key)) return [false, undefined]
+    if (Array.isArray(at)) return undefined
+    if (typeof at !== 'object' || at === null || !Object.hasOwn(at, key)) return [false, undefined]
     at = (at as Record<string, unknown>)[key]
   }
   return [true, at]
@@ -229,8 +230,10 @@ function matchFieldValue(pattern: string, val: unknown, bindings: Bindings): boo
 }
 
 function fieldOk(rule: FieldRule, root: unknown, bindings: Bindings): boolean {
-  const [present, value] = walkPath(root, rule.src === 'query' ? [rule.path] : rule.path.split('.'))
-  if (rule.op === 'any') return true
+  const field = walkPath(root, rule.src === 'query' ? [rule.path] : rule.path.split('.'))
+  if (!field) return false // A path through an array cannot establish absence.
+  const [present, value] = field
+  if (rule.op === 'any') return present
   if (rule.op === 'absent') return !present
   if (!present || (Array.isArray(value) && value.length === 0)) return false
   return (Array.isArray(value) ? value : [value]).every((v) => rule.values.some((p) => matchFieldValue(p, v, bindings)))
@@ -331,15 +334,17 @@ function compilePolicy(cfg: HttpConfig) {
     const segs = splitPath(req.path)
     const action = classifyAction(req, host, segs)
     const failed = `${req.method} ${host ? `${host}${req.path}` : req.path}`
+    if (gits.length && Array.isArray(req.query?.service) && req.path.endsWith('/info/refs'))
+      return { ok: false, reason: 'policy', action: 'write', failed }
     if (policy && !checkRuleSet(policy, req, host, segs, {}, true))
       return { ok: false, reason: 'policy', action, failed }
     if (!grant) return { ok: false, reason: 'no_grant', action, failed }
-    if (ambient && checkRuleSet(ambient, req, host, segs, {}, false)) return { ok: true, action: 'read', ambient: true }
     const spec = 'grant' in grant ? grant.grant : grant
     const remaining = 'grant' in grant ? grant.remaining : undefined
+    if (remaining !== undefined && remaining <= 0) return { ok: false, reason: 'budget', action, failed }
+    if (ambient && checkRuleSet(ambient, req, host, segs, {}, false)) return { ok: true, action: 'read', ambient: true }
     if (action === 'write' && spec.action !== 'write')
       return { ok: false, reason: 'action', action, failed, need: `${spec.resource}.write` }
-    if (remaining !== undefined && remaining <= 0) return { ok: false, reason: 'budget', action, failed }
     for (const { key: scopeKey, allow, hints } of scopes) {
       const val = spec.params[scopeKey]
       if (val === undefined || nativelyScoped?.includes(scopeKey)) continue

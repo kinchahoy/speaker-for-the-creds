@@ -78,7 +78,12 @@ createServer(async (req, res) => {
   // A screenshot goes to a path the broker picks; speaker says so with `screenshot: true` and sends no path.
   const shot = body.data.screenshot ? join(dir, `${Date.now()}-${Math.random()}.png`) : undefined
   const args = ['--json', '--action-policy', policy, ...body.data.args, ...(shot ? [shot] : [])]
-  const env = { ...process.env, HOME: dir, AGENT_BROWSER_NO_VERSION_CHECK: '1' }
+  const env = {
+    PATH: process.env.PATH,
+    AGENT_BROWSER_EXECUTABLE_PATH: parsed.data.AGENT_BROWSER_EXECUTABLE_PATH,
+    HOME: dir,
+    AGENT_BROWSER_NO_VERSION_CHECK: '1',
+  }
   // agent-browser exits 1 on a failed command and still prints its JSON answer.
   execFile(bin, args, { cwd: dir, env, timeout: 30_000 }, (error, stdout) => {
     try {

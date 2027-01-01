@@ -117,7 +117,8 @@ export async function startSpeaker(t: TestContext) {
     return response.status === 204 ? undefined : response.json();
   };
   const pending = async () => ((await owner("/pending")) as { pending: { id: string; items: { item: string }[] }[] }).pending;
-  const decide = async (id: string, verdict: "approve" | "deny" = "approve") => void (await owner(`/requests/${id}/${verdict}`, { duration: "1h" }));
+  const decide = async (id: string, verdict: "approve" | "deny" = "approve") =>
+    void (await owner(`/requests/${id}/${verdict}`, { duration: "1h", shown: (await pending()).find((card) => card.id === id)?.items.map((i) => i.item) }));
   /** Owner forms that have no JSON route: services, secrets, host approval. */
   const form = async (path: string, fields: Record<string, string | string[]>) => {
     const response = await post(
@@ -145,7 +146,7 @@ export async function startSpeaker(t: TestContext) {
     cookie = sessionCookie(await post("/signin", {}, new URLSearchParams({ password: ownerPassword })));
     await form(`/hosts/${hostId}/approve`, {});
   };
-  return { url, owner, pending, decide, form, host, approveAgain, start, stop, cut, heal };
+  return { url, dataDir, owner, pending, decide, form, host, approveAgain, start, stop, cut, heal };
 }
 
 /** Speaker with services behind a fake upstream, and bottle's agents over a stand-in VM with one hosted model. */
@@ -170,6 +171,8 @@ export async function startBottle(t: TestContext, extraPlugins?: Partial<Config[
     scopes: { area: { type: "atom", allow: ["/{area}/**"] } },
   });
   await save("llm", "/llm", "llm-key", {
+    hosts: ["model.example.com"],
+    env: "MODEL_TOKEN",
     scopes: { model: { type: "slug", allow: ["POST /chat/completions", "body.model={model}"] } },
   });
   await speaker.form("/resources/save", {

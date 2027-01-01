@@ -3,6 +3,17 @@ import type { MatchResult } from './kinds/http.ts'
 import type { Approval } from './kinds/types.ts'
 import { say } from './messages.ts'
 
+// Preserve repeated values for policy checks on both HTTP paths.
+export function policyQuery(params: URLSearchParams) {
+  const query: Record<string, string | string[]> = Object.create(null)
+  for (const [key, value] of params) {
+    const prev = query[key]
+    if (Array.isArray(prev)) prev.push(value)
+    else query[key] = prev === undefined ? value : [prev, value]
+  }
+  return query
+}
+
 export class PolicyBodyError extends Error {
   readonly status: 403 | 413
   constructor(status: 403 | 413, message: string) {
@@ -38,22 +49,22 @@ export const httpRefusal = (grant: Approval['grant'], result: Extract<MatchResul
   hint: result.hint,
 })
 
-export function consumeHttpGrant(grant: Approval, ambient: boolean | undefined, used: () => void) {
-  if (!ambient && grant.remaining !== undefined) grant.remaining--
-  used()
-}
-
-export const hopAndOverrideHeaders = new Set([
-  'connection',
-  'proxy-connection',
-  'proxy-authenticate',
-  'proxy-authorization',
-  'keep-alive',
-  'upgrade',
-  'te',
-  'trailer',
-  'trailers',
-  'x-http-method-override',
-  'x-http-method',
-  'x-method-override',
-])
+export const strippedHeaders = (connection = '') =>
+  [
+    ...connection
+      .toLowerCase()
+      .split(',')
+      .map((name) => name.trim()),
+    'connection',
+    'proxy-connection',
+    'proxy-authenticate',
+    'proxy-authorization',
+    'keep-alive',
+    'upgrade',
+    'te',
+    'trailer',
+    'trailers',
+    'x-http-method-override',
+    'x-http-method',
+    'x-method-override',
+  ].filter(Boolean)

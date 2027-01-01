@@ -242,17 +242,15 @@ self.addEventListener('notificationclick', (e) => {
     if (core.vault.state === 'unset') return apiError(c, 409, 'Set the owner password at /admin first')
     const { password, remember } = passwordBody.extend({ remember: z.boolean().optional() }).parse(await c.req.json())
     if (!(await signIn(c, password))) return apiError(c, 401, 'Wrong password')
-    let token = newSession()
-    apiTokens.add(token)
     const level = herdrSaved()
+    const persistent = remember && level?.level === 'decide'
+    const token = persistent ? core.rid() + core.rid() : newSession()
+    if (!persistent) apiTokens.add(token)
     if (!remember || !level) return c.json({ token, publicUrl: core.config.PUBLIC_URL })
     // Setup lets Herdr remember: long-lived tokens whose hashes are kept in the store. A new sign-in replaces the old ones.
     const viewToken = core.rid() + core.rid()
     level.view = hash(viewToken)
-    if (level.level === 'decide') {
-      token = core.rid() + core.rid()
-      level.decide = hash(token)
-    }
+    if (persistent) level.decide = hash(token)
     await core.unlocked().save()
     core.audit('herdr_tokens_issued', { level: level.level, source: core.sourceOf(c) })
     return c.json({ token, viewToken, level: level.level, publicUrl: core.config.PUBLIC_URL })
@@ -337,9 +335,8 @@ self.addEventListener('notificationclick', (e) => {
     duration: z.infer<typeof decisionSchema.shape.duration> = '2h',
   ) => core.engine.decide(id, items, shown, duration)
   admin.post('/api/requests/:id/approve', async (c) => {
-    const { duration } = decisionSchema.pick({ duration: true }).parse(await c.req.json())
-    const items = pendingOf(c.req.param('id'))
-    await decide(c.req.param('id'), items, items, duration)
+    const { duration, shown } = decisionSchema.pick({ duration: true, shown: true }).parse(await c.req.json())
+    await decide(c.req.param('id'), shown, shown, duration)
     return c.body(null, 204)
   })
   admin.post('/api/requests/:id/deny', async (c) => {

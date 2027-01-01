@@ -33,7 +33,7 @@ import {
 } from './core.ts'
 import type { Approval, Request } from './engine.ts'
 import { canonicalGrantKey, type ErrorFields, grantCovers } from './grants.ts'
-import { consumeHttpGrant, hopAndOverrideHeaders, httpRefusal, PolicyBodyError, readPolicyBody } from './http-call.ts'
+import { strippedHeaders, httpRefusal, policyQuery, PolicyBodyError, readPolicyBody } from './http-call.ts'
 import type { MatchResult } from './kinds/http.ts'
 import type { CompiledResource, GrantInput, GrantSpec, ResolvedAuth } from './kinds/types.ts'
 import { say } from './messages.ts'
@@ -62,6 +62,8 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
   const tellUser = (c: Context, anchor: string) => say('approve', { base: core.baseOf(c), anchor })
   const withAddress = (c: Context, text: string) => {
     const base = core.baseOf(c)
+    // This address is also inserted into a shell script.
+    if (!/^[a-zA-Z0-9._:[\]-]+$/.test(new URL(base).host)) throw invalid('Invalid hostname in Speaker instructions')
     return text
       .replaceAll('$SPEAKER_URL', base)
       .replaceAll(
@@ -518,7 +520,12 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
           const parsed = await readPolicyBody(chunks, c.req.header('content-encoding'), c.req.header('content-length'))
           body = new Uint8Array(parsed.bytes)
           jsonBody = parsed.json
-          if (cfg.mcp && method === 'POST') mcpReadOnlyTools = await core.mcpReadOnlyTools(resourceId, jsonBody)
+          if (
+            cfg.mcp &&
+            method === 'POST' &&
+            (liveGrants.length || compiled.admission('read', core.kindEnv).to === 'open')
+          )
+            mcpReadOnlyTools = await core.mcpReadOnlyTools(resourceId, jsonBody)
         } catch (error) {
           if (!(error instanceof PolicyBodyError)) throw error
           return error.status === 413
@@ -526,8 +533,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
             : agentError(c, 403, 'denied', error.message, { next: say('encoded_body_next') })
         }
       }
-      const query: Record<string, string> = {}
-      for (const [key, value] of incoming.searchParams) query[key] ??= value
+      const query = policyQuery(incoming.searchParams)
       const call = {
         method,
         path,
@@ -627,25 +633,18 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       target.pathname = parts.length ? `${basePath}/${parts.join('/')}` : basePath || '/'
       target.search = incoming.search
 
-      if (grant) consumeHttpGrant(grant, ambient, () => core.useOf(grant))
-      if (agent) core.useOf(agent)
+      if (!core.consume(grant, agent?.id, ambient))
+        return agentError(c, 403, 'denied', say('proxy_access_ended', { host: resourceId }))
 
       const headers = new Headers(c.req.raw.headers)
-      const connectionHeaders = (headers.get('connection') ?? '')
-        .split(',')
-        .map((header) => header.trim().toLowerCase())
-        .filter(Boolean)
-      for (const name of [...headers.keys()]) {
-        const lower = name.toLowerCase()
+      for (const name of strippedHeaders(headers.get('connection') ?? '')) headers.delete(name)
+      for (const name of [...headers.keys()])
         if (
-          hopAndOverrideHeaders.has(lower) ||
-          connectionHeaders.includes(lower) ||
           /^(authorization|x-api-key|cookie|host|content-length|transfer-encoding|x-forwarded-.*|x-auth-request-.*|x-speaker-.*|speaker-.*)$/.test(
-            lower,
+            name,
           )
         )
           headers.delete(name)
-      }
       resolvedAuth.apply(headers, target)
 
       const start = Date.now()

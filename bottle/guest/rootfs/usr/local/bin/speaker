@@ -41,12 +41,13 @@ if [ -n "${body+set}" ]; then
   fi
   set -- "$@" --data-binary "$body"
 fi
-code=$(curl -gsS -m 120 -D "$tmp/h" -o "$tmp/b" -w '%{http_code}' "$@" "$SPEAKER_URL/$path" 2>"$tmp/e") || { echo "speaker could not complete the call: $(cat "$tmp/e")"; exit 1; }
+code=$(curl -gsS -m 120 -D "$tmp/h" -o "$tmp/b" -w '%{http_code}' "$@" "$SPEAKER_URL/$path" 2>"$tmp/e") || { echo >&2 "speaker could not complete the call: $(cat "$tmp/e")"; exit 1; }
 header() { sed -n "s/^$1: *//Ip" "$tmp/h" | tr -d '\r' | tail -n 1; }
 note=$(header speaker-note)
 case $code in
   2*) cat "$tmp/b"; exit 0 ;;
 esac
+exec >&2
 upstream=$(header speaker-upstream-path)
 if [ -n "$upstream" ]; then echo "the service itself answered $code for $upstream: $(head -c 300 "$tmp/b" | tr '\n' ' ')"
 else

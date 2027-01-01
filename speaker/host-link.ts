@@ -8,6 +8,13 @@ import type { Feature } from './features.ts'
 import { durationNames, hostPatternSchema, idSchema } from './grants.ts'
 import type { CompiledResource, GrantSpec, HostCatalog, KindEnv } from './kinds/types.ts'
 
+const runFailure = z.object({
+  type: z.literal('run_failed'),
+  label: z.string().regex(/^[a-z0-9-]{1,255}$/),
+  reason: z.enum(['Could not start', 'Ended without DONE', 'Could not archive']),
+})
+export type RunFailure = z.infer<typeof runFailure>
+
 export function createHostLink(env: {
   agentById(id: string): Agent | undefined
   agents(): Agent[]
@@ -20,6 +27,7 @@ export function createHostLink(env: {
   titleSchema: z.ZodType<string>
   audit(event: string, fields: Record<string, unknown>): void
   ownerChanged(): void
+  runFailed(failure: RunFailure): void
 }) {
   const hosts = new Map<string, Host>(env.stored.map((host) => [host.id, host]))
   const saveHosts = () => writeFile.sync(env.file, JSON.stringify([...hosts.values()], null, 2), { mode: 0o600 })
@@ -47,6 +55,7 @@ export function createHostLink(env: {
     applied: z.array(z.string()),
     titles: z.record(z.string(), env.titleSchema),
   })
+  const incoming = z.discriminatedUnion('type', [state, runFailure])
   const belongs = (id: string, subject: string) => env.agentById(subject)?.host === id
   const snapshot = (id: string) => {
     const engine = env.engine()
@@ -109,9 +118,13 @@ export function createHostLink(env: {
         if (connection?.ws !== ws) return
         let message
         try {
-          message = state.parse(JSON.parse(String(event.data)))
+          message = incoming.parse(JSON.parse(String(event.data)))
         } catch {
           return ws.close(1008, 'invalid host state')
+        }
+        if (message.type === 'run_failed') {
+          env.audit('scheduled_run_failed', { host: id, label: message.label, reason: message.reason })
+          return env.runFailed(message)
         }
         connection.applied = new Set(message.applied)
         for (const [agentId, title] of Object.entries(message.titles)) {

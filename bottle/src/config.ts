@@ -103,6 +103,8 @@ export const plugins = (config: Config) => {
   return loaded.get(config)!;
 };
 
+export const modelServices = (config: Config) => plugins(config).sources.flatMap((source) => source.services ?? []);
+
 /** Every model this bottle offers, with the source that serves it. */
 export const availableModels = (config: Config) => plugins(config).sources.flatMap((source) => source.models.map((model) => ({ ...model, source })));
 

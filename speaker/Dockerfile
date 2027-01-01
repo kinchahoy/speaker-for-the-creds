@@ -42,12 +42,14 @@ EOF
 COPY --chmod=755 <<'EOF' /usr/local/bin/speaker-start
 #!/bin/sh
 set -e
+[ -z "$LOCAL_SHARED_FOLDER" ] || /usr/local/share/local-shared-folder/start
 if [ "${BROWSER_BROKER:-1}" != "0" ]; then
   export BROWSER_BROKER_TOKEN="${BROWSER_BROKER_TOKEN:-$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')}"
   export BROWSER_BROKER_URL="http://127.0.0.1:$BROWSER_BROKER_PORT"
-  HOME=/tmp setpriv --reuid=browser --regid=browser --init-groups node browser-broker.ts &
+  printf '%s\n' "$BROWSER_BROKER_TOKEN" | env -i PATH="$PATH" HOME=/tmp BROWSER_BROKER_PORT="$BROWSER_BROKER_PORT" \
+    AGENT_BROWSER_EXECUTABLE_PATH="$AGENT_BROWSER_EXECUTABLE_PATH" \
+    setpriv --reuid=browser --regid=browser --init-groups sh -ec 'IFS= read -r BROWSER_BROKER_TOKEN; export BROWSER_BROKER_TOKEN; exec node browser-broker.ts' &
 fi
-[ -z "$LOCAL_SHARED_FOLDER" ] || /usr/local/share/local-shared-folder/start
 HOME=/home/node exec setpriv --reuid=node --regid=node --init-groups node server.ts
 EOF
 COPY --from=dependencies /app/node_modules /app/node_modules

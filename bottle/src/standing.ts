@@ -54,9 +54,7 @@ export const startScheduler = (agents: Agents) =>
   new Cron("* * * * *", { protect: true }, async () => {
     try {
       const minute = new Date(Math.floor(Date.now() / 60_000) * 60_000);
-      for (const file of agents.templates())
-        if (file.schedule && active(file, minute) && new Cron(file.schedule).match(minute))
-          await agents.fire(file).catch((error: Error) => console.error(`scheduled run of ${file.id} failed: ${error.message}`));
+      for (const file of agents.templates()) if (file.schedule && active(file, minute) && new Cron(file.schedule).match(minute)) await agents.fire(file);
     } catch (error) {
       console.error(`scheduler: ${(error as Error).message}`);
     }

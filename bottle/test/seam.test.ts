@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,6 +57,7 @@ test("a Bottle launch asks once, gets scoped access, and archives after revocati
   const theirs = await speakerClient(f.config, f.hostToken).request({ agentId: other.id, want: ["plain.read"], reason: "test", duration: "30m" });
   for (const path of ["/svc/b", "/admin", "/llm/chat", `/_speaker/requests/${theirs.id}`]) assert.notEqual((await f.guestCall(path)).status, 200, path);
 
+  assert.deepEqual(agent.live.proxyHosts, []);
   const hosted = (model: string) =>
     fetch(`${f.doors.model}/hosted/hosted/chat/completions`, {
       method: "POST",
@@ -93,7 +94,11 @@ test("a Bottle launch asks once, gets scoped access, and archives after revocati
   await until(() => agent.extRunning.length === 0 && agent.live.proxyHosts.length === 0);
   assert.deepEqual(await Promise.all(["github.com", "example.com", "notes.example.com"].map(egress)), ["refuse", "refuse", "refuse"]);
   assert.equal((await f.guestCall("/plain/a")).status, 403);
+  await symlink(agent.guestConfigDir + "/settings.json", join(agent.outputDir, "artifacts/DONE"));
+  await symlink("/dev/null", agent.session.host);
   await f.agents.close(agent);
+  assert.equal(existsSync(join(agent.outputDir, "_control/pi-session.jsonl")), false);
+  assert.equal(JSON.parse(await readFile(join(agent.outputDir, "_control/agent.json"), "utf8")).done, false);
   assert.deepEqual((await state()).agents, []);
   assert.deepEqual(
     (await state()).finished.map(({ id, state }) => [id, state]),
@@ -109,6 +114,25 @@ test("a prompted hosted-model agent waits for Speaker's startup coverage before 
   assert.ok(card?.items.some(({ item }) => item === "llm.write[model=m]"));
   await f.speaker.decide(card!.id);
   await until(() => agent.state === "idle");
+});
+
+test("a scheduled run ending without DONE reports once through the approved host", async (t) => {
+  const { agents, speaker } = await startBottle(t);
+  await until(() => agents.speakerStatus().startsWith("connected"));
+  await agents.fire({ ...agents.templates()[0]!, schedule: "0 7 * * *" });
+  const agent = agents.list()[0]!;
+  await agents.close(agent);
+  const audit = () => readFile(join(speaker.dataDir, "audit.jsonl"), "utf8");
+  await until(async () => (await audit()).includes("scheduled_run_failed"));
+  const failures = (await audit())
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .filter((e) => e.event === "scheduled_run_failed");
+  assert.deepEqual(
+    failures.map(({ label, reason }) => [label, reason]),
+    [["work", "Ended without DONE"]],
+  );
 });
 
 test("the Bottle link drops stale grants and recovers", async (t) => {
@@ -185,6 +209,7 @@ test("a local model wakes once and Bottle caps tokens across JSON and streaming 
       req.on("error", reject).end("{}");
     });
   assert.equal(await call("http://127.0.0.1:1/v1"), 400, "the guest cannot choose another model host");
+  assert.equal(await call("/models/unload"), 404);
   assert.equal(await call(), 200);
   assert.equal(await call(), 200);
   assert.equal(await call(), 429);

@@ -3,7 +3,7 @@
 // CompiledResource provides admission, describe, prepareGrant, and onEnded.
 import { randomBytes } from 'node:crypto'
 import { HTTPException } from 'hono/http-exception'
-import { canonicalGrantKey, durationNames, durations, formatScopeLabel, grantCovers } from './grants.ts'
+import { canonicalGrantKey, durationNames, durations, formatScopeLabel, grantCovers, live } from './grants.ts'
 import type {
   Admission,
   Approval as KindApproval,
@@ -96,7 +96,6 @@ export function createEngine(env: {
   const { resourceOf } = env
   const rulesOf = (approval: Approval) => env.subjects[approval.subjectType]
   const named = (approval: Approval) => ({ [rulesOf(approval).field]: approval.subject })
-  const live = (a: Approval) => a.state === 'granted' && (a.expiresAt === null || Date.parse(a.expiresAt) > Date.now())
   const grants = (subject?: string) =>
     [...approvals.values()].filter((a) => live(a) && (subject === undefined || a.subject === subject))
 
@@ -419,8 +418,12 @@ export function createEngine(env: {
     for (const a of [...approvals.values()]) {
       if (!['pending', 'granted'].includes(a.state)) continue
       const compiled = resourceOf(a.grant.resource)
-      if (!compiled) {
-        end(a, 'revoke', `${a.grant.resource} was removed`)
+      if (
+        !compiled ||
+        a.kind !== compiled.kind ||
+        Object.keys(a.grant.params).some((key) => !Object.hasOwn(compiled.params, key))
+      ) {
+        end(a, 'revoke', `${a.grant.resource} or its approved scope was removed`)
         const req = requests.get(a.requestId)
         if (req) settle(req)
         continue

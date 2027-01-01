@@ -266,6 +266,7 @@ export const invalid = (message: string, accepted?: string[], status: 400 | 404 
 function compileResources(input: OwnerConfig['resources']) {
   const resources: OwnerConfig['resources'] = Object.fromEntries(
     Object.entries(input).map(([id, raw]) => {
+      if (Object.hasOwn(builtinKinds, id) && builtinKinds[id].singleton) throw new Error(`Reserved resource id "${id}"`)
       const kind = Object.hasOwn(builtinKinds, raw.kind) ? builtinKinds[raw.kind] : undefined
       if (!kind || kind.singleton) throw new Error(`Unknown resource kind "${raw.kind}" on "${id}"`)
       const notes = typeof raw.notes === 'string' ? { notes: raw.notes } : {}
@@ -343,7 +344,8 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
   }
   const unlock = async (opened: Store) => {
     vault = { state: 'unlocked', store: opened }
-    await Promise.all(emit('unlocked', opened.vault))
+    engine.reconcile()
+    await emit('unlocked', opened.vault)
   }
   const lockNotice = (base = config.PUBLIC_URL.replace(/\/$/, '')) =>
     vault.state === 'unlocked'
@@ -393,6 +395,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     kindEnv: () => kindEnv,
     resourceOf: (id) => compiled.get(id),
     titleSchema,
+    runFailed: (failure) => void emit('run:failed', failure),
     audit: (event, fields) => audit(event, fields),
     ownerChanged,
   })
@@ -583,7 +586,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     resourceOf: (id) => compiled.get(id),
     tiers: () => ownerConfig.tiers,
     prepareGrant: async (approval) => {
-      await Promise.all(emit('grant:prepare', approval))
+      await emit('grant:prepare', approval)
     },
     cardExtra: hostLink.cardExtra,
     onGranted: (approval) => void emit('grant:granted', approval),
@@ -680,9 +683,19 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     ownerChanged()
   }, 10_000).unref()
 
-  const useOf = (target: Usage) => {
-    target.uses++
-    target.lastUsedAt = Date.now()
+  // Reserve the call synchronously, after any credential lookup and before sending the request.
+  const consume = (grant: Approval | undefined, agentId?: string, ambient = false) => {
+    if (grant && !engine.live(grant)) return false
+    for (const target of [grant, agentId && agentById(agentId)]) {
+      if (!target) continue
+      target.uses++
+      target.lastUsedAt = Date.now()
+    }
+    if (!ambient && grant?.remaining !== undefined) {
+      grant.remaining--
+      ownerChanged()
+    }
+    return true
   }
   const view = (): View => ({
     hosts: [...hosts.values()].map((host) => ({ ...host, grant: hostLink.grant(host.id)?.id })),
@@ -733,11 +746,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
           kindEnv,
           mcpReadOnlyTools,
           audit,
-          onGrantUsed(approval, agentId) {
-            useOf(approval)
-            const agent = agentById(agentId)
-            if (agent) useOf(agent)
-          },
+          consume,
         })
 
   // List order is hook order. Delegation would join here, on 'grant:ended'.
@@ -802,7 +811,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     })
   // The unlock key file: 32 bytes, or undefined when no file is set. A set but unreadable file throws.
   const unlockKey = async () =>
-    config.UNLOCK_KEY_FILE === undefined ? undefined : (await readFile(config.UNLOCK_KEY_FILE)).subarray(0, 32)
+    config.UNLOCK_KEY_FILE === undefined ? undefined : await readFile(config.UNLOCK_KEY_FILE)
   const signIn = async (password: string) => {
     const opened = await openStore(storeFile, password)
     if (vault.state === 'locked') await unlock(opened)
@@ -908,7 +917,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
     syncJump: jump.sync,
     allowedKinds,
     parseWants,
-    useOf,
+    consume,
     tally,
     hostGrant: hostLink.grant,
     registerHost: hostLink.register,
@@ -923,7 +932,7 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       if (proxyTimer) clearInterval(proxyTimer)
       unwatchFile(configFile, reload)
       persistState()
-      await Promise.all(emit('stop'))
+      await emit('stop')
     },
   }
 }
