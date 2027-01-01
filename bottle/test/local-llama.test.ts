@@ -117,7 +117,9 @@ test("local-llama discovers presets, locks on active slots and open agents, and 
   assert.equal(((await okRes.json()) as { active: string }).active, "flashnext");
 
   // An open bottle agent on local/flashnext locks switching to qwen27b and blocks launching a conflicting local model.
-  const agent = await f.agents.create({ template: "work", model: "flash" });
+  f.config.roles = { "local-fast": "flash" };
+  const agent = await f.agents.create({ template: "work", model: "local-fast" });
+  assert.equal(agent.model, "local/flashnext");
   const lockedRes = await fetch(`${base}/api/local-model`, {
     method: "POST",
     headers: { "content-type": "application/json" },

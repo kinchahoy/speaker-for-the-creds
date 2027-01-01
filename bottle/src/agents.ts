@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import { type Table, transition } from "../../speaker/lifecycle.ts";
-import { availableModels, modelSwitcher, plugins, type Config } from "./config.ts";
+import { availableModels, findModel, modelSwitcher, plugins, type Config } from "./config.ts";
 import { note } from "./plugin.ts";
 import { boot, type Boot, type Guest, type Live } from "./sandbox.ts";
 import { runBlock, identityStore } from "./standing.ts";
@@ -219,15 +219,15 @@ const upstream = <T>(call: Promise<T>) =>
     throw new StatusError(502, error.message);
   });
 
-/** A model id or alias (default: the first configured model) as its full id; unknown names fail with the choices. */
+/** A model role, id or alias (default: the first configured model) as its full id; unknown names fail with the choices. */
 const resolveModel = (config: Config, wanted?: string) => {
   const models = availableModels(config);
   if (wanted === undefined) return models[0]!.id;
-  const found = models.find((entry) => entry.id === wanted || entry.alias === wanted);
+  const found = findModel(config, wanted);
   if (!found)
     throw new StatusError(
       400,
-      `model ${wanted} is not configured; use one of: ${models.map((entry) => (entry.alias ? `${entry.alias} (${entry.id})` : entry.id)).join(", ")}`,
+      `model ${wanted} is not configured; use one of: ${[...Object.keys(config.roles), ...models.map((entry) => (entry.alias ? `${entry.alias} (${entry.id})` : entry.id))].join(", ")}`,
     );
   return found.id;
 };

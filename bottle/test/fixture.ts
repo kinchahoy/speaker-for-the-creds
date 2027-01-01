@@ -192,6 +192,7 @@ export async function startBottle(t: TestContext, extraPlugins?: Partial<Config[
     guestImage: "test",
     speaker: { url: speaker.url, proxyPort: 1, sshPort: 2 },
     modelHost: "model.internal",
+    roles: {},
     plugins: {
       "hosted-models": { providers: [{ id: "hosted", service: "llm", api: "openai-completions", modelScoped: true, models: [{ id: "m", label: "M" }] }] },
       ...extraPlugins,

@@ -52,6 +52,8 @@ const ConfigFile = z
         },
       )
       .strict(),
+    // Names an agent can ask for instead of a model (`local-best`), each pointing at a model id or alias: moving to a new model changes one line.
+    roles: z.record(z.string().regex(/^[a-z0-9-]+$/, "a role uses lowercase letters, digits, and dashes"), z.string()).default({}),
     // Folder (`~/` allowed) of agent files, one `<id>.md` per launch template: see loadAgentFiles in grants.ts.
     agentsDir: z.string().default(join(installHome(), "agents")),
     // A bottle that `run` started stops itself once no agent has been open for this long; `serve` never does.
@@ -104,6 +106,12 @@ export const plugins = (config: Config) => {
 /** Every model this bottle offers, with the source that serves it. */
 export const availableModels = (config: Config) => plugins(config).sources.flatMap((source) => source.models.map((model) => ({ ...model, source })));
 
+/** The model a role, id or alias names, or undefined when none does. */
+export const findModel = (config: Config, wanted: string) => {
+  const name = config.roles[wanted] ?? wanted;
+  return availableModels(config).find(({ id, alias }) => id === name || alias === name);
+};
+
 /** The active model switcher when an enabled plugin provides one (for example `local-llama`). */
 export const modelSwitcher = (config: Config) => plugins(config).sources.find((source) => source.switcher)?.switcher;
 
@@ -116,6 +124,10 @@ export const validateConfig = (data: unknown): Config => {
   const models = availableModels(config);
   if (!models.length) throw new Error("no models: turn on hosted-models, local-model, or local-llama");
   if (!unique(models.flatMap((model) => model.alias ?? []))) throw new Error("model aliases must be unique");
+  for (const [role, target] of Object.entries(config.roles)) {
+    if (models.some(({ id, alias }) => id === role || alias === role)) throw new Error(`role ${role} is already a model's id or alias`);
+    if (!findModel(config, target) || config.roles[target]) throw new Error(`role ${role} points at ${target}, which is not a configured model id or alias`);
+  }
   return config;
 };
 

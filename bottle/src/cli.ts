@@ -10,7 +10,7 @@ import { z } from "zod";
 import { attach } from "./sandbox.ts";
 import { bottlePid, type ControlApi } from "./server.ts";
 import { registerHost } from "./speaker.ts";
-import { bottleHome, configPathFromEnv, controlOrigin, loadConfig, modelSwitcher, plugins, availableModels, type Config } from "./config.ts";
+import { bottleHome, configPathFromEnv, controlOrigin, findModel, loadConfig, modelSwitcher, plugins, availableModels, type Config } from "./config.ts";
 import { givenAtLaunch, loadAgentFiles } from "./grants.ts";
 import { loadCatalog } from "./pi.ts";
 import { local, scheduleInfo } from "./standing.ts";
@@ -196,7 +196,7 @@ program
   .argument("[prompt]", "what the agent should do; none opens Pi for you to type")
   .option("-d, --detach", "do not attach: print the attach command and return (the agent is unattended)")
   .option("-t, --template <name>", "template (see `templates`); its file body is the prompt when none is given", "builder")
-  .option("-m, --model <id|alias>", "model id or alias; default: the template's model")
+  .option("-m, --model <id|alias>", "model role, id or alias; default: the template's model")
   .option(
     "-f, --folder <share[:rw]>",
     "ask for a speaker share on the launch card (repeatable): read-only at /input/<share>, with :rw at /space/<share>",
@@ -331,7 +331,9 @@ program
       id: template.id,
       label: template.label,
       file: template.file,
-      ...(template.model && { model: template.model }),
+      // The model behind a role, which the Herdr launch form preselects.
+      ...(template.model && { model: config.roles[template.model] ?? template.model }),
+      ...(template.model && config.roles[template.model] && { role: template.model }),
       mode: template.mode,
       ...scheduleInfo(template),
       ...(template.compactAt && { compactAt: template.compactAt }),
@@ -349,16 +351,26 @@ program
         up: (await source.up?.()) ?? true,
       })),
     );
-    if (json) return void console.log(JSON.stringify({ templates, models }));
+    if (json) return void console.log(JSON.stringify({ templates, models, roles: config.roles }));
     table([
       ["TEMPLATE", "DEFAULT MODEL", "NEXT", "DESCRIPTION"],
-      ...templates.map((entry) => [entry.id, entry.model ?? "-", entry.nextRun ? local(new Date(entry.nextRun)) : "-", entry.label]),
+      ...templates.map((entry) => [
+        entry.id,
+        entry.role ? `${entry.model} (${entry.role})` : (entry.model ?? "-"),
+        entry.nextRun ? local(new Date(entry.nextRun)) : "-",
+        entry.label,
+      ]),
     ]);
     console.log();
     table([
       ["ALIAS", "MODEL", "DESCRIPTION", "AVAILABILITY"],
       ...models.map((entry) => [entry.alias ?? "-", entry.id, entry.label, entry.local ? (entry.up ? "up" : "down") : "-"]),
     ]);
+    const roles = Object.entries(config.roles);
+    if (roles.length) {
+      console.log();
+      table([["ROLE", "MODEL"], ...roles.map(([role, target]) => [role, findModel(config, target)!.id])]);
+    }
   });
 
 program
