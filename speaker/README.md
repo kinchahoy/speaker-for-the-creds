@@ -2,11 +2,9 @@
 
 _AI-drafted_
 
-Reference for running and configuring speaker. The [top-level README](../README.md) has the overview, a short trial and a table of where each setting is. The security model is at the end of this file.
+For a first install, see the [quickstart](../README.md#getting-started). This reference covers deployment, resources, approvals and the [security model](#security-model-and-design).
 
 ## Before real keys go in
-
-_AI-drafted_
 
 - **Keep it on a trusted network.** Speaker has no TLS of its own. It listens on this machine only (`BIND=127.0.0.1`) unless `BIND=0.0.0.0` is set, which `init` does when agents or VMs on other machines must reach it. Use that only on a LAN or tailnet, or behind a reverse proxy, and never expose speaker directly to the public internet.
 - **Set the owner password first.** `init` does it. In Docker, whoever opens `/admin` first sets it, so open it straight after `docker compose up`.
@@ -14,24 +12,20 @@ _AI-drafted_
 
 ## Running locally
 
-_AI-drafted_
-
 ```sh
 mise trust && mise install
 mise run init speaker
 ```
 
-Run once, on the machine that hosts speaker. It asks for the owner password, the address others reach this machine at (the LAN address, since `127.0.0.1` inside a VM is the VM itself) and whether there is a reverse proxy in front. It then creates the encrypted store and writes `~/speaker/.env`. Defaults: data in `~/.local/share/speaker`, web port 3000, secrets proxy 3128, SSH 2222; init does not check that the ports are free. If `~/speaker/.env` exists, init stops: edit it, or delete it to start over. For scripts:
+For a standalone install without Docker, run setup once on the Speaker host. It asks for the owner password, a reachable address and any reverse proxy. It creates the encrypted store in `~/.local/share/speaker` and writes `~/speaker/.env`. If that file exists, edit it directly. The default ports are 3000 (web), 3128 (credential proxy) and 2222 (SSH). Setup does not check whether they are free. For unattended setup, pass the password on standard input.
 
 ```sh
 printf '%s\n' "$PASSWORD" | mise run init speaker --yes --password-stdin --data-dir DIR --address IP
 ```
 
-`--help` lists the other flags. Start speaker with `mise run speaker` and sign in at `PUBLIC_URL/admin` after every restart.
+Start Speaker with `mise run speaker`. Open `/admin` at the configured `PUBLIC_URL`.
 
 ## Unlocking after a restart
-
-_AI-drafted_
 
 Speaker stays locked after each restart until the owner signs in. Setup (`mise run init speaker`, or `--unlock password|keyfile|tpm|keychain`) can add a second way in: a random 32-byte unlock key that opens the same encrypted store. The password always keeps working. Speaker looks for the key file (`UNLOCK_KEY_FILE`) every 2 seconds while locked, and the admin Account tab says that speaker unlocks itself after a restart and gives the file's path.
 
@@ -44,20 +38,20 @@ Docker mounts the key file's folder (`UNLOCK_KEY_DIR` in `.env`) read-only at th
 
 ## Docker deployment
 
-_AI-drafted_
-
 `speaker/compose.yaml` builds the image from the repository root, keeps state in a named volume at `/data`, and runs read-only with `no-new-privileges` and all capabilities dropped except `SETUID` and `SETGID` (to run the browser broker and speaker as two users) and `SYS_CHROOT` (Chromium's own sandbox). `chrome-seccomp.json` is Docker's default profile plus `clone`, `unshare` and `setns`, so Chromium keeps its full sandbox.
 
 ```sh
-mkdir -p ~/speaker && cp speaker/.env.example ~/speaker/.env && chmod 600 ~/speaker/.env   # set PUBLIC_URL first
-mise run speaker:up                       # docker compose --env-file ~/speaker/.env up -d --build, from speaker/
-cd speaker && docker compose --env-file ~/speaker/.env logs --tail=100 speaker
+mkdir -p ~/speaker
+test -e ~/speaker/.env || install -m 600 speaker/.env.example ~/speaker/.env
+# Set PUBLIC_URL in ~/speaker/.env before starting Speaker.
+mise run speaker:up
+docker compose --env-file ~/speaker/.env -f speaker/compose.yaml logs --tail=100 speaker
 ```
 
-- The install folder (`~/speaker`, or `SPEAKER_HOME`) holds `.env` and `speaker/config.json`; compose mounts the `speaker/` folder (not the single file, so saving by rename works) at `/config` and sets `CONFIG_FILE=/config/config.json`. The container runs as uid 1000, so on Linux that folder should be owned by uid 1000, as a first user's home usually is. Every `docker compose` command here needs `--env-file ~/speaker/.env`. The keystore, grants and audit log stay in the `data` volume.
-- The installer writes `PUBLIC_URL` to the install folder’s `.env`. Set it to the address the owner uses to open Speaker in a browser, including the scheme and port. For example, use `http://localhost:3000` locally or `https://speaker.example.com` behind a proxy. After changing `.env`, run `docker compose up -d --force-recreate`; a plain restart does not reload it.
-- Compose binds `PORT` and `PROXY_PORT` to `127.0.0.1` and publishes `SSH_PORT` on every address. **When bottle runs on another machine**, publish `PROXY_PORT` on an address it can reach too (edit its `ports` line, as `compose.yaml`'s header shows), and keep both off the public internet. The SSH port never goes through a web reverse proxy.
-- The image installs the newest release of each dependency; `docker compose build --build-arg LOCKED=1` installs the tested set in `pnpm-lock.yaml` instead. Chromium adds about 740 MB.
+- Compose mounts the [install folder](../README.md#where-configuration-lives)'s `speaker/` directory at `/config` so Speaker can replace `config.json` by renaming a file. On Linux, give UID 1000 write access to that directory.
+- Set `PUBLIC_URL` to the address the owner opens in a browser, including scheme and port. Examples include `http://localhost:3000` and `https://speaker.example.com`. After editing `.env`, run `mise run speaker:up` so Compose applies the changes.
+- Compose publishes the web, proxy and SSH ports on `127.0.0.1` by default. For a remote Bottle host, provide a reachable web address and bind the proxy and SSH ports to a private address the host can reach. See [compose.yaml](compose.yaml). Keep these ports off the public internet. SSH runs separately from the web reverse proxy.
+- Docker builds use `pnpm-lock.yaml` by default. Set the build argument `LOCKED=0` for the newest releases. Chromium adds about 740 MB.
 - Bring a reverse proxy for HTTPS. Raise its timeout above 120 s, because speaker holds waiting calls that long. Set `TRUSTED_PROXY` to its IP or Docker service name (speaker looks the name up again every 30 seconds); speaker then takes the last `X-Forwarded-For` entry from it and ignores that header from everyone else. External login middleware, if any, goes on `/admin` and its child paths only, so agents can still use their tokens.
 - `GET /_speaker/health` answers 200 even when speaker is locked, with a body such as `{"ok":true,"locked":false,...}`. An uptime monitor can match the text `"locked":false` to detect a locked vault as well. Speaker does not answer 503 because that could make a reverse proxy drop `/admin`, where the owner unlocks.
 - Run one replica. Keep the data volume outside every agent's file access. `audit.jsonl` rotates at 5 MiB: the old file becomes `audit.jsonl.1` and the one before it is replaced.
@@ -70,8 +64,6 @@ cd speaker && docker compose --env-file ~/speaker/.env logs --tail=100 speaker
 4. In `/admin`, expand the host under **Hosts** and check that it says **Connected**. Run a short Bottle task with the `sealed` template and check that its output reaches the run's `artifacts/` directory.
 
 ## Configuration and modular resources
-
-_AI-drafted_
 
 Speaker reads its configuration and encrypted credentials from these files:
 
@@ -96,8 +88,6 @@ A resource is one thing an agent can ask to use, such as an API or a shared fold
 A new kind is one file in `speaker/kinds/` plus its line in `kinds/index.ts`; its `blank` field is what Setup offers as a starting config. Parts that react to grants (the CLI proxy, the SSH jump server, the browser broker, Web Push, sandbox hosts) subscribe to the hooks in `speaker/features.ts` (`unlocked`, `request:created`, `grant:prepare`, `grant:granted`, `grant:changed`, `grant:ended`, `stop`) and add their own `/admin` routes; the list is in `core.ts`. An icon or a catalog section for a new kind still needs an edit in `ui.ts`, `catalog.ts` and `messages.md`.
 
 ## HTTP and MCP resources (`http`)
-
-_AI-drafted_
 
 An `http` resource exposes `baseUrl` (`$SPEAKER_URL/<id>/<path>`), `hosts` (`HTTPS_PROXY` CONNECT), or both:
 
@@ -131,8 +121,6 @@ An `http` resource exposes `baseUrl` (`$SPEAKER_URL/<id>/<path>`), `hosts` (`HTT
 
 ## SSH and folders (`ssh`, `folder`)
 
-_AI-drafted_
-
 SSH targets and shared folders are configured as `resources` of kind `ssh` and `folder` in `config.json` (Setup's **Resources** section manages them and offers an SSH host-key probe).
 
 - **`ssh` (`kind: "ssh"`):** holds `host`, `port`, `account`, `hostKey`, `from`, and optional `allowedArgv` policy ceilings. Adding a target pins its host key, verifies that the credential authenticates, and refuses `root` unless confirmed. Adding or re-checking a target runs no remote commands. Add the line Setup shows to the target account's `authorized_keys` first: `from="<speaker's address>",restrict ssh-ed25519 AAAA… speaker`. Action: `run`; parameter: `argv`, an array of strings where `"*"` matches one single argument slot. With `argv` or `allowedArgv`, `jump.ts` parses each command and single-quotes it with `shell-quote`, and rejects `$VAR`, `;`, `|`, `&`, `>`, `<`. Without them the command runs as given. Interactive shells, `rsync`, and exec-style `scp` are always refused. A `run` grant with no `argv` or `allowedArgv` also allows SFTP (`sftp`, `scp`) as the target account.
@@ -140,8 +128,6 @@ SSH targets and shared folders are configured as `resources` of kind `ssh` and `
 - **Asking and jump server:** Agents send a throwaway public key (`sshKey`) and ask for `<target>.run` or `<share>.read` / `<share>.write` (or structured JSON with `argv`, `subpath`, or `exclude`). Names are never listed to agents; an unknown name fails with `400` before reaching the owner. Speaker runs `jump.ts` on `SSH_PORT` only while an `ssh` or `folder` grant is active, with a fresh host key each start. The catalog lists commands and the pinned host key under `ssh`. Sessions are bound to the agent's enrolled address and key, refuse PTY/port/agent forwarding, and end on revoke, expiry, restart, or **End**. Mounting a share with `sshfs` lets an agent work on the files in place, but `grep -r`, `find`, and `git status` are slow because each file operation goes through speaker and back.
 
 ## Browser sites (`browser`) and released secrets (`secret`)
-
-_AI-drafted_
 
 For a website login, use a **browser** resource. Speaker runs Chromium outside Bottle and gives the agent a small set of commands. A **released secret** hands the value itself to the agent.
 
@@ -179,14 +165,10 @@ Reserve `kind: "secret"` for values the agent needs to know, such as a guest Wi-
 
 ## Groups and tiers
 
-_AI-drafted_
-
 - **`groups` in `config.json`:** Each group has a `description` (optional one-line text) and `items` (shorthands or structured JSON grants; groups cannot contain other groups). An agent asks for `group:<name>` and the owner sees every expanded item on one card with individual checkboxes. `GET /_speaker/catalog` lists a group only if the agent may ask for every item in it (so direct agents never see groups containing `site:`, `mcp:`, or `ext:`).
 - **`tiers` in `config.json`:** Maps `<resource>` or `<resource>.<action>` to `routine`, `notable`, or `sensitive` for card styling.
 
 ## Agents
-
-_AI-drafted_
 
 Agents start at `$SPEAKER_URL/` (or `/_speaker/help`), served without a token as `speaker-creds/SKILL.md`. To install it as a skill in a harness (Claude Code shown), download the served copy with this speaker's address filled in: `mkdir -p ~/.claude/skills/speaker-creds && curl -s $SPEAKER_URL/_speaker/help > ~/.claude/skills/speaker-creds/SKILL.md`.
 
@@ -239,8 +221,6 @@ Speaker records each report as `scheduled_run_failed` even with notifications of
 
 ## The owner's side
 
-_AI-drafted_
-
 - **Agents, needs attention (WYSIWYS, "what you see is what you sign", cards):** Each request card names the agent, its source address, `key` + the first 8 characters of its token's fingerprint, the reason, and a duration. The selectable rows show the destination and scope, such as `project: myorg/payments` or **Any project**. When the agent already holds a narrower grant on the same resource, the card leaves wider items unticked by default. Sandbox host registrations appear as cards too. Cards warn when approving would combine private access with web egress. Pending requests wait until the owner decides them. They are held only in memory, so a restart clears them. Cards older than 2 hours are grayed.
 - **Agents, current:** Active grants with **Extend** (one more span of the original length) and **Revoke**, SSH sessions with **End**, approved hosts, and per-agent counts (`requests`, `granted`, `denied`, `refused`, `blocked`; the last two turn red when non-zero; counts reset on restart). Live updates arrive over SSE.
 - **Setup:** Unified **Resources** editor with a preset picker (`speaker/presets.json`), blank kind templates, JSON config editor, secret inputs, and per-kind actions (such as **Connect OAuth**, browser **Open**/**View**/**Close**, and SSH host-key tools), alongside **Groups** and **Owner security**. **Activity** shows recent audit lines.
@@ -277,8 +257,6 @@ Every route except sign-in takes only `Authorization: Bearer <token>`. Finer dec
 
 ## Troubleshooting
 
-_AI-drafted_
-
 `mise run init check` tests Docker, ports, speaker and bottle in one go and names the fix for each failure. The symptoms below are what agents and the owner see. The quoted words are speaker's own messages (`messages.md`).
 
 | Symptom | Cause | Fix |
@@ -297,8 +275,6 @@ _AI-drafted_
 | Speaker will not start: address already in use | `PORT`, `PROXY_PORT` or `SSH_PORT` is held by another program | `mise run init check` names the port; stop that program, or change `.env` and recreate the container |
 
 ## Security model and design
-
-_AI-drafted_
 
 **Principles.** The owner grants everything: no agent, rule or timer creates or lengthens access, except reads of `http` resources the owner marked `readPolicy: "open"`. Agents never hold the owner's keys. Agents ask for the minimum, with a reason; groups make review easier, not access wider. One call should be enough when `Speaker-Reason` and `Speaker-Wait` are provided, and failures say what to do next (`403` scope refusals name `held`, `failed`, `need`, and `hint`). Speaker or the sandbox host enforces limits, not configuration on each target. Only settings, encrypted credentials, the append-only log (which never contains keys or request bodies) and the state below reach disk. Requests, sessions and counts are held in memory. Enrolled agents, sandbox host records (token hashes, in `hosts.json`), host approvals and live non-browser grants are saved in `state.json` and `hosts.json`, so they carry on after a restart and unlock. Agents ask again only for pending requests and sessions.
 
@@ -323,8 +299,6 @@ Speaker saves enrolled agents, revocations, host approvals and active non-browse
 **Limits.** Speaker cannot stop an agent misusing access it was granted, and revocation cannot undo completed operations or reliably cancel a request already forwarded. Speaker checks every value of a repeated query parameter. It forwards the original request body, so an upstream that interprets duplicate JSON keys or letter case differently may read a different value. On `folder` shares, a change by another process between SFTP check and operation could escape the share. An agent with its own upstream credentials or a local vault mount bypasses speaker; remove those routes if speaker must control all access. For these reasons, keep grants short, upstream tokens least-privilege and target accounts limited. Everything is logged, and revoking takes one click.
 
 ## Deploy on Fly.io
-
-_AI-drafted_
 
 To run a personal HTTPS Speaker instance on Fly.io (~$3/mo, instant iPhone PWA push, reachable from Claude Code anywhere):
 

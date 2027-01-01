@@ -2,20 +2,19 @@
 
 _AI-drafted_
 
-bottle runs the Pi coding agent in disposable [microsandbox](https://github.com/superradcompany/microsandbox) micro-VMs with no network card. The owner approves access in speaker, and bottle applies each grant inside the VM. See the [top-level README](../README.md) for the overview and [speaker's security model](../speaker/README.md#security-model-and-design) for how grants work.
+Bottle runs Pi in disposable [microsandbox](https://github.com/superradcompany/microsandbox) VMs. The owner approves access in [Speaker](../speaker/README.md#security-model-and-design). Bottle enforces those grants on the host.
 
 ## Host setup
 
-_AI-drafted_
-
-Needs hardware virtualization, Docker (image builds) and 20 GiB free. Linux: add the account to the `kvm` group and log in again. Run bottle as the account that holds its config and archives.
+For a single computer, follow the [quickstart](../README.md#getting-started). To add a host to an existing Speaker installation, check [network access](../speaker/README.md#docker-deployment) first. The host needs hardware virtualization, Docker for image builds and 20 GiB free. On Linux, add the account to the `kvm` group and log in again. Run these commands as the account that will own the archives.
 
 ```sh
 mise trust && mise install   # once, from the repository root
 mise run init bottle
+mise run init packs         # install the agent templates
 ```
 
-`init` runs once. It checks the host, asks for speaker's URL and the model server (`host:port`, then the model), writes `bottle/config.json` in the install folder (`~/speaker`, or `$SPEAKER_HOME`) from `config.example.json` and prints the next steps. Agent files come from packs: `mise run init packs`. If `config.json` exists, init stops: edit it, or delete it to start over. If speaker is on another machine, run `mise run init speaker` there first. For scripts:
+`init bottle` checks the host, asks for Speaker’s URL and the model server, then writes `bottle/config.json` in the [install folder](../README.md#where-configuration-lives). Edit an existing config directly. For unattended setup, pass the server address and model ID.
 
 ```sh
 mise run init bottle --yes --speaker-url http://192.168.1.10:3000 --model-endpoint 192.168.1.20:8080 --model my-model
@@ -23,7 +22,7 @@ mise run init bottle --yes --speaker-url http://192.168.1.10:3000 --model-endpoi
 
 Setup normally lists models at `/v1/models`. With `--yes`, pass `--model` when the server lists several. To configure a sleeping or offline model server, supply both `--model my-model` and `--context-window 65536` with the model's actual ID and context size. Setup then skips model discovery. Bottle still checks the server when an agent starts. The `--link` flag links `bottle` into `~/.local/bin`.
 
-Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME`. Keep the path short: microsandbox keeps unix sockets under it, so `<BOTTLE_HOME>/microsandbox` or `MSB_HOME` must be at most 50 characters. The folder holds: `state/` (`speaker.token`, this host's login, and running agents' work folders); `output/` (one archive per finished agent); `pi/` (the Pi tree, below); `microsandbox/` (guest image, VM disks; `MSB_HOME` moves these roughly 20 GiB); `bottle.log`. The config is `<install folder>/bottle/config.json` (`BOTTLE_CONFIG` selects another file). The repository holds only code, `catalog.json` and the guest image recipe.
+Bottle stores its host token and active runs in `state/`, archives in `output/`, Pi in `pi/`, VM disks in `microsandbox/` and logs in `bottle.log`. These paths are relative to `~/.bottle` (mode 700) or `$BOTTLE_HOME`. The Unix socket path limits `$BOTTLE_HOME/microsandbox` or its override `MSB_HOME` to 50 characters. Set `BOTTLE_CONFIG` to use another config file.
 
 ### config.json
 
@@ -57,8 +56,6 @@ A plugin is code that adds an ability. The ones here run on the host; the Pi ext
 Each model needs an `id`. The display label defaults to that ID. Optional fields are `label`, a short `alias` unique across plugins, and `contextWindow` in tokens. Pi assumes 128k when the size is unknown. Use `local-model` for an OpenAI-compatible endpoint. Only `local-llama` manages llama.cpp presets. A role such as `local-best` lets agent files keep the same name when the owner changes providers.
 
 ## Build and run
-
-_AI-drafted_
 
 ```sh
 mise run bottle build      # or `pull`: the prebuilt images from GHCR, much faster
@@ -116,8 +113,6 @@ Then `systemctl --user enable --now bottle` and `loginctl enable-linger $USER`; 
 
 ## Templates and grants
 
-_AI-drafted_
-
 Each launch template is an agent file, `<id>.md` in `agentsDir` (`mise run init packs` copies them from the packs). Its YAML frontmatter holds `label`, `limits`, `want`, `duration`, optional `model` (role, id or alias); the id is the filename. The body is the default prompt: `bottle run -t <id>` with no prompt argument uses it. Optional fields for standing agents (agents that run on a schedule), checked at startup: `schedule` (5-field cron), `mode` (`fresh` or `resume`), `compactAt` (tokens), `until` (date). `bottle templates` re-reads the files each time; a bad file stops bottle at startup, naming it. `want` lists items (`site:pypi.org`, `ext:<id>`, `notes.read`, `<share>.read`, `group:<name>`, or structured JSON grants such as `{ "resource": "gitlab", "action": "write", "project": "myorg/app" }` from speaker's config); with `label` and `duration` it becomes the agent's first request, one card. `limits` sets CPU, memory, disk, `maxRuntimeHours` (the deadline), optional `maxModelRequests`, and optional `maxModelTokens`. Calls past either of these two caps get a 429. `workGiB` only checks for free space at launch, so enforce disk quotas on the host filesystem.
 
 | Shipped template | Adds |
@@ -167,15 +162,11 @@ The `pi` target is only the Pi tree: Pi and its extensions in one pnpm project (
 
 ## Models
 
-_AI-drafted_
-
 Any program in the VM can call `http://model.internal` (or the configured `modelHost`). Bottle adds the local server’s API key on the host. For both `local-model` and `local-llama`, guests can use only `/v1/chat/completions`, `/v1/completions`, `/v1/responses`, `/v1/embeddings` and `/v1/models`. The host can still load and unload models and check which slots are busy.
 
 A hosted provider is a speaker `http` resource (presets `openrouter`, `anthropic`, `openai`): add it and enter its key once in speaker's Setup, set the `hosted-models` provider's `service` to its resource id and launch with `-m <id>/<model>`. The agent's first request asks for `<service>.write` (or `{ "resource": "<service>", "action": "write", "model": "<model>" }` when `modelScoped: true` is set on the provider, paired with a `model` scope on the speaker resource). The grant is bottle's, so the agent's access list leaves it out. A prompted agent waits until Speaker confirms that a live grant covers the chosen model, then starts Pi. Pi's key in `models.json` is a dummy; the model door sends the call to `$SPEAKER_URL/<service>/…` with the agent's token, and speaker adds the real key and audits.
 
 ## The VM and its doors
-
-_AI-drafted_
 
 Each agent runs in a microsandbox VM (built on libkrun; Linux needs only `/dev/kvm`). It was the one option found that provides all of the following from one Node library on Linux and macOS: a guest with no network device, routes from vsock (the VM-to-host socket) to unix sockets, terminal exec and resource limits.
 
@@ -187,8 +178,6 @@ The guest can reach the outside only through its "doors": host unix sockets on v
 - **Control channel** for Pi's status reports, and a raw door to speaker's SSH jump server (`ProxyCommand socat - VSOCK-CONNECT:2:<port>`) used by `folder` mounts and `ssh` (`.run`) grants, with a throwaway ed25519 key per agent, root-only in the guest.
 
 ## Archive
-
-_AI-drafted_
 
 The guest runs Pi as root. It mounts read-only shares under `/input`, writable shares under `/space` and the host’s read-only configuration at `/etc/bottle`. Files in `/work` are temporary.
 
@@ -202,8 +191,6 @@ After a successful archive, Bottle removes the temporary work folder. If archivi
 
 ## Security boundary
 
-_AI-drafted_
-
 Trusted: the host, bottle, the sandbox runtime, the image, and every peer that can reach the control API. The API has no login, so restrict access to it with host networking. Not trusted: the guest, model decisions, downloaded code, files, remote tool output.
 
 - bottle enforces expiry, revocation, network access and folder permissions independently of Pi. The egress proxy is a high-value host process; a guest client that ignores the proxy settings gets no network.
@@ -212,8 +199,6 @@ Trusted: the host, bottle, the sandbox runtime, the image, and every peer that c
 - Request and token caps (`maxModelRequests`, `maxModelTokens`) do not bound GPU load or one generation's length past the cap check. Review artifacts before running them; archives may hold private content.
 
 ## Troubleshooting
-
-_AI-drafted_
 
 `mise run check` and `mise run test` cover configuration, network policy, templates, the speaker channel and the secret route against a real speaker proxy; they do not boot a guest. bottle runs on macOS, where folder mounts (FUSE in the guest) are not yet verified. Not verified anywhere: many concurrent VMs, terminal resize.
 

@@ -1,13 +1,10 @@
 # Ideas and design changes
 
-_AI-drafted_
-
-The READMEs describe what runs today. This file collects proposals and open questions. Removed design docs are in git history (tag `pre-docs-cleanup-2026-12-13`).
+The READMEs describe what runs today. The owner has raised [one-off approvals](#one-action-or-a-grant) and [browser sign-in](#browser-sign-in-and-handoff). The proposed designs are still open. Older notes have mixed authorship. [Agent-generated suggestions](#agent-generated-suggestions) are separate from the owner's requests.
 
 ## Access and approvals
 
 - **Delegated subagent grants.** A parent agent creates a narrower child token with no new card (`POST /_speaker/delegate`): the parent's grants cover the child's, which draw on its call budget, refund it on exit, and end with it (`grant:ended` is the cascade point). Finding: inside the parent's VM the child token restricts nothing, since both share a guest, so a real boundary needs a VM per child. It also lets access start without a card, so building it needs the owner's approval.
-- **Fewer re-approvals after restarts.** Keep approved hosts and narrow, recurring sets of grants in the encrypted store. They become valid again only after the owner signs in.
 - **Agent questions on the approval surface.** Mid-run questions from unattended agents in the same `/admin` inbox and Web Push.
 - **One address for every call.** Agents put a speaker session address in front of the service's real URL, with no enrol script, token file or resource names.
 
@@ -21,10 +18,10 @@ Open question for the owner. Should a held request ever offer a broader grant? S
 
 ## Browser sign-in and handoff
 
-[Saved logins](speaker/README.md#save-a-login-and-share-one-session) now use a private browser until the owner selects one grant. Questions for a later iteration follow.
+[Saved logins](speaker/README.md#save-a-login-and-share-one-session) now use a private browser until the owner selects one grant.
 
 - Can a dedicated password manager vault supply the selected login through the same provider? Keep the vault token outside the browser and Bottle.
-- Would private sign-in also help owners who prefer manual entry? Today manual sessions are shared by agents with a site grant.
+- Would private sign-in also help owners who prefer manual entry? Today every agent with a site grant can see a manual session. Once an agent has controlled a page, start a fresh session before entering another password.
 - Could another account holder complete one sign-in through an expiring invitation without access to the admin page?
 
 ## Running agents
@@ -39,6 +36,11 @@ Open question for the owner. Should a held request ever offer a broader grant? S
 - **Full split of the guest image.** uv and Python (1.1 GB), Chromium (0.7 GB), mise tools (0.6 GB) and Pi as separate read-only mounts, leaving about 1.3 GB. Cost: no `uv pip install`, `mise use -g` or `npm -g` without a writable overlay.
 - **A low-security bottle** in containers (optionally gVisor) instead of micro-VMs: lighter, but needs the Docker socket or a root-equivalent helper, shares the kernel, and needs `--network none` plus socket mounts. Not planned.
 
-## A better local model on a 16 GB Mac
+## Agent-generated suggestions
 
-Research only, 2026-12-03; speeds are estimates, never measured there. Qwen4-35B-A3B at 3-4 bit should fit beside one VM because only about 4-5 GB must stay resident: `UD-IQ3_XXS` (`UD-IQ4_XS` for quality) with `--cpu-moe -ot per_layer_token_embd=CPU --lazy-mode on -b 4096 -ub 4096 -np 1 -c 32768`, q8_0 KV cache (q4_0 hurts tool calls), and `contextWindow` set in bottle's config. Needs llama.cpp b12969 or later and about 30 GB of disk. Expect 5-12 tok/s and a slow first prompt; pinning experts on the GPU (`--fit`, a raised wired limit) starves the VM. Fallback: Qwen3.5-9B. The README's tested command uses a smaller quant.
+These are proposals for discussion. None is approved for implementation.
+
+- **Show what changed on a repeat request.** If an agent that previously read one repository asks to write to all repositories, put “Read → write · one repository → all repositories” above the full request. Keep the full scope visible for approval.
+- **Flag access that expires before the next run.** If the morning brief runs at 07:30 and its model grant ends at 07:00, show that on the agent card the night before. Use the existing Extend button. Never renew automatically.
+- **Let the owner test a rule without sending a request.** In Setup, try a sample method and path against a resource. Show which rule matched and whether the agent would need approval. If the decision needs a request body, say which field is missing.
+- **Compare two runs.** Use the file hashes Bottle already records to list added, changed and removed outputs. For a weekly report, the owner could open just the changed files without reading either transcript.
