@@ -30,6 +30,31 @@ Open question for the owner. Should a held request ever offer a broader grant? S
 - **Long private-data jobs** (index notes, classify photos): a sealed, local-model template with a resumable cursor, small batches and idempotent output, since the model server can freeze or sleep mid-job.
 - **Mail and calendar.** Calendar access through a secret iCal URL is the easy part. Mail contains untrusted text and sign-in codes, so it needs a reader agent with no network access.
 
+### Forward an email to Life
+
+The owner forwards selected messages from Gmail to `life@example.com`, optionally adding a note above the quoted message. Life gets no Gmail access and needs no Google OAuth setup. For example, when the owner forwards an appointment change, Life updates the date on the existing reminder.
+
+1. Route that address on a spare domain to a Cloudflare Email Worker. Accept only authenticated mail from the owner's approved addresses. Cloudflare can see incoming mail, so the Worker encrypts each message with the home server's public key before storing it in a private R2 bucket.
+2. The home server polls the bucket, saves each message locally, deletes the remote copy and wakes Life. Keep the private key and Cloudflare credentials on the host. Set an expiry for uncollected messages.
+3. A local reader with no network access extracts the relevant facts. Treat forwarded text and attachments as untrusted data. Life uses its existing Speaker grant to create or update Apple Reminders through Home Assistant. Track message IDs to avoid processing a delivery twice.
+
+Start with incoming mail only. If the intended change is unclear, Life asks through Reminders.
+
+### What Life could do in Reminders
+
+Use Apple Reminders as the owner's task list. Consult Obsidian for background when useful. Try follow-ups and preparation first.
+
+- **Follow up.** The owner forwards a sent email with “Chase this in a week.” Life sets a reminder and updates it if the owner forwards a reply. Life cannot see replies left in Gmail.
+- **Prepare ahead.** If an appointment requires paperwork, Life adds a reminder early enough to gather it. When the appointment moves, Life adjusts the preparation date too.
+- **Track what’s outstanding.** Keep one reminder per delivery, refund or application. Update it with the latest status and the next date worth checking.
+- **Extract document details.** Pull the purchase date, amount, reference number and warranty deadline from a forwarded receipt into the relevant reminder.
+- **Delegate research.** The owner adds “Compare these quotes” above a forwarded message. Life puts the comparison and any missing details in the reminder’s notes.
+- **Review weekly.** Flag stale commitments or likely duplicates only when the owner has a decision to make. Ask before merging or dropping tasks.
+
+### Wake Bottle agents on events
+
+Could new mail, a file arriving, a webhook or a Home Assistant event all start a run through the same Bottle interface? Start with mail. The host maps each source to an agent chosen by the owner. An event can wake that agent but cannot change its instructions or grants. Keep scheduled runs for work that depends on time, such as follow-ups.
+
 ## Deployment
 
 - **Local shares without `sshd`.** Speaker would run `sftp-server` itself, behind the same check on every file operation, and the target list would show what each target can access.
