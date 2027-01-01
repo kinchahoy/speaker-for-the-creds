@@ -24,6 +24,10 @@ depends = ["install:locked"]
 raw = true
 run = "node init.ts"
 
+[tasks.feature-cost]
+description = "Write the current line counts by feature to FEATURE-COST.md"
+run = "LC_ALL=C git grep --no-color -Izc -e '[^[:space:]]' | node tools/feature-cost.mjs"
+
 [tasks.check]
 description = "Typecheck, lint (oxlint), and format-check (oxfmt) both packages and Herdr mod"
 run = "pnpm --recursive exec sh -c 'tsc --noEmit && oxlint && oxfmt --check' && bottle/node_modules/.bin/oxlint -c bottle/.oxlintrc.json herdr/mods/speaker/main.ts && bottle/node_modules/.bin/oxfmt -c bottle/.oxfmtrc.json --check herdr/mods/speaker/main.ts"
