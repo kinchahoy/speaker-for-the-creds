@@ -2,7 +2,7 @@
 
 _AI-drafted_
 
-None of this is built. The READMEs describe what runs today. Removed design docs are in git history (tag `pre-docs-cleanup-2026-12-13`).
+The READMEs describe what runs today. This file collects proposals and open questions. Removed design docs are in git history (tag `pre-docs-cleanup-2026-12-13`).
 
 ## Access and approvals
 
@@ -21,15 +21,11 @@ Open question for the owner. Should a held request ever offer a broader grant? S
 
 ## Browser sign-in and handoff
 
-Today an agent can use a browser site as soon as it is open and granted. Proposed:
+[Saved logins](speaker/README.md#save-a-login-and-share-one-session) now use a private browser until the owner selects one grant. Questions for a later iteration follow.
 
-- A fresh profile starts in **private sign-in**. Only the owner can see or control it. **Share with Brief for 15 minutes** binds the browser to one agent and grant. Start the clock at handoff, subject to the grant's expiry. Refuse commands and discard late results on revoke or expiry, then destroy the profile. For another login, start fresh so the owner never types a password into a page an agent controlled.
-- The owner pastes from their own password manager into the focused field. Speaker checks the page's top-level HTTPS origin against the listed login origins, and refuses the paste after navigation, a focus change or in a cross-origin frame. Pasted values never reach arguments, logs, recordings or the store.
-- For recurring work, try saving the owner's signed-in state once in Speaker's encrypted store. Start each run from a fresh copy and discard changes. Treat the saved state as a credential. If the site expires it or rotates the session, ask the owner to sign in again. Test one site before adding a password manager.
-- A shared password manager could supply one account to a trusted sign-in helper outside Bottle. Only the helper can read the dedicated vault. The agent gets no vault token, extension or autofill commands. The owner handles MFA privately.
-- Browser expiry cuts off control. An agent could still create an API key or invite another user if the site allows it. Prefer a dedicated account with a site-enforced viewer role for reading.
-- Later, a one-time, short-lived invitation so another account holder can sign in from their device, with no access to `/admin`.
-- Verify with a test login: nothing visible before handoff, access lost on pause or revoke, no pasted values in records, paste refused on another origin.
+- Can a dedicated password manager vault supply the selected login through the same provider? Keep the vault token outside the browser and Bottle.
+- Would private sign-in also help owners who prefer manual entry? Today manual sessions are shared by agents with a site grant.
+- Could another account holder complete one sign-in through an expiring invitation without access to the admin page?
 
 ## Running agents
 

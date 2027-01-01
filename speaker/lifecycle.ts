@@ -37,12 +37,11 @@ export const sessionTable: Table<SessionState, 'begin' | 'close'> = {
   closed: {},
 }
 
-// One logged-in browser site: off, opening (the broker calls are in flight; agents cannot use it yet), or live (a
-// Chromium session the owner opened) until the owner closes it, its lifetime runs out, its setup changes, or speaker
-// stops. An opening site cannot be closed or opened again.
-export type BrowserState = 'off' | 'opening' | 'live'
-export const browserTable: Table<BrowserState, 'open' | 'ready' | 'close'> = {
+// Saved logins stay private until the owner verifies the account and selects a grant.
+export type BrowserState = 'off' | 'opening' | 'private' | 'live'
+export const browserTable: Table<BrowserState, 'open' | 'verify' | 'ready' | 'close'> = {
   off: { open: 'opening' },
-  opening: { ready: 'live' },
+  opening: { verify: 'private', ready: 'live' },
+  private: { ready: 'live', close: 'off' },
   live: { close: 'off' },
 }

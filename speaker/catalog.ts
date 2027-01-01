@@ -71,7 +71,9 @@ export function catalogView(core: Core, c: Context, agent: Agent, outcome: (requ
         ...(cfg?.mcp ? { mcp: true } : {}),
         ...(cfg?.baseUrl ? { hasBaseUrl: true } : {}),
         ...(proxyHosts?.length ? { hosts: proxyHosts, env: cfg?.env } : {}),
-        ...(compiled.kind === 'browser' ? { open: core.browser.live(compiled.id) } : {}),
+        ...(compiled.kind === 'browser'
+          ? { open: heldGrants.some((g) => core.browser.access(compiled.id, g.id)) }
+          : {}),
         ...(howToUse && Object.keys(howToUse).length ? { howToUse } : {}),
       },
     ]
@@ -133,36 +135,28 @@ export function catalogView(core: Core, c: Context, agent: Agent, outcome: (requ
   }
 }
 
-/**
- * The catalog as a few plain lines, grouped by kind of access: what `enroll.sh` prints, so even a small model sees at
- * once what it may ask for here and how. `GET /_speaker/catalog?format=text`.
- */
+/** Enrollment uses the same filtered resources and permissions as the agent's JSON catalog. */
 export function offerText(view: ReturnType<typeof catalogView>, base: string) {
-  const apis: { id: string; about: string; held: boolean }[] = []
-  const mcps: { id: string; about: string; held: boolean }[] = []
-  const tokens: { id: string; env: string; hosts: string[]; held: boolean }[] = []
-  const plain: { id: string; about: string; held: boolean }[] = []
-  const browsers: { id: string; open: boolean; held: boolean }[] = []
-  for (const r of view.resources) {
-    const held = r.held.length > 0
-    const about = r.about ?? ''
-    if (r.kind === 'http') {
-      if (r.mcp) mcps.push({ id: r.id, about, held })
-      else if (r.hasBaseUrl) apis.push({ id: r.id, about, held })
-      if (r.hosts?.length) tokens.push({ id: r.id, env: r.env ?? '', hosts: r.hosts, held })
-    } else if (r.kind === 'secret') {
-      plain.push({ id: r.id, about, held })
-    } else if (r.kind === 'browser') {
-      browsers.push({ id: r.id, open: Boolean(r.open), held })
-    }
-  }
+  const resources = view.resources
+    .filter((r) => r.kind === 'browser' || r.kind === 'secret' || r.kind === 'http')
+    .map((r) => {
+      const available = r.actions.filter((action) => r.admissions[action] === 'ask' || r.admissions[action] === 'open')
+      const ask = available.find((action) => r.admissions[action] === 'ask')
+      const scoped = Object.fromEntries(
+        Object.entries(r.params).flatMap(([key, p]) => (p.example === undefined ? [] : [[key, p.example]])),
+      )
+      return {
+        ...r,
+        held: r.held.map((g) => g.key).join(', '),
+        actions: available.map((action) => ({ name: `${r.id}.${action}`, open: r.admissions[action] === 'open' })),
+        example:
+          ask && Object.keys(scoped).length ? JSON.stringify({ resource: r.id, action: ask, ...scoped }) : undefined,
+      }
+    })
   return say('offer', {
     base,
-    apis,
-    mcps,
-    tokens,
-    plain,
-    browsers,
+    resources,
+    sandboxed: view.agent.kind === 'sandboxed',
     groups: Object.entries(view.groups).map(([name, g]) => ({ name, description: g.description ?? '' })),
   })
 }

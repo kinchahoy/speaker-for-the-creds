@@ -137,11 +137,11 @@ Browser sites are not set up on this speaker
 {% when "browser_not_set_up_tell" -%}
 Set up the browser broker (see speaker/README.md, "Browser sites")
 {% when "browser_closed" -%}
-The owner has not opened {{ site }}
+The owner has not shared an open {{ site }} session with this agent
 {% when "browser_closed_next" -%}
 Wait, or tell the owner
 {% when "browser_closed_tell" -%}
-Open {{ site }} first at {{ base }}/admin/setup#setup-resources
+Open {{ site }} at {{ base }}/admin/setup#setup-resources and share it after private sign-in if prompted
 {% when "browser_failed_next" -%}
 Take a new snapshot and retry
 {% when "browser_ok" -%}
@@ -276,48 +276,24 @@ max={{ max }} calls reached
 POST {{ base }}/_speaker/browser/{{ site }} {"args":["snapshot","-i"]}
 {% when "offer" -%}
 {% # The catalog as plain lines (?format=text, printed by enroll.sh). -%}
-{% if apis.size > 0 -%}
-APIs: ask for <name>.read (or .write to change things) via POST {{ base }}/_speaker/requests, or call {{ base }}/<name>/<path> with Speaker-Reason: <one sentence> and Speaker-Wait: 60.
-{% for x in apis -%}
-- {{ x.id }}{% if x.about %}: {{ x.about }}{% endif %}{% if x.held %} (you hold it){% endif %}
-{% endfor -%}
-
+POST {{ base }}/_speaker/requests with {"want":["<item>"],"reason":"<task>"}. Choose the narrowest item that covers the task. Open actions need no request.
+{% for r in resources -%}
+- {% for action in r.actions %}{{ action.name }}{% if action.open %} (open){% endif %}{% unless forloop.last %} or {% endunless %}{% else %}{{ r.id }}{% endfor %}{% if r.about %} — {{ r.about }}{% endif %}{% if r.held %} (held: {{ r.held }}){% endif %}
+{% if r.example %}  Scoped item example: {{ r.example }}
 {% endif -%}
-{% if mcps.size > 0 -%}
-MCP servers: ask for <name>.read (or .write) via POST {{ base }}/_speaker/requests with {"want":["<name>.read"],"reason":"..."}, then point your MCP client at {{ base }}/<name> with your Authorization header.
-{% for x in mcps -%}
-- {{ x.id }}{% if x.about %}: {{ x.about }}{% endif %}{% if x.held %} (you hold it){% endif %}
-{% endfor -%}
-
+{% if r.mcp %}  Point the MCP client at {{ base }}/{{ r.id }} with the Authorization header.
+{% elsif r.hasBaseUrl %}  {{ base }}/{{ r.id }}/<path> (inline requests use Speaker-Reason and Speaker-Wait).
+{% elsif r.kind == "browser" %}  Signed-in browser{% unless r.open %} (waiting for the owner to share){% endunless %}.{% if r.howToUse.use %} {{ r.howToUse.use }}{% endif %}
+{% elsif r.kind == "secret" %}  Released secret. Never log it or save it to disk.{% if r.howToUse.url %} GET {{ r.howToUse.url }}{% endif %}
 {% endif -%}
-{% if tokens.size > 0 -%}
-CLI tokens (HTTPS_PROXY): ask for <name>.read (or .write) via POST {{ base }}/_speaker/requests; run with ~/.local/state/speaker/with-proxy <ENV>=<placeholder> <cmd>.
-{% for x in tokens -%}
-- {{ x.id }}{% if x.env %} ({{ x.env }}){% endif %}, for {{ x.hosts | join: ", " }}{% if x.held %} (you hold it){% endif %}
-{% endfor -%}
-
+{% if r.hosts %}  CLI for {{ r.hosts | join: ", " }} via ~/.local/state/speaker/with-proxy {{ r.env }}=<placeholder> <cmd>. Get the placeholder from the catalog after approval.
 {% endif -%}
-{% if plain.size > 0 -%}
-Plain secrets (read once granted): ask for <name>.read via POST {{ base }}/_speaker/requests with {"want":["<name>.read"],"reason":"..."}.
-{% for x in plain -%}
-- {{ x.id }}{% if x.about %}: {{ x.about }}{% endif %}{% if x.held %} (you hold it){% endif %}
 {% endfor -%}
-
-{% endif -%}
-{% if browsers.size > 0 -%}
-Signed-in websites: ask for <site>.use via POST {{ base }}/_speaker/requests with {"want":["<site>.use"],"reason":"..."}.
-{% for x in browsers -%}
-- {{ x.id }}{% unless x.open %} (not open now){% endunless %}{% if x.held %} (you hold it){% endif %}
-{% endfor -%}
-
-{% endif -%}
-{% if groups.size > 0 -%}
-Groups (several items on one card): ask for group:<name> via POST {{ base }}/_speaker/requests with {"want":["group:<name>"],"reason":"..."}.
 {% for x in groups -%}
-- {{ x.name }}{% if x.description %}: {{ x.description }}{% endif %}
+- group:{{ x.name }} (one approval card){% if x.description %} — {{ x.description }}{% endif %}
 {% endfor -%}
-
-{% endif -%}
 Unlisted: <target>.run (ssh) and <share>.read/.write (folder) — ask via POST {{ base }}/_speaker/requests with the exact name your task gives.
+{% if sandboxed -%}
 Sandbox only: ask to become a scheduled agent with {"resource":"schedule","action":"run","cron":["0","*/3","*","*","*"],"mode":"fresh","compactAt":"60000"} (cron is five fields; mode is fresh or resume; compactAt is optional tokens). The owner approves it for a time. Each run starts with the owner's original launch prompt, not text you write.
+{% endif -%}
 {% endcase -%}

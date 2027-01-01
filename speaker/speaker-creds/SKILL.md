@@ -45,13 +45,15 @@ curl -s -H @"$H" -H 'Speaker-Agent: <task-id>' \
 
 ## 3. Resource reference
 
+Fetch `GET /_speaker/catalog?format=text` for available actions and scoped examples on this installation. The JSON catalog includes usage details for held grants.
+
 | Need | Grant | Usage |
 | --- | --- | --- |
 | HTTP API / LLM SDK | `<id>.read` / `.write` | `$SPEAKER_URL/<id>/<path>` (`GET /_speaker/help/<id>` for notes) |
 | Remote MCP | `<id>.read` / `.write` | Point MCP client at `$SPEAKER_URL/<id>` with `Authorization` |
 | CLI token (`HTTPS_PROXY`) | `<id>.read` / `.write` | Read `spk_...` from catalog, run `with-proxy <ENV>=<placeholder> <cmd>` |
 | Plain secret | `<id>.read` | `GET $SPEAKER_URL/_speaker/secrets/<id>` (never log or write to disk) |
-| Signed-in browser | `<id>.use` | `POST $SPEAKER_URL/_speaker/browser/<id>` with `{"args":["snapshot","-i"]}` → `click`, `fill`, `type`, `press`, `scroll`, `wait`, `open`, `get`, `screenshot` |
+| Signed-in browser (wait for the owner to share a saved login) | `<id>.use` | `POST $SPEAKER_URL/_speaker/browser/<id>` with `{"args":["snapshot","-i"]}` → `click`, `fill`, `type`, `press`, `scroll`, `wait`, `open`, `get`, `screenshot` |
 | SSH / folder | `<target>.run`, `<share>.read`/`.write` | Pass `"sshKey":"<ed25519-pub>"` in request; use exact commands from catalog (`ssh`/`folder` names are unlisted) |
 | Bundle | `group:<name>` | Grants all items in the group on one card |
 

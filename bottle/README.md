@@ -21,7 +21,7 @@ mise run init bottle
 mise run init bottle --yes --speaker-url http://192.168.1.10:3000 --model-endpoint 192.168.1.20:8080 --model my-model
 ```
 
-`--model` is needed under `--yes` when the server lists several; `--link` links `bottle` into `~/.local/bin`.
+Setup normally lists models at `/v1/models`. With `--yes`, pass `--model` when the server lists several. To configure a sleeping or offline model server, supply both `--model my-model` and `--context-window 65536` with the model's actual ID and context size. Setup then skips model discovery. Bottle still checks the server when an agent starts. The `--link` flag links `bottle` into `~/.local/bin`.
 
 Everything bottle keeps is in `~/.bottle` (mode 700), or `$BOTTLE_HOME`. Keep the path short: microsandbox keeps unix sockets under it, so `<BOTTLE_HOME>/microsandbox` or `MSB_HOME` must be at most 50 characters. The folder holds: `state/` (`speaker.token`, this host's login, and running agents' work folders); `output/` (one archive per finished agent); `pi/` (the Pi tree, below); `microsandbox/` (guest image, VM disks; `MSB_HOME` moves these roughly 20 GiB); `bottle.log`. The config is `<install folder>/bottle/config.json` (`BOTTLE_CONFIG` selects another file). The repository holds only code, `catalog.json` and the guest image recipe.
 
@@ -54,7 +54,7 @@ A plugin is code that adds an ability. The ones here run on the host; the Pi ext
 | `transcript-export` | `{}` | Pi's HTML transcript in the archive's `_control`. |
 | `herdr` | `{}` | A detached agent opens as a tab in the Herdr app (see Build and run). Needs `hc` on `PATH`. |
 
-A model entry has `id`, `label`, an optional `alias` (lowercase letters, digits, dashes, unique across plugins) and an optional `contextWindow` when the real window differs from Pi's 128k default.
+Each model needs an `id`. The display label defaults to that ID. Optional fields are `label`, a short `alias` unique across plugins, and `contextWindow` in tokens. Pi assumes 128k when the size is unknown. Use `local-model` for an OpenAI-compatible endpoint. Only `local-llama` manages llama.cpp presets. A role such as `local-best` lets agent files keep the same name when the owner changes providers.
 
 ## Build and run
 

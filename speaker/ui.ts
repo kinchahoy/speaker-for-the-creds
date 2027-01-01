@@ -326,7 +326,7 @@ dialog#confirm-dialog footer{display:flex;justify-content:flex-end;gap:8px}
 /* Browser live view */
 .browser-view{padding:18px 0}
 .browser-view h1{font-size:20px;margin:0 0 6px}
-.browser-view canvas{display:block;width:100%;aspect-ratio:16/9;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);margin-top:12px}
+.browser-view canvas{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);margin-top:12px}
 
 @media(max-width:960px){
  .row>div,.group summary>div{display:flex;flex-wrap:wrap;gap:1px 8px;align-items:baseline}
@@ -410,10 +410,50 @@ export const icons: Record<string, [icon: string, hue: number, label?: string]> 
 const glyph = (kind: string, cls = 'ic', title?: string) =>
   html`<svg class="${cls}" ${raw(title ? `role="img" aria-label="${String(html`${title}`)}"` : 'aria-hidden="true"')}>${title ? html`<title>${title}</title>` : ''}<use href="/admin/assets/icons.svg#i-${icons[kind] ? kind : 'service'}"></use></svg>`
 
-const themeHeadScript = `try{const t=localStorage.getItem('speaker-theme');if(t==='light'||t==='dark'){document.documentElement.style.colorScheme=t;document.documentElement.dataset.theme=t}}catch{}`
-const modeButton = `<button class="mode" type="button" onclick="(function(b){var r=document.documentElement,c=localStorage.getItem('speaker-theme'),n={light:'dark',dark:'auto'}[c]||'light';n=='auto'?(localStorage.removeItem('speaker-theme'),r.style.colorScheme='',delete r.dataset.theme):(localStorage.setItem('speaker-theme',n),r.style.colorScheme=r.dataset.theme=n);b.title='Colour mode: '+n})(this)" title="Colour mode: click to cycle auto, light, dark" aria-label="Colour mode: cycle auto, light, dark"></button>`
+const modeButton = html`<button class="mode" type="button" title="Cycle system, light and dark" aria-label="Cycle system, light and dark"></button>`
+const themeHeadScript = `const root = document.documentElement
+const setTheme = theme => {
+  root.style.colorScheme = theme
+  if (theme) root.dataset.theme = theme
+  else delete root.dataset.theme
+}
+try { const s=localStorage.getItem('speaker-theme'); if (s==='light'||s==='dark') setTheme(s) } catch {}
+document.addEventListener('click', async e => {
+  const toggle = e.target.closest('#theme,.front .mode')
+  if (toggle) {
+    const next = toggle.dataset.nextTheme ?? ({light:'dark',dark:''}[root.dataset.theme] ?? 'light')
+    setTheme(next)
+    try { if(next) localStorage.setItem('speaker-theme', next); else localStorage.removeItem('speaker-theme') } catch {}
+    if (toggle.id==='theme') syncTheme()
+    else toggle.title = 'Colour mode: ' + (next || 'system')
+  }
+  const copy = e.target.closest('[data-copy]')
+  if (!copy || copy.disabled) return
+  copy.closest('.keyline')?.querySelector('input')?.select()
+  const label = copy.textContent
+  copy.disabled = true
+  try { await navigator.clipboard.writeText(copy.dataset.copy); copy.textContent = 'Copied' }
+  catch { copy.textContent = 'Copy failed' }
+  setTimeout(() => { copy.textContent = label; copy.disabled = false }, 1600)
+})`
 
-const pageScript = `const units = [['d', 86400], ['h', 3600], ['m', 60]]
+const localTimes = `const units = [['d', 86400], ['h', 3600], ['m', 60]]
+const localTimes = () => {
+  document.querySelectorAll('time[data-local]').forEach((t) => {
+    const at = new Date(t.dateTime)
+    const full = at.toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' })
+    const secs = Math.round((at - Date.now()) / 1000)
+    const [unit, size] = units.find(([, size]) => Math.abs(secs) >= size) ?? []
+    const clock = at.toLocaleTimeString([], { hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    const day = at.toDateString() === new Date().toDateString() ? '' : at.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' '
+    t.textContent = 'rel' in t.dataset
+      ? (unit ? Math.trunc(Math.abs(secs) / size) + unit + (secs < 0 ? ' ago' : '') : secs < 0 ? 'just now' : '<1m')
+      : 'short' in t.dataset ? day + clock : full
+    if ('rel' in t.dataset || 'short' in t.dataset) t.title = (t.dataset.rel ?? '') + full
+  })
+}`
+
+const pageScript = `${localTimes}
 Idiomorph.defaults.callbacks.beforeAttributeUpdated = (name) => name !== 'open'
 Idiomorph.defaults.callbacks.beforeNodeMorphed = (old, next) =>
   !old.hasAttribute?.('data-card-version') || old.dataset.cardVersion !== next.getAttribute?.('data-card-version')
@@ -422,9 +462,7 @@ const systemDark = matchMedia('(prefers-color-scheme: dark)')
 const syncTheme = () => {
   const btn = document.getElementById('theme')
   if (!btn) return
-  let saved = null
-  try { saved = localStorage.getItem('speaker-theme') } catch {}
-  const dark = (saved === 'light' || saved === 'dark' ? saved : systemDark.matches ? 'dark' : 'light') === 'dark'
+  const dark = root.dataset.theme ? root.dataset.theme === 'dark' : systemDark.matches
   const sun = document.getElementById('sun'), moon = document.getElementById('moon')
   if (sun) sun.style.display = dark ? '' : 'none'
   if (moon) moon.style.display = dark ? 'none' : ''
@@ -495,18 +533,7 @@ const syncCard = (form) => {
 }
 
 const tick = () => {
-  document.querySelectorAll('time[data-local]').forEach((t) => {
-    const at = new Date(t.dateTime)
-    const full = at.toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' })
-    const secs = Math.round((at - Date.now()) / 1000)
-    const [unit, size] = units.find(([, size]) => Math.abs(secs) >= size) ?? []
-    const clock = at.toLocaleTimeString([], { hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    const day = at.toDateString() === new Date().toDateString() ? '' : at.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' '
-    t.textContent = 'rel' in t.dataset
-      ? (unit ? Math.trunc(Math.abs(secs) / size) + unit + (secs < 0 ? ' ago' : '') : secs < 0 ? 'just now' : '<1m')
-      : 'short' in t.dataset ? day + clock : full
-    if ('rel' in t.dataset || 'short' in t.dataset) t.title = (t.dataset.rel ?? '') + full
-  })
+  localTimes()
   document.querySelectorAll('#queue form').forEach(syncCard)
   const pending = document.getElementById('agents')?.dataset.pending
   const badge = document.getElementById('nav-count')
@@ -533,25 +560,11 @@ document.addEventListener('change', (e) => {
   if (e.target.matches('[name=account]')) syncHeaderField()
 })
 document.addEventListener('click', (e) => {
-  const themeBtn = e.target.closest('#theme')
-  if (themeBtn) {
-    const next = themeBtn.dataset.nextTheme || 'dark'
-    try { localStorage.setItem('speaker-theme', next) } catch {}
-    document.documentElement.style.colorScheme = next
-    syncTheme()
-    return
-  }
   const tab = e.target.closest('[data-setup-tab]')
   if (tab) {
     history.replaceState(null, '', '#' + tab.dataset.setupTab)
     syncSetupTabs()
     return
-  }
-  if (e.target.matches('[data-copy]')) {
-    const b = e.target
-    b.closest('.keyline').querySelector('input').select()
-    const done = () => { const was = b.textContent; b.textContent = 'Copied'; setTimeout(() => { b.textContent = was }, 1500) }
-    if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.copy).then(done, () => {})
   }
   const dlg = document.getElementById('confirm-dialog')
   if (!dlg) return
@@ -719,15 +732,7 @@ function guideControls() {
     const button = document.createElement('button')
     button.textContent = label
     button.setAttribute('aria-live', 'polite')
-    button.onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(text)
-        button.textContent = 'Copied'
-      } catch {
-        button.textContent = 'Copy failed'
-      }
-      setTimeout(() => (button.textContent = label), 1800)
-    }
+    button.dataset.copy = text
     parent.prepend(button)
   }
   copy(
@@ -761,7 +766,7 @@ export const frontPage = (help: string, inClay: boolean) => {
     /^\*No POSIX shell\?\* (.+)$/m,
     '<details><summary>Enroll without a POSIX shell</summary>\n\n$1\n\n</details>',
   )
-  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style><script>${raw(themeHeadScript)}</script></head><body><main class="front"><header><div class="auth-brand"><span class="logo" aria-hidden="true">${raw(frontIcon)}</span><span>Speaker for the <em>creds</em></span></div><div class="front-nav">${raw(modeButton)}<a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener" aria-label="Source on GitHub" title="Source on GitHub" class="gh"><svg viewBox="0 0 16 16" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg></a><a href="/admin" class="btn primary">Sign in →</a></div></header>${inClay ? clayScene : pixelScene}${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}</section>` : ''}<section class="agent-guide"><details><summary>Agent instructions</summary><article class="doc"><a href="/_speaker/help">View Markdown</a>${raw(marked.parse(agentMd, { async: false }))}</article></details><template>${help}</template></section><script>(${raw(guideControls.toString())})()</script></main></body></html>`
+  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Speaker for the creds</title><style>${raw(css)}</style><script>${raw(themeHeadScript)}</script></head><body><main class="front"><header><div class="auth-brand"><span class="logo" aria-hidden="true">${raw(frontIcon)}</span><span>Speaker for the <em>creds</em></span></div><div class="front-nav">${modeButton}<a href="https://github.com/kinchahoy/speaker-for-the-creds" rel="noopener" aria-label="Source on GitHub" title="Source on GitHub" class="gh"><svg viewBox="0 0 16 16" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg></a><a href="/admin" class="btn primary">Sign in →</a></div></header>${inClay ? clayScene : pixelScene}${introMd ? html`<section class="front-intro">${raw(marked.parse(introMd, { async: false }))}</section>` : ''}<section class="agent-guide"><details><summary>Agent instructions</summary><article class="doc"><a href="/_speaker/help">View Markdown</a>${raw(marked.parse(agentMd, { async: false }))}</article></details><template>${help}</template></section><script>(${raw(guideControls.toString())})()</script></main></body></html>`
 }
 
 export const signInPage = (
@@ -1268,7 +1273,7 @@ export function setup({
 
     const ops = html`${actions.map(actionEl)}${kind === 'browser' ? browserActions(id, until) : ''}${target ? postBtn('/admin/ssh/targets/check', hidden('alias', id), 'Re-check') : ''}<a class="btn" href="/admin/log?resource=${encodeURIComponent(id)}">Activity</a>${deleteBtn}`
 
-    return html`<details class="card${newKind ? ' new-kind' : ''}"><summary class="summary"><span class="type">${glyph(kind, 'kind')}${setupKindName[kind] ?? kind}</span><span class="desc"><span><b>${displayTitle}</b>${showRid ? html`<code class="rid">${id}</code>` : ''}</span><small>${dest}</small></span>${statusEl}</summary><div class="card-body">${target ? html`${keyLine(target.line)}<p class="hint"><small>Host key <code>${target.fingerprint}</code></small></p>` : ''}<div class="actions">${ops}</div><form method="post" action="/admin/resources/save">${hidden('id', id)}<label>JSON config<textarea name="config" rows="8">${JSON.stringify(rawCfg, null, 2)}</textarea></label>${secretKeys.map((k) => secretField(k, sec[k] ? '· leave blank to keep current' : '· not set'))}<p class="hint"><small>If this change widens or removes access that an agent already holds, saving ends that grant.</small></p><div class="actions"><button class="primary">Save</button></div></form></div></details>`
+    return html`<details class="card${newKind ? ' new-kind' : ''}"><summary class="summary"><span class="type">${glyph(kind, 'kind')}${setupKindName[kind] ?? kind}</span><span class="desc"><span><b>${displayTitle}</b>${showRid ? html`<code class="rid">${id}</code>` : ''}</span><small>${dest}</small></span>${statusEl}</summary><div class="card-body">${target ? html`${keyLine(target.line)}<p class="hint"><small>Host key <code>${target.fingerprint}</code></small></p>` : ''}<div class="actions">${ops}</div><form method="post" action="/admin/resources/save">${hidden('id', id)}<label>JSON config<textarea name="config" rows="8">${JSON.stringify(rawCfg, null, 2)}</textarea></label>${secretKeys.map((k) => secretField(k, sec[k] ? '· leave blank to keep current' : '· not set'))}${kind === 'browser' ? html`<p class="hint">Save both fields for private sign-in at the HTTPS start URL. Leave both empty on a new site to sign in manually.</p>` : ''}<p class="hint"><small>If this change widens or removes access that an agent already holds, saving ends that grant.</small></p><div class="actions"><button class="primary">Save</button></div></form></div></details>`
   })
 
   const secretRules = Object.fromEntries(
@@ -1465,10 +1470,16 @@ export function log(
 const viewScript = `const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d'), status = document.querySelector('#status')
 const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + location.pathname + '/ws')
 ws.binaryType = 'blob'
-ws.onmessage = async (e) => { ctx.drawImage(await createImageBitmap(e.data), 0, 0, canvas.width, canvas.height); status.textContent = 'Live' }
+ws.onmessage = async (e) => {
+  const frame = await createImageBitmap(e.data)
+  if (canvas.width !== frame.width || canvas.height !== frame.height) { canvas.width = frame.width; canvas.height = frame.height }
+  ctx.drawImage(frame, 0, 0)
+  frame.close()
+  status.textContent = 'Live'
+}
 ws.onclose = () => { status.textContent = 'Closed: reopen it from Setup' }
 const send = (message) => ws.readyState === 1 && ws.send(JSON.stringify(message))
-const at = (e) => { const r = canvas.getBoundingClientRect(); return { x: Math.round((e.clientX - r.left) * 1280 / r.width), y: Math.round((e.clientY - r.top) * 720 / r.height) } }
+const at = (e) => { const r = canvas.getBoundingClientRect(); return { x: Math.round((e.clientX - r.left) * canvas.width / r.width), y: Math.round((e.clientY - r.top) * canvas.height / r.height) } }
 const mouse = (eventType, e, more = {}) => send({ type: 'input_mouse', eventType, ...at(e), button: 'left', clickCount: 1, ...more })
 canvas.onmousedown = (e) => { canvas.focus(); mouse('mousePressed', e) }
 canvas.onmouseup = (e) => mouse('mouseReleased', e)
@@ -1485,7 +1496,26 @@ canvas.onkeydown = (e) => {
 }
 // A pasted password (from a password manager) is typed in, one character at a time.
 document.onpaste = (e) => { for (const c of e.clipboardData.getData('text')) char(c) }
-document.querySelectorAll('time[data-local]').forEach((t) => { t.textContent = new Date(t.dateTime).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) })`
+${localTimes}
+localTimes()`
 
-export const browserPage = (nonce: string | undefined, site: string, until: number) =>
-  html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${site} · Speaker for the creds</title><style>${raw(css)}</style><script nonce="${nonce ?? ''}">${raw(themeHeadScript)}</script></head><body><main class="browser-view"><h1>${site} <small id="status">Connecting</small></h1><p>Sign in below. Agents you approve for <code>${site}.use</code> can use this session until ${local(until)}. <a href="/admin/setup#setup-resources">Back to Setup</a></p><canvas width="1280" height="720" tabindex="0" aria-label="Live view of ${site}"></canvas><script nonce="${nonce ?? ''}">${raw(viewScript)}</script></main></body></html>`
+export const browserPage = (
+  nonce: string | undefined,
+  site: string,
+  session: { id: string; state: string; until: number; grant?: string },
+  grants: View['grants'],
+) => {
+  const actions =
+    session.state === 'private'
+      ? html`<p><b>Private sign-in</b> · Finish any verification below. Check the account and wait until the login form is gone before sharing.</p>
+      ${
+        grants.length
+          ? html`<form class="actions" method="post" action="/admin/browser/${site}/share">${hidden('session', session.id)}
+        ${grants.map((g) => html`<button class="primary" name="grant" value="${g.id}">Share with ${g.label} · ${g.subject.slice(0, 8)}${g.expiresAt ? html` until ${local(Math.min(session.until, Date.parse(g.expiresAt)))}` : ''}</button>`)}</form>`
+          : html`<p><a href="/admin" target="_blank" rel="noopener">Approve a request</a> and reload this page to choose the agent.</p>`
+      }`
+      : session.grant
+        ? html`<p>Shared with ${grants.find((g) => g.id === session.grant)?.label ?? 'an agent'}. Close this session before signing in again.</p>`
+        : html`<p>All agents approved for <code>${site}.use</code> can see and control this browser. Sign in before approving access.</p>`
+  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${site} · Speaker for the creds</title><style>${raw(css)}</style><script nonce="${nonce ?? ''}">${raw(themeHeadScript)}</script></head><body><main class="browser-view"><h1>${site} <small id="status">Connecting</small></h1>${actions}<p>Session ends by ${local(session.until)}. <a href="/admin/setup#setup-resources">Back to Setup</a></p><canvas width="1280" height="720" tabindex="0" aria-label="Live view of ${site}"></canvas><script nonce="${nonce ?? ''}">${raw(viewScript)}</script></main></body></html>`
+}

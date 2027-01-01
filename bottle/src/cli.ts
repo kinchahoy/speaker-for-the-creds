@@ -10,7 +10,7 @@ import { z } from "zod";
 import { attach } from "./sandbox.ts";
 import { bottlePid, type ControlApi } from "./server.ts";
 import { registerHost } from "./speaker.ts";
-import { bottleHome, configPathFromEnv, controlOrigin, findModel, loadConfig, modelSwitcher, plugins, availableModels, type Config } from "./config.ts";
+import { bottleHome, configPathFromEnv, controlOrigin, findModel, loadConfig, modelSwitcher, plugins, type Config } from "./config.ts";
 import { givenAtLaunch, loadAgentFiles } from "./grants.ts";
 import { loadCatalog } from "./pi.ts";
 import { local, scheduleInfo } from "./standing.ts";
@@ -342,15 +342,14 @@ program
       extensions: givenAtLaunch(template, extensions).map((id) => `ext:${id}`),
       want: template.want,
     }));
-    const models = await Promise.all(
-      availableModels(config).map(async ({ id, alias, label, source }) => ({
-        id,
-        ...(alias && { alias }),
-        label,
-        local: Boolean(source.up),
-        up: (await source.up?.()) ?? true,
-      })),
-    );
+    const models = (
+      await Promise.all(
+        plugins(config).sources.map(async (source) => {
+          const up = (await source.up?.()) ?? true;
+          return source.models.map(({ id, alias, label }) => ({ id, alias, label, local: Boolean(source.up), up }));
+        }),
+      )
+    ).flat();
     if (json) return void console.log(JSON.stringify({ templates, models, roles: config.roles }));
     table([
       ["TEMPLATE", "DEFAULT MODEL", "NEXT", "DESCRIPTION"],

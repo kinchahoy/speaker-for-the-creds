@@ -1,7 +1,18 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { z } from "zod";
 import { StatusError } from "../grants.ts";
 import { definePlugin, type LocalModelStatus, type ModelSwitchState } from "../plugin.ts";
 import { createLocalUpstream, localModelSchema } from "./local-model.ts";
+
+const Props = z.object({ default_generation_settings: z.object({ n_ctx: z.number().int().positive() }) });
+// llama.cpp reports the context it actually serves; other servers may not. Asking a router loads the model, which takes a while.
+export const llamaContextWindow = (endpoint: string, model: string, apiKey: string | undefined) =>
+  fetch(`http://${endpoint}/props?model=${encodeURIComponent(model)}`, {
+    headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
+    signal: AbortSignal.timeout(180_000),
+  })
+    .then(async (response) => Props.parse(await response.json()).default_generation_settings.n_ctx)
+    .catch(() => undefined);
 
 type LlamaModelRow = {
   id?: string;

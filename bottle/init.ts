@@ -8,10 +8,19 @@ import * as p from "@clack/prompts";
 import { z } from "zod";
 import { bottleHome, configPathFromEnv, installHome, microsandboxHome, validateConfig } from "./src/config.ts";
 // After config.ts: local-model.ts imports config.ts, which registers local-model.ts.
+import { llamaContextWindow } from "./src/plugins/local-llama.ts";
 import { localModelProblem } from "./src/plugins/local-model.ts";
 import { answered, ask, fail, ok } from "../speaker/init.ts";
 
-export type BottleFlags = { yes?: boolean; speakerUrl?: string; modelEndpoint?: string; modelApiKey?: string; model?: string; link?: boolean };
+export type BottleFlags = {
+  yes?: boolean;
+  speakerUrl?: string;
+  modelEndpoint?: string;
+  modelApiKey?: string;
+  model?: string;
+  contextWindow?: string;
+  link?: boolean;
+};
 
 const here = import.meta.dirname;
 const MIN_FREE_GIB = 20;
@@ -57,7 +66,6 @@ const speakerUrlProblem = (value: string) => {
 };
 
 const Models = z.object({ data: z.array(z.object({ id: z.string() })) });
-const Props = z.object({ default_generation_settings: z.object({ n_ctx: z.number().int().positive() }) });
 
 async function askText(
   given: string | undefined,
@@ -104,15 +112,6 @@ async function pickModel(endpoint: string, wanted: string | undefined, yes: bool
     ),
   );
 }
-
-// llama.cpp reports the context it actually serves; other servers may not. Asking a router loads the model, which takes a while.
-const contextWindow = (endpoint: string, model: string, apiKey: string | undefined) =>
-  fetch(`http://${endpoint}/props?model=${encodeURIComponent(model)}`, {
-    headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
-    signal: AbortSignal.timeout(180_000),
-  })
-    .then(async (response) => Props.parse(await response.json()).default_generation_settings.n_ctx)
-    .catch(() => undefined);
 
 export async function initBottle(flags: BottleFlags) {
   const yes = flags.yes ?? false;
@@ -169,18 +168,23 @@ export async function initBottle(flags: BottleFlags) {
     ["--yes needs the model server", "pass --model-endpoint host:port, or --model-endpoint none"],
     (value, problem) => [`the model server ${value} ${problem}`, "pass --model-endpoint host:port, or none"],
   );
-  const picked = endpoint === "none" ? undefined : await pickModel(endpoint, flags.model, yes, flags.modelApiKey);
+  const size = flags.contextWindow === undefined ? undefined : z.coerce.number().int().positive().parse(flags.contextWindow);
+  const picked =
+    endpoint === "none"
+      ? undefined
+      : flags.model && size
+        ? { model: flags.model, apiKey: flags.modelApiKey }
+        : await pickModel(endpoint, flags.model, yes, flags.modelApiKey);
   const model = picked?.model;
 
   const example = JSON.parse(readFileSync(join(here, "config.example.json"), "utf8"));
   const config = { ...example, bindHost: "127.0.0.1", speaker: { ...example.speaker, url: speakerUrl }, stateRoot, outputRoot, piRoot };
   const local = example.plugins["local-model"];
-  const known = local.models.some((entry: { id: string }) => entry.id === model);
+  const known = local.models.find((entry: { id: string }) => entry.id === model);
   if (model) {
-    const window = await contextWindow(endpoint, model, picked?.apiKey);
+    const window = size ?? (await llamaContextWindow(endpoint, model, picked?.apiKey));
     if (!window) p.log.warn(`${endpoint} did not report a context size: set contextWindow on the model in config.json, or Pi assumes 128k.`);
-    const entry = known ? local.models.find((m: { id: string }) => m.id === model) : { id: model, label: model };
-    config.plugins["local-model"] = { upstream: endpoint, models: [{ ...entry, contextWindow: window }], apiKey: picked?.apiKey };
+    config.plugins["local-model"] = { upstream: endpoint, models: [{ ...known, id: model, contextWindow: window }], apiKey: picked?.apiKey };
     // A 16 GB machine holding a local model has room for one VM beside it.
     if (totalmem() < 17 * 1024 ** 3) config.maxAgents = 1;
   } else delete config.plugins["local-model"];

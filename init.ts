@@ -48,6 +48,7 @@ program
   .option("--speaker-url <url>", "speaker's URL from this machine: http://127.0.0.1:3000 when speaker runs here, else e.g. http://192.168.1.10:3000")
   .option("--model-endpoint <host:port>", "the local model server, an OpenAI-compatible host:port, or none for hosted models only")
   .option("--model-api-key <key>", "the local model server's API key, if it demands one")
+  .option("--context-window <tokens>", "local model context size. With --model, skip discovery and configure offline")
   .option("--model <id>", "the model to use (needed under --yes when the server lists several)")
   .option("--link", "link bottle into ~/.local/bin, so it runs from any folder (the Herdr mod needs it)")
   .action(initBottle);

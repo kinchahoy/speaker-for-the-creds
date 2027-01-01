@@ -175,7 +175,8 @@ test("a local model wakes once and Bottle caps tokens across JSON and streaming 
     if (req.url === "/v1/models") return res.end("{}");
     const usage = { total_tokens: 60 };
     if (++calls === 1) return res.setHeader("content-type", "application/json").end(JSON.stringify({ usage }));
-    res.setHeader("content-type", "text/event-stream").end(`data: ${JSON.stringify({ usage })}\n\ndata: [DONE]\n\n`);
+    res.setHeader("content-type", "text/event-stream").write('data: {"usa');
+    res.end(`ge":\r\ndata: ${JSON.stringify(usage)}}\r\n\r\ndata: [DONE]\n\n`);
   });
   const timer = setInterval(() => {
     if (existsSync(woke)) {

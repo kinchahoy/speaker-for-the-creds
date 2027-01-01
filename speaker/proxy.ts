@@ -21,7 +21,7 @@ import 'reflect-metadata'
 import * as x509 from '@peculiar/x509'
 import { z } from 'zod'
 import { covers, coversAny } from './grants.ts'
-import { strippedHeaders, httpRefusal, policyQuery, PolicyBodyError, readPolicyBody } from './http-call.ts'
+import { strippedHeaders, httpRefusal, prepareHttpCall, PolicyBodyError, readPolicyBody } from './http-call.ts'
 import type { HttpCall, HttpResource } from './kinds/http.ts'
 import type { Approval } from './engine.ts'
 import type { KindEnv } from './kinds/types.ts'
@@ -216,7 +216,6 @@ function createProxy(hooks: ProxyHooks): Server {
       const qIdx = rawUrl.indexOf('?')
       const rawPath = qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx)
       const params = new URLSearchParams(qIdx === -1 ? '' : rawUrl.slice(qIdx + 1))
-      const query = policyQuery(params)
       const method = (req.method ?? 'GET').toUpperCase()
       const answer = (status: number, message: string, event = 'secret_proxy') => {
         hooks.log(event, { agent, host, method, path: rawPath, status, reason: message })
@@ -286,22 +285,19 @@ function createProxy(hooks: ProxyHooks): Server {
         const { http, approval } = matched
         const { mcp } = http.config
         const parsed = http.needsBody([approval])
-          ? await readPolicyBody(
+          ? readPolicyBody(
               req.iterator({ destroyOnReturn: false }),
               req.headers['content-encoding'],
               req.headers['content-length'],
             )
           : undefined
-        const mcpReadOnlyTools = mcp ? await matched.readOnlyTools(parsed?.json) : undefined
-        const { auth, result } = await matched.authorize({
-          method,
-          host,
-          path: rawPath,
-          query,
-          body: parsed,
-          mcp,
-          mcpReadOnlyTools,
-        })
+        const { call, bytes } = await prepareHttpCall(
+          { method, host, path: rawPath, mcp },
+          params,
+          parsed,
+          matched.readOnlyTools,
+        )
+        const { auth, result } = await matched.authorize(call)
         if (!result.ok) return answerJson(403, httpRefusal(approval.grant, result))
         if (!hooks.consume(approval, agent, result.ambient))
           return answer(403, say('proxy_access_ended', { host }), 'secret_proxy_refused')
@@ -325,8 +321,8 @@ function createProxy(hooks: ProxyHooks): Server {
           for (const [k, v] of authHeaders.entries()) headers[k] = v
         }
         const outPath = `${targetUrl.pathname}${targetUrl.search}`
-        if (parsed) delete headers['transfer-encoding']
-        forward(outPath, headers, parsed?.bytes)
+        if (bytes) delete headers['transfer-encoding']
+        forward(outPath, headers, bytes)
       } catch (error) {
         if (error instanceof PolicyBodyError)
           return answerJson(error.status, {

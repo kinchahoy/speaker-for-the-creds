@@ -1,12 +1,12 @@
-// Logged-in browser sites (`browser:<site>`). The owner opens a site's headless Chromium from Setup and signs in by hand
-// in the live view; agents holding a grant send allowlisted commands (POST /_speaker/browser/<site>, in api.ts). Chromium
+// Logged-in browser sites. The owner can sign in by hand or confirm a saved login in the live view. Chromium
 // runs as another OS user behind browser-broker.ts: this module only calls the broker and relays the live view. Nothing
-// persists: a session ends when the owner closes it, its lifetime runs out, its setup changes, or speaker stops. A
+// from the session persists: it ends when the owner closes it, its lifetime runs out, its setup changes, or speaker stops. A
 // browser runs only while needed: it opens only while an agent asks for or holds the site, and closes when none does or
 // after `idleLimit` without a command or live-view input.
 import { upgradeWebSocket } from '@hono/node-server'
 import type { Context, Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
+import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import WebSocket from 'ws'
 import { z } from 'zod'
@@ -21,9 +21,19 @@ type Env = {
   resources: () => Record<string, Record<string, unknown>>
   /** Whether an agent holds `browser:<site>` or has asked for it (a pending request). */
   wanted: (site: string) => boolean
+  secretsOf(site: string): Record<string, string>
+  granted(site: string, grant: string): boolean
   audit: (event: string, fields?: Record<string, unknown>) => void
 }
-type Session = { state: BrowserState; until: number; used: number; port?: number; setup: BrowserSite }
+type Session = {
+  id: string
+  grant?: string
+  state: BrowserState
+  until: number
+  used: number
+  port?: number
+  setup: BrowserSite
+}
 
 export const brokerMissing =
   'Browser sites are not set up: set BROWSER_BROKER_URL and BROWSER_BROKER_TOKEN and start browser-broker.ts as the browser user'
@@ -87,19 +97,35 @@ export const parseJson = (text: string): unknown => {
 export function createBrowser(env: Env) {
   const sessions = new Map<string, Session>()
   const sites = (): Record<string, BrowserSite> => {
-    const out: Record<string, BrowserSite> = {}
+    const out: Record<string, BrowserSite> = Object.create(null)
     for (const [id, raw] of Object.entries(env.resources())) {
       if (raw?.kind === 'browser') out[id] = raw as BrowserSite
     }
     return out
   }
-  const live = (site: string) => sessions.get(site)?.state === 'live'
-  async function run(args: string[], screenshot = false) {
+  const view = (site: string) => {
+    const s = sessions.get(site)
+    return s?.state === 'live' || s?.state === 'private' ? s : undefined
+  }
+  const access = (site: string, grant: string) => {
+    const s = view(site)
+    return s?.state === 'live' &&
+      (!s.grant || s.grant === grant) &&
+      s.until > Date.now() &&
+      isDeepStrictEqual(sites()[site], s.setup)
+      ? s.id
+      : undefined
+  }
+  async function run(args: string[], screenshot = false, login?: { url: string; username: string; password: string }) {
     if (!env.broker) throw new HTTPException(503, { message: brokerMissing })
+    const broker = new URL(env.broker.url)
+    if (login && broker.protocol !== 'https:' && !['127.0.0.1', '[::1]', 'localhost'].includes(broker.hostname))
+      throw new HTTPException(502, { message: 'Saved login needs a local or HTTPS browser broker.' })
     const response = await fetch(`${env.broker.url.replace(/\/$/, '')}/run`, {
       method: 'POST',
+      redirect: 'error',
       headers: { authorization: `Bearer ${env.broker.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ args, screenshot }),
+      body: JSON.stringify({ args, screenshot, login }),
     }).catch(() => {
       throw new HTTPException(502, { message: 'Browser broker is unreachable' })
     })
@@ -125,14 +151,18 @@ export function createBrowser(env: Env) {
     return undefined
   }
   async function open(site: string, life: number) {
-    const setup = Object.hasOwn(sites(), site) ? sites()[site] : undefined
+    const setup = sites()[site]
     if (!setup) throw new HTTPException(404, { message: `There is no browser site ${site}` })
     if (!env.wanted(site))
       throw new HTTPException(409, {
         message: `No agent holds or is asking for browser:${site}; it opens once one does (here in Setup)`,
       })
+    const { browserUrl, username, password } = env.secretsOf(site)
+    if (browserUrl && (browserUrl !== setup.startUrl || !browserUrl.startsWith('https://') || !username || !password))
+      throw new HTTPException(409, { message: 'Save the login again for this HTTPS start URL.' })
     // Recorded before the first await, so a second open (or a close) while this one runs is refused.
     const session: Session = {
+      id: randomUUID(),
       state: transition('browser', browserTable, sessions.get(site)?.state ?? 'off', 'open'),
       until: Date.now() + life,
       used: Date.now(),
@@ -140,11 +170,9 @@ export function createBrowser(env: Env) {
     }
     sessions.set(site, session)
     try {
-      // A session left by an earlier speaker would keep its old domains and login: start from nothing.
-      await run(['--session', site, 'close'])
       const opened = await run([
         '--session',
-        site,
+        session.id,
         '--idle-timeout',
         '0',
         '--allowed-domains',
@@ -153,14 +181,19 @@ export function createBrowser(env: Env) {
         setup.startUrl,
       ])
       if (!opened.ok) throw new HTTPException(502, { message: `Could not open ${site}: ${String(opened.error)}` })
-      const status = await run(['--session', site, 'stream', 'status'])
+      if (browserUrl) {
+        const result = await run(['--session', session.id], false, { url: browserUrl, username, password })
+        env.audit('browser_login_submitted', { site, ok: result.ok })
+        if (!result.ok) throw new HTTPException(502, { message: String(result.error) })
+      }
+      const status = await run(['--session', session.id, 'stream', 'status'])
       session.port = z.number().int().parse(status.data?.port)
     } catch (error) {
       sessions.delete(site)
-      await run(['--session', site, 'close']).catch(() => undefined)
+      await run(['--session', session.id, 'close']).catch(() => undefined)
       throw error
     }
-    session.state = transition('browser', browserTable, session.state, 'ready')
+    session.state = transition('browser', browserTable, session.state, browserUrl ? 'verify' : 'ready')
     env.audit('browser_opened', { site, until: new Date(session.until).toISOString() })
   }
   // The state changes at once (so the sweep never closes one twice); the broker call follows.
@@ -169,7 +202,7 @@ export function createBrowser(env: Env) {
     transition('browser', browserTable, session?.state ?? 'off', 'close')
     sessions.delete(site)
     env.audit('browser_closed', { site, why })
-    await run(['--session', site, 'close'])
+    await run(['--session', session!.id, 'close'])
   }
   // Closes the sweep started; stop() waits for them.
   const closing = new Set<Promise<unknown>>()
@@ -184,7 +217,8 @@ export function createBrowser(env: Env) {
   // A session closes past its lifetime, when idle, when no agent needs it any more, or when its site changed.
   function sweep() {
     for (const [site, session] of sessions)
-      if (session.state !== 'live') continue
+      if (session.state === 'opening') continue
+      else if (session.grant && !env.granted(site, session.grant)) void closeQuietly(site, 'shared grant ended')
       else if (session.until <= Date.now()) void closeQuietly(site, 'expired')
       else if (Date.now() - session.used > idleLimit) void closeQuietly(site, 'idle')
       else if (!env.wanted(site)) void closeQuietly(site, 'no agent holds or asks for it')
@@ -204,9 +238,26 @@ export function createBrowser(env: Env) {
       }
       return c.redirect(`/admin/browser/${encodeURIComponent(c.req.param('site'))}`, 303)
     })
+    admin.post('/browser/:site/share', async (c) => {
+      const site = c.req.param('site')
+      const { session, grant } = z.object({ session: z.string(), grant: z.string() }).parse(await fields(c))
+      const s = view(site)
+      if (
+        s?.state !== 'private' ||
+        s.id !== session ||
+        s.until <= Date.now() ||
+        !env.granted(site, grant) ||
+        !isDeepStrictEqual(sites()[site], s.setup)
+      )
+        throw new HTTPException(409, { message: 'The private session or approval changed. Open the site again.' })
+      s.grant = grant
+      s.state = transition('browser', browserTable, s.state, 'ready')
+      env.audit('browser_shared', { site, grant })
+      return c.redirect(back, 303)
+    })
     admin.post('/browser/:site/close', async (c) => {
       const site = c.req.param('site')
-      if (live(site)) await close(site, 'closed by the owner')
+      if (view(site)) await close(site, 'closed by the owner')
       return c.redirect(back, 303)
     })
     // The live view. A WebSocket upgrade is a GET, so the admin same-origin check does not cover it: check Origin here.
@@ -215,15 +266,17 @@ export function createBrowser(env: Env) {
       '/browser/:site/ws',
       async (c, next) => {
         if (c.req.header('origin') !== env.publicOrigin) return c.text('Cross-origin live view refused', 403)
-        if (!live(c.req.param('site'))) return c.text('This site is not open', 409)
+        if (!view(c.req.param('site'))) return c.text('This site is not open', 409)
         await next()
       },
       upgradeWebSocket((c) => {
         const site = c.req.param('site') ?? ''
+        const session = view(site)
+        const state = session?.state
         let upstream: WebSocket | undefined
         return {
           onOpen(_event, ws) {
-            const port = sessions.get(site)?.port
+            const port = session?.port
             if (!port) return ws.close(1011, 'browser stream is closed')
             upstream = new WebSocket(`ws://127.0.0.1:${port}/?maxFps=10`)
             // Frames go to the page as binary JPEG.
@@ -235,6 +288,7 @@ export function createBrowser(env: Env) {
             upstream.on('error', () => ws.close(1011, 'browser stream failed'))
           },
           onMessage(event) {
+            if (session !== view(site) || session?.state !== state) return
             const input = inputSchema.safeParse(parseJson(String(event.data)))
             if (!input.success || upstream?.readyState !== WebSocket.OPEN) return
             touch(site)
@@ -248,8 +302,9 @@ export function createBrowser(env: Env) {
 
   return {
     ready: env.broker !== undefined,
-    live,
-    until: (site: string) => (live(site) ? sessions.get(site)?.until : undefined),
+    view,
+    access,
+    until: (site: string) => view(site)?.until,
     check,
     run,
     touch,

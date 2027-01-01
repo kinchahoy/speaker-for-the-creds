@@ -234,14 +234,14 @@ const upstream = <T>(call: Promise<T>) =>
 /** A model role, id or alias (default: the first configured model) as its full id; unknown names fail with the choices. */
 const resolveModel = (config: Config, wanted?: string) => {
   const models = availableModels(config);
-  if (wanted === undefined) return models[0]!.id;
+  if (wanted === undefined) return models[0]!;
   const found = findModel(config, wanted);
   if (!found)
     throw new StatusError(
       400,
       `model ${wanted} is not configured; use one of: ${[...Object.keys(config.roles), ...models.map((entry) => (entry.alias ? `${entry.alias} (${entry.id})` : entry.id))].join(", ")}`,
     );
-  return found.id;
+  return found;
 };
 
 export class Agents {
@@ -316,9 +316,8 @@ export class Agents {
     const standing = input.standing ? (template.prompt ?? "") : undefined;
     const attended = input.attended ?? true;
     const name = input.name ?? template.id;
-    const model = resolveModel(this.config, input.model ?? template.model);
+    const { id: model, contextWindow } = resolveModel(this.config, input.model ?? template.model);
     const compactAt = input.compactAt ?? template.compactAt;
-    const contextWindow = availableModels(this.config).find((entry) => entry.id === model)?.contextWindow;
     if (compactAt !== undefined && (!contextWindow || compactAt >= contextWindow))
       throw new StatusError(
         400,

@@ -493,9 +493,21 @@ self.addEventListener('notificationclick', (e) => {
       for (const [k, v] of Object.entries(form)) {
         if (!k.startsWith('secret.')) continue
         const raw = Array.isArray(v) ? v[0] : v
-        if (typeof raw === 'string' && raw.trim() !== '') patch[k.slice('secret.'.length)] = raw.trim()
+        if (typeof raw !== 'string') continue
+        const value = cfg.kind === 'browser' && k === 'secret.password' ? raw : raw.trim()
+        if (value) patch[k.slice('secret.'.length)] = value
       }
-      const secretsPatch = Object.keys(patch).length ? { ...core.secretsOf(credId), ...patch } : undefined
+      const saved = core.secretsOf(credId)
+      if (
+        cfg.kind === 'browser' &&
+        saved.browserUrl !== cfg.startUrl &&
+        (saved.browserUrl || Object.keys(patch).length) &&
+        !(patch.username && patch.password)
+      )
+        throw new HTTPException(400, {
+          message: 'Enter both login fields for this URL, or leave both blank on a new site for manual sign-in.',
+        })
+      const secretsPatch = Object.keys(patch).length ? { ...saved, ...patch } : undefined
       await asBadRequest(() => core.saveResource(id, cfg, secretsPatch))
     }),
   )
@@ -507,10 +519,11 @@ self.addEventListener('notificationclick', (e) => {
     }),
   )
   admin.get('/browser/:site', (c) => {
-    const site = c.req.param('site'),
-      until = core.browser.until(site)
-    if (!until) return c.redirect('/admin/setup#setup-resources', 303)
-    return c.html(browserPage(c.get('secureHeadersNonce'), site, until))
+    const site = c.req.param('site')
+    const session = core.browser.view(site)
+    if (!session) return c.redirect('/admin/setup#setup-resources', 303)
+    const grants = core.view().grants.filter((g) => g.kind === 'browser' && g.grant.resource === site)
+    return c.html(browserPage(c.get('secureHeadersNonce'), site, session, grants))
   })
   const herdrRevoke = (why: string) => {
     const saved = herdrSaved()

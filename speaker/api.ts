@@ -1,6 +1,4 @@
 import { randomBytes } from 'node:crypto'
-import { Readable } from 'node:stream'
-import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { upgradeWebSocket } from '@hono/node-server'
@@ -33,7 +31,7 @@ import {
 } from './core.ts'
 import type { Approval, Request } from './engine.ts'
 import { canonicalGrantKey, type ErrorFields, grantCovers } from './grants.ts'
-import { strippedHeaders, httpRefusal, policyQuery, PolicyBodyError, readPolicyBody } from './http-call.ts'
+import { serviceHeaders, httpRefusal, prepareHttpCall, PolicyBodyError, readPolicyBody } from './http-call.ts'
 import type { MatchResult } from './kinds/http.ts'
 import type { CompiledResource, GrantInput, GrantSpec, ResolvedAuth } from './kinds/types.ts'
 import { say } from './messages.ts'
@@ -507,42 +505,31 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       const method = c.req.method.toUpperCase()
       const path = `/${parts.join('/')}`
       const liveGrants = core.engine.grants(subject.id).filter((g) => g.grant.resource === resourceId)
-      const needsBody = !['GET', 'HEAD'].includes(method) && http.needsBody(liveGrants)
-
-      let body: RequestInit['body'] = ['GET', 'HEAD'].includes(method) ? null : c.req.raw.body
-      let jsonBody: unknown
-      let mcpReadOnlyTools: ReadonlySet<string> | undefined
-      if (needsBody) {
-        try {
-          const chunks = c.req.raw.body
-            ? Readable.fromWeb(c.req.raw.body as NodeReadableStream<Uint8Array>)
-            : Readable.from([])
-          const parsed = await readPolicyBody(chunks, c.req.header('content-encoding'), c.req.header('content-length'))
-          body = new Uint8Array(parsed.bytes)
-          jsonBody = parsed.json
-          if (
-            cfg.mcp &&
-            method === 'POST' &&
-            (liveGrants.length || compiled.admission('read', core.kindEnv).to === 'open')
-          )
-            mcpReadOnlyTools = await core.mcpReadOnlyTools(resourceId, jsonBody)
-        } catch (error) {
-          if (!(error instanceof PolicyBodyError)) throw error
-          return error.status === 413
-            ? agentError(c, 413, 'invalid', error.message, { next: say('mcp_too_large_next') })
-            : agentError(c, 403, 'denied', error.message, { next: say('encoded_body_next') })
-        }
+      const hasBody = !['GET', 'HEAD'].includes(method)
+      let body: RequestInit['body'] = hasBody ? c.req.raw.body : null
+      let call
+      try {
+        const parsed =
+          hasBody && http.needsBody(liveGrants)
+            ? readPolicyBody(body ?? [], c.req.header('content-encoding'), c.req.header('content-length'))
+            : undefined
+        const prepared = await prepareHttpCall(
+          { method, path, mcp: Boolean(cfg.mcp && method === 'POST') },
+          incoming.searchParams,
+          parsed,
+          (json) =>
+            liveGrants.length || compiled.admission('read', core.kindEnv).to === 'open'
+              ? core.mcpReadOnlyTools(resourceId, json)
+              : Promise.resolve(undefined),
+        )
+        call = prepared.call
+        if (prepared.bytes) body = new Uint8Array(prepared.bytes)
+      } catch (error) {
+        if (!(error instanceof PolicyBodyError)) throw error
+        return error.status === 413
+          ? agentError(c, 413, 'invalid', error.message, { next: say('mcp_too_large_next') })
+          : agentError(c, 403, 'denied', error.message, { next: say('encoded_body_next') })
       }
-      const query = policyQuery(incoming.searchParams)
-      const call = {
-        method,
-        path,
-        query,
-        ...(needsBody ? { body: { json: jsonBody } } : {}),
-        mcp: Boolean(cfg.mcp && method === 'POST'),
-        mcpReadOnlyTools,
-      }
-
       const pre = http.match(undefined, call)
       if (!pre.ok && pre.reason === 'path_hygiene') {
         blockedTally(`${method} ${resourceId}: ${say('scope_encoded_path')}`)
@@ -636,15 +623,7 @@ export function agentApi(app: Hono<Env>, core: Core, admin: Hono) {
       if (!core.consume(grant, agent?.id, ambient))
         return agentError(c, 403, 'denied', say('proxy_access_ended', { host: resourceId }))
 
-      const headers = new Headers(c.req.raw.headers)
-      for (const name of strippedHeaders(headers.get('connection') ?? '')) headers.delete(name)
-      for (const name of [...headers.keys()])
-        if (
-          /^(authorization|x-api-key|cookie|host|content-length|transfer-encoding|x-forwarded-.*|x-auth-request-.*|x-speaker-.*|speaker-.*)$/.test(
-            name,
-          )
-        )
-          headers.delete(name)
+      const headers = serviceHeaders(c.req.raw.headers)
       resolvedAuth.apply(headers, target)
 
       const start = Date.now()

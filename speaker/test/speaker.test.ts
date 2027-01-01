@@ -46,13 +46,16 @@ test('owner setup, enrollment, scoped HTTP approval, and revocation', async (t) 
         {
           readPolicy: 'open',
           read: ['POST /lookup', 'body.operation=lookup'],
-          scopes: { folder: { type: 'slug', allow: ['POST /{folder}/**'] } },
+          scopes: { folder: { type: 'slug', example: 'work', allow: ['POST /{folder}/**'] } },
         },
         KEY,
       )
     ).status,
     303,
   )
+  const guide = await (await as('/_speaker/catalog?format=text')).text()
+  assert.match(guide, /notes.read \(open\) or notes.write/)
+  assert.ok(guide.includes('{"resource":"notes","action":"write","folder":"work"}'))
   assert.equal((await as('/notes/lookup', f.json({ operation: 'lookup' }))).status, 200)
   assert.equal(await error(await as('/notes/lookup', f.json({ operation: 'replace' }))), 'approval_required')
   assert.equal((await f.cards()).length, 0, 'a call without a reason does not notify the owner')
@@ -360,6 +363,15 @@ test('a browser site: the owner signs in through the live view, then a granted a
   await once(broker.stdout, 'data')
   const f = await start(t, { env: { BROWSER_BROKER_URL: `http://127.0.0.1:${port}`, BROWSER_BROKER_TOKEN: token } })
   assert.equal((await f.saveResource('shop', { kind: 'browser', startUrl, domains: ['127.0.0.1'] })).status, 303)
+  // A saved login is tied to the exact HTTPS destination, even when both hosts are allowed.
+  const config = { kind: 'browser', domains: ['one.example', 'two.example'], startUrl: 'https://one.example/login' }
+  const credentials = { username: 'demo', password: 'only for the first site' }
+  const saved = await f.saveResource('saved', config, credentials)
+  assert.equal(saved.headers.get('location'), '/admin/setup#setup-resources')
+  const moved = await f.saveResource('saved', { ...config, startUrl: 'https://two.example/login' })
+  assert.match(moved.headers.get('location')!, /error=/)
+  const plain = await f.saveResource('plain', { ...config, startUrl: 'http://one.example/login' }, credentials)
+  assert.match(plain.headers.get('location')!, /error=/)
   // No browser runs without need: it opens only once an agent asks for the site.
   assert.match((await f.form('/browser/shop/open', { life: '1h' })).headers.get('location') ?? '', /[?&]error=/)
   const a = await f.enrol()
@@ -374,6 +386,7 @@ test('a browser site: the owner signs in through the live view, then a granted a
   const page = await f.call('/admin/browser/shop', { headers: { cookie: f.cookie() } })
   assert.match(await page.text(), /<canvas/)
   const setupPage = await (await f.call('/admin/setup', { headers: { cookie: f.cookie() } })).text()
+  assert.ok(!setupPage.includes(credentials.password))
   assert.match(setupPage, /id="setup-resources"[\s\S]*shop[\s\S]*Active /)
 
   // The live view: only from the public origin, with the owner's cookie.

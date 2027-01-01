@@ -71,21 +71,27 @@ export type ModelSource = {
   switcher?: ModelSwitcher;
 };
 
-export const ModelEntry = z.object({
-  id: z.string().min(1),
-  label: z.string().min(1),
-  // Tokens the model accepts, for Pi's context meter and compaction; Pi assumes 128k for a model it does not know.
-  contextWindow: z.number().int().positive().optional(),
-  // A short name for -m and templates, unique across all models.
-  alias: z
-    .string()
-    .regex(/^[a-z0-9-]+$/, "a model alias uses lowercase letters, digits, and dashes")
-    .optional(),
-  // OpenRouter only: its `provider` routing preferences, sent with every call (for example { "only": ["deepinfra/fp8"] }
-  // pins the model to one upstream endpoint).
-  openRouterRouting: z.record(z.string(), z.unknown()).optional(),
-});
+export const ModelEntry = z
+  .object({
+    id: z.string().min(1),
+    label: z.string().min(1).optional(),
+    // Tokens the model accepts, for Pi's context meter and compaction; Pi assumes 128k for a model it does not know.
+    contextWindow: z.number().int().positive().optional(),
+    // A short name for -m and templates, unique across all models.
+    alias: z
+      .string()
+      .regex(/^[a-z0-9-]+$/, "a model alias uses lowercase letters, digits, and dashes")
+      .optional(),
+    // OpenRouter only: its `provider` routing preferences, sent with every call (for example { "only": ["deepinfra/fp8"] }
+    // pins the model to one upstream endpoint).
+    openRouterRouting: z.record(z.string(), z.unknown()).optional(),
+  })
+  .transform((entry) => ({ ...entry, label: entry.label ?? entry.id }));
 export type ModelEntry = z.infer<typeof ModelEntry>;
+
+/** Names exposed by the CLI and the guest use the same provider prefix. */
+export const namedModels = (provider: string, models: ModelEntry[], labelSuffix = provider): Model[] =>
+  models.map(({ id, alias, label, contextWindow }) => ({ id: `${provider}/${id}`, alias, label: `${label} (${labelSuffix})`, contextWindow }));
 
 /** Pi's models.json entries for a source's models. */
 export const piModels = (models: ModelEntry[]) =>

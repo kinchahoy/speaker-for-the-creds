@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { render } from "../../guest/extensions/bottle-pi-interface/prompts.ts";
-import { definePlugin, ModelEntry, piModels, unique } from "../plugin.ts";
+import { definePlugin, ModelEntry, namedModels, piModels, unique } from "../plugin.ts";
 
 /**
  * Hosted model providers, each a speaker service that holds the provider's key. Pi's calls go to the model door as
@@ -27,14 +27,7 @@ export default definePlugin({
     const providerOf = (model: string) => providers.find(({ id }) => model.startsWith(`${id}/`));
     return {
       models: {
-        models: providers.flatMap((provider) =>
-          provider.models.map(({ id, alias, label, contextWindow }) => ({
-            id: `${provider.id}/${id}`,
-            alias,
-            label: `${label} (${provider.id})`,
-            contextWindow,
-          })),
-        ),
+        models: providers.flatMap((p) => namedModels(p.id, p.models)),
         // Pi's key is a dummy: the model door puts the agent's token in its place.
         providers: (host) =>
           Object.fromEntries(

@@ -7,7 +7,7 @@ _AI-drafted, except the first bullet_
 - Access is timebound and finegrained (e.g. read rights to your obsidian notes, one github repo, or a single folder over SFTP) and you can revoke it whenever you want
 - Agents call APIs, git, SSH and MCPs like they normally would (e.g. plain curl or git push) with nothing extra to install
 - Your real keys live on a machine you control, encrypted on disk and decrypted only in memory
-- Agents can work in a browser that you have already logged in to a site, while the password and cookies stay out of their reach
+- The owner can [sign in privately](speaker/README.md#save-a-login-and-share-one-session) and share a fresh browser with one approved agent
 - Smaller open models get told what to ask for next when a call fails, so they can sort it out without you
 - Agents you want to keep on a tight leash can run in Bottle-school, a throwaway VM that can only reach the services and websites you approved
 
@@ -41,7 +41,7 @@ What this project hasn't solved yet:
 
 _AI-drafted (based on my evolving guidance)_
 
-**speaker** stores every real API key, token, SSH login and browser session in an encrypted vault that is decrypted only in memory. An agent asks for access, the owner approves the request (shown as a card) for a set time, and speaker adds the real credential as it forwards each call. **bottle** runs agents in throwaway micro-VMs with no network card, so an agent in one can reach only what its grants allow. Both enforce limits at the operating system and network level, because rules written in a prompt fail when an agent reads untrusted input. Agents need nothing installed: standard `curl`, `git`, `ssh`, `scp`, `sftp` and MCP clients work.
+**Speaker** encrypts API keys, tokens, SSH keys and saved browser logins in its vault. Each browser session is disposable. An agent asks for access, the owner approves the request (shown as a card) for a set time, and speaker adds the real credential as it forwards each call. **bottle** runs agents in throwaway micro-VMs with no network card, so an agent in one can reach only what its grants allow. Both enforce limits at the operating system and network level, because rules written in a prompt fail when an agent reads untrusted input. Agents need nothing installed: standard `curl`, `git`, `ssh`, `scp`, `sftp` and MCP clients work.
 
 The project has three parts:
 

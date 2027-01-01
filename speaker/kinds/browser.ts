@@ -29,6 +29,8 @@ export const browserKind: ResourceKind<BrowserConfig> = {
   where: 'speaker',
   agentRoutes: registerBrowserRoutes,
   configSchema: browserConfigSchema,
+  secretsSchema: z.object({ username: z.string().min(1), password: z.string().min(1) }),
+  ready: () => true, // Without a saved login the owner signs in by hand.
   compile(id, cfg) {
     return {
       id,
@@ -80,16 +82,30 @@ function registerBrowserRoutes(app: Hono<Env>, { core, agentCaller, selfName, re
       return agentError(c, 503, 'upstream_unavailable', say('browser_not_set_up'), {
         tell_user: say('browser_not_set_up_tell'),
       })
-    if (!core.browser.live(id))
+    const session = core.browser.access(id, gated.grant.id)
+    if (!session)
       return agentError(c, 409, 'conflict', say('browser_closed', { site: id }), {
         next: say('browser_closed_next'),
         tell_user: say('browser_closed_tell', { site: id, base: core.baseOf(c) }),
       })
     if (!core.consume(gated.grant, agent.id))
       return agentError(c, 403, 'denied', say('proxy_access_ended', { host: id }))
-    const result = await core.browser.run(['--session', id, ...args], args[0] === 'screenshot')
+    const result = await core.browser.run(['--session', session, ...args], args[0] === 'screenshot')
     core.browser.touch(id)
-    core.audit('browser_command', { agent: agent.id, as: selfName(c), site: id, command: args[0], ok: result.ok })
+    core.audit('browser_command', {
+      agent: agent.id,
+      as: selfName(c),
+      site: id,
+      grant: gated.grant.id,
+      command: args[0],
+      ok: result.ok,
+    })
+    if (
+      core.browser.access(id, gated.grant.id) !== session ||
+      gated.grant.state !== 'granted' ||
+      (gated.grant.expiresAt && Date.parse(gated.grant.expiresAt) <= Date.now())
+    )
+      return agentError(c, 403, 'denied', say('proxy_access_ended', { host: id }))
     if (!result.ok) return agentError(c, 422, 'invalid', String(result.error), { next: say('browser_failed_next') })
     if (result.png) return c.body(Buffer.from(result.png, 'base64'), 200, { 'content-type': 'image/png' })
     const data = result.data ?? {}

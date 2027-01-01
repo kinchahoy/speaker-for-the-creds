@@ -2,7 +2,10 @@
 // user with the logged-in browser. One route, POST /run {args}, behind a bearer token; speaker makes every check
 // (grants, commands, domains) before it calls here. Started as `node browser-broker.ts` by the browser user.
 import { execFile } from 'node:child_process'
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { once } from 'node:events'
+import { createServer as socketServer } from 'node:net'
+import { promisify } from 'node:util'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -36,6 +39,8 @@ writeFileSync(
     default: 'deny',
     allow: [
       'navigate',
+      'auth_login',
+      'plugin:speaker:credential.read',
       'snapshot',
       'click',
       'fill',
@@ -60,7 +65,38 @@ writeFileSync(
 )
 const bin = fileURLToPath(new URL('./node_modules/.bin/agent-browser', import.meta.url))
 const digest = (value: string) => createHash('sha256').update(value).digest()
-const bodySchema = z.object({ args: z.array(z.string()).min(1), screenshot: z.boolean().default(false) })
+const login = z.object({ username: z.string(), password: z.string(), url: z.url({ protocol: /^https$/ }) })
+const bodySchema = z.object({
+  args: z.array(z.string()).min(1),
+  screenshot: z.boolean().default(false),
+  login: login.optional(),
+})
+const config = join(dir, 'provider.json')
+const provider = {
+  name: 'speaker',
+  command: process.execPath,
+  args: [join(import.meta.dirname, 'browser-credential.ts')],
+  capabilities: ['credential.read'],
+}
+writeFileSync(config, JSON.stringify({ plugins: [provider] }))
+
+// Serve one credential in memory. Only the short-lived socket path goes in the command line.
+async function signIn(args: string[], credential: z.infer<typeof login>, env: NodeJS.ProcessEnv) {
+  const path = join(dir, randomUUID().slice(0, 16))
+  await using pipe = socketServer((socket) => {
+    pipe.close()
+    socket.on('error', () => socket.destroy())
+    socket.end(JSON.stringify({ protocol: 'agent-browser.plugin.v1', success: true, credential }))
+  })
+  pipe.listen(path)
+  await once(pipe, 'listening')
+  const auth = ['auth', 'login', provider.name, '--credential-provider', provider.name, '--item', path]
+  await promisify(execFile)(bin, ['--config', config, ...args, ...auth, '--url', credential.url, '--no-navigate'], {
+    cwd: dir,
+    env,
+    timeout: 30_000,
+  })
+}
 const replySchema = z.object({
   success: z.boolean(),
   data: z.record(z.string(), z.unknown()).nullish(),
@@ -83,6 +119,18 @@ createServer(async (req, res) => {
     AGENT_BROWSER_EXECUTABLE_PATH: parsed.data.AGENT_BROWSER_EXECUTABLE_PATH,
     HOME: dir,
     AGENT_BROWSER_NO_VERSION_CHECK: '1',
+  }
+  if (body.data.login) {
+    try {
+      await signIn(args, body.data.login, env)
+      return answer(200, { ok: true, data: {}, error: null })
+    } catch {
+      return answer(200, {
+        ok: false,
+        data: {},
+        error: 'Could not submit the saved login. Check the start URL and login form.',
+      })
+    }
   }
   // agent-browser exits 1 on a failed command and still prints its JSON answer.
   execFile(bin, args, { cwd: dir, env, timeout: 30_000 }, (error, stdout) => {

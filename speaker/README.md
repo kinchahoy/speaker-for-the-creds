@@ -86,7 +86,7 @@ A resource is one thing an agent can ask to use, such as an API or a shared fold
 | `http` | Yes | `read`, `write` | Reverse-proxied REST/MCP APIs (`baseUrl`) and `HTTPS_PROXY` CLI tokens (`hosts` + `env`). |
 | `folder` | Yes | `read`, `write` | SFTP shares on an `ssh` resource, with `subpath` narrowing and `exclude` globs. |
 | `ssh` | Yes | `run` | SSH targets with optional exact-length `argv` command allowlists. |
-| `browser` | Yes | `use` | Headless Chromium sessions the owner signs in to by hand. |
+| `browser` | Yes | `use` | Chromium with private saved login or manual sign-in. |
 | `secret` | Yes | `read` | Released single-line plain values (`GET /_speaker/secrets/<id>`). |
 | `site` | Singleton | `connect` | Direct website egress (`site:<host>`) enforced by a sandbox host (`bottle`). |
 | `ext`, `mcp` | Singleton | `use` | Pi extensions (`ext:<id>`) and stdio MCP servers (`mcp:<id>`) from `bottle/catalog.json`. |
@@ -143,11 +143,39 @@ SSH targets and shared folders are configured as `resources` of kind `ssh` and `
 
 _AI-drafted_
 
-**Sign-in is visible to agents with access.** All agents with a grant for the same site share its open browser. Before entering a password, the owner should check that no agent holds access and leave new requests pending until sign-in is complete. A grant allows actions the signed-in account can take, including changes that last beyond the grant.
+For a website login, use a **browser** resource. Speaker runs Chromium outside Bottle and gives the agent a small set of commands. A **released secret** hands the value itself to the agent.
 
-- **Browser sites (`kind: "browser"`):** Configured in `config.json` with `startUrl` and allowed `domains` (list every domain the sign-in flow loads from, including CDNs; others are blocked). Action: `use`. On the browser's Setup resource row, **Open** (lifetime `1h`, `8h`, or `1d`) starts headless Chromium and a live view where the owner logs in (only while an agent holds or asks for `<site>.use`). An agent sends allowlisted commands to `POST /_speaker/browser/<site>`: `snapshot`, `click`, `fill`, `type`, `press`, `scroll`, `wait`, `open` (the site's domains only), `back`, `forward`, `reload`, `get`, `screenshot`. Agents never get cookies, storage, JavaScript evaluation, uploads, downloads, or the debugging port. The log records each command without arguments. Sessions close when no agent holds or asks for them, after 15 minutes idle, at lifetime end, on resource change, or when speaker stops.
-  - Chromium runs as its own OS user behind `browser-broker.ts` on `127.0.0.1` (`BROWSER_BROKER_URL` and `BROWSER_BROKER_TOKEN` >= 32 chars). Docker starts it automatically; outside Docker, run `sudo -u <browser user> env BROWSER_BROKER_PORT=3100 BROWSER_BROKER_TOKEN=<token> AGENT_BROWSER_EXECUTABLE_PATH=<chromium> node browser-broker.ts` (note that any local process can reach Chromium's debug/stream ports without container isolation).
-- **Released secrets (`kind: "secret"`):** For plain single-line values that cannot be proxied (such as a guest Wi-Fi password). Action: `read`. After approval, the agent reads the value with `GET /_speaker/secrets/<id>` (audit event `secret_released`). Once the agent has read it, the owner cannot take it back. (CLI tokens with `hosts` + `env` are `http` resources, not `secret` resources.)
+### Save a login and share one session
+
+1. In **Setup → Resources**, add a browser site. Give it an ID such as `shop`. Set `startUrl` to the HTTPS page that contains the login form. List the hosts the site needs, including hosts for scripts and images.
+
+   ```json
+   { "kind": "browser", "startUrl": "https://shop.example/login", "domains": ["shop.example"] }
+   ```
+
+2. Enter the username and password in the two **Secret** fields below the JSON. Speaker encrypts both in the existing vault and binds them to that exact start URL. Changing the URL requires entering both fields again. Keep credentials out of the JSON.
+3. The agent requests `shop.use`. Once the owner approves it, select **Open session** on the resource. Speaker starts a fresh browser and submits the saved login. **The browser stays private even if several agents have grants.**
+4. In the live view, the owner completes any extra verification and checks the account. If the login form is still visible or the account is wrong, close the session. Otherwise choose **Share with** for the intended agent. Only that grant can control this session.
+
+The grant clock starts at approval. The browser has its own lifetime of one hour, eight hours or one day from opening. Access ends at the earlier limit. Revoking the selected grant closes the shared session. The owner can also select **Close session** in Setup. Speaker discards the session on close and retains the encrypted login for next time.
+
+**Prototype limits.** The form must accept a username and password together at the configured origin. Multi-page logins, redirects to a separate identity provider and passkeys may require manual sign-in. The website receives the credentials and controls what the account can do. Use a limited account when possible. Closing a browser cannot undo changes the agent made, such as inviting another user.
+
+### Sign in manually
+
+Leave both secret fields blank when creating the site. Once an agent asks for access, the owner can open the session and sign in through the live view. **Every agent with a grant for that site can see and control a manual session.** Check for existing grants and keep new requests pending until sign-in is complete.
+
+### How Speaker runs the browser
+
+Agents call `POST /_speaker/browser/<site>` with commands such as `{"args":["snapshot","-i"]}`. They can navigate within the allowed domains, read pages, take screenshots, click and type. They have no command for retrieving cookies, running JavaScript, invoking the credential provider or opening the debugging port. The audit records command names without arguments.
+
+The [browser broker](browser-broker.ts) runs as a separate OS user. For a saved login it supplies one credential to the [agent-browser provider](browser-credential.ts) through a temporary private socket. A submitted form can lead to a second factor or an error, so only the owner can share the session. Speaker closes idle browsers after 15 minutes, and closes them when the site configuration changes, no agent needs access or Speaker stops.
+
+Docker starts the broker on loopback. For a manual deployment, set `BROWSER_BROKER_URL` and a random `BROWSER_BROKER_TOKEN` of at least 32 characters. Run `node browser-broker.ts` from `speaker/` as the browser user with that token, `BROWSER_BROKER_PORT=3100` and `AGENT_BROWSER_EXECUTABLE_PATH` set to Chromium. Isolate the browser's debugging and streaming ports from other users. Saved logins require a loopback or HTTPS broker.
+
+### Release a secret
+
+Reserve `kind: "secret"` for values the agent needs to know, such as a guest Wi-Fi password. After approval of `<id>.read`, the agent fetches the value from `GET /_speaker/secrets/<id>`. Speaker records `secret_released`. Revocation cannot take back a value already delivered. For CLI tokens use an [HTTP resource](#http-and-mcp-resources-http) with `hosts` and `env`.
 
 ## Groups and tiers
 
@@ -206,6 +234,7 @@ Speaker records each report as `scheduled_run_failed` even with notifications of
 - **Enrolment:** The agent makes a random token, keeps it in `${XDG_STATE_HOME:-$HOME/.local/state}/speaker/header` (`curl -H @file`), and sends its SHA-256 hash, a label, an agent string, and an optional initial `want`. `enroll.sh` also downloads `ca.pem`, builds `ca-bundle.pem`, and writes `with-proxy`. Agents should send `Speaker-Agent: <task-id>` on calls so cards distinguish concurrent tasks. Sandboxed agents are created by their sandbox host instead.
 - **Explicit requests:** `POST /_speaker/requests` with `{"want":[…],"reason":"…","duration":"2h"}` (plus `sshKey` when asking for `ssh`/`folder`), optionally with `Speaker-Wait: <seconds>` (at most 120). `GET /_speaker/requests/<id>` checks status. Posting identical items joins the pending card. Durations: `30m`, `1h`, `2h` (default), `1d`, `30d` (the owner can also grant `permanent`).
 - **Intentional inline requests (`Speaker-Reason`):** Calling `$SPEAKER_URL/<resource>/<path>` or `/_speaker/browser/<id>` without a covering grant files a pending card **only** when the caller sends `Speaker-Reason: <one sentence>` (optionally paired with `Speaker-Wait`). Use `POST /_speaker/requests` for scoped grants. Calls without `Speaker-Reason` immediately return `403 approval_required` with the valid actions and parameters, and do not notify the owner.
+- **Agent instructions.** Enrollment prints `GET /_speaker/catalog?format=text`. Speaker builds the guide from the agent's visible resources, current permissions and configured scope examples. Set `example` on a scope to show a concrete request. Use sample data that every agent allowed to see the resource may read.
 - **Catalog and errors:** `GET /_speaker/catalog` lists available resources, groups, and requests. For each resource it gives the `actions`, `admissions`, `params`, placeholders, how to use `with-proxy`, SSH or the browser, and the grants the agent holds (marked `applying` until a sandbox host enforces them). Standard errors return `{ error, message, next?, tell_user? }`. Scope refusals return structured `403` JSON (`{ error: "denied", held, failed, need?, hint? }`). If the same agent is denied the same grant three times within 15 minutes, speaker locks out that request for 15 minutes (`retry_after`).
 
 ## The owner's side

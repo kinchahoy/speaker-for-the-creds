@@ -5,7 +5,7 @@ import { z } from "zod";
 import { render } from "../../guest/extensions/bottle-pi-interface/prompts.ts";
 import { privateIPv4 } from "../config.ts";
 import { StatusError } from "../grants.ts";
-import { definePlugin, ModelEntry, piModels, unique } from "../plugin.ts";
+import { definePlugin, ModelEntry, namedModels, piModels, unique } from "../plugin.ts";
 
 /** Why a local model server address is not usable, or undefined when it is: one loopback, RFC1918, or Tailscale IPv4 host:port. */
 export const localModelProblem = (upstream: string) => {
@@ -54,7 +54,7 @@ export const createLocalUpstream = ({ upstream, models, wake, apiKey }: LocalMod
     })().finally(() => (waking = undefined)));
 
   const modelSource = {
-    models: models.map(({ id, alias, label, contextWindow }) => ({ id: `local/${id}`, alias, label: `${label} (host-local)`, contextWindow })),
+    models: namedModels("local", models, "host-local"),
     providers: (host: string) => ({
       local: {
         baseUrl: `http://${host}/v1`,

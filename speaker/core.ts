@@ -558,6 +558,9 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
       ? { url: config.BROWSER_BROKER_URL, token: config.BROWSER_BROKER_TOKEN ?? '' }
       : undefined,
     publicOrigin: new URL(config.PUBLIC_URL).origin,
+    secretsOf,
+    granted: (site, id) =>
+      engine.grants().some((a) => a.id === id && a.kind === 'browser' && a.grant.resource === site),
     resources: () => ownerConfig.resources,
     wanted: (site) =>
       [...engine.approvals.values()].some(
@@ -637,6 +640,11 @@ export async function createCore(config: ReturnType<typeof readConfig>) {
           nextSecrets = Object.fromEntries(
             Object.entries(schema.parse(secrets)).filter((entry): entry is [string, string] => entry[1] !== undefined),
           )
+      }
+      if (kindName === 'browser' && nextSecrets.password) {
+        if (new URL(String(parsed.startUrl)).protocol !== 'https:')
+          throw new HTTPException(400, { message: 'A saved browser login requires an HTTPS start URL.' })
+        nextSecrets.browserUrl = String(parsed.startUrl)
       }
       await saveSecrets(credId, nextSecrets)
     }

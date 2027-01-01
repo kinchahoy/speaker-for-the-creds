@@ -10,6 +10,7 @@ import { BlockList, connect, createServer as createNetServer, isIP, isIPv4, type
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { createParser } from "eventsource-parser";
 import { RequestError, Server as ProxyServer } from "proxy-chain";
 import type { Sandbox as MicroVm } from "microsandbox";
 import { request, type Dispatcher } from "undici";
@@ -289,34 +290,34 @@ const forward = async (
   const chunks: Buffer[] = [];
   let total = 0;
   const tokens = tokenCounter();
-  let pending = "";
   const decoder = new TextDecoder();
-  const streaming = String(upstream.headers["content-type"] ?? "").includes("text/event-stream");
-  const accountingLimit = 1024 * 1024;
-  let discardedLine = false;
+  const stream =
+    options.record && String(upstream.headers["content-type"] ?? "").includes("text/event-stream")
+      ? createParser({
+          maxBufferSize: 1024 * 1024,
+          onEvent: ({ data }) => {
+            if (data.includes('"usage"')) tokens.add(data);
+          },
+          onError(error) {
+            if (error.type !== "max-buffer-size-exceeded") return;
+            note(options.record!.live, "Oversized model event skipped. Token usage may be incomplete.");
+            stream!.reset();
+          },
+        })
+      : undefined;
   if (options.record)
     upstream.body.on("data", (chunk: Buffer) => {
       if (total < limit) chunks.push(chunk.subarray(0, limit - total));
       total += chunk.length;
-      if (!streaming) return;
-      const text = decoder.decode(chunk, { stream: true });
-      for (const part of text.split(/(?<=\n)/)) {
-        if (!discardedLine && pending.length + part.length <= accountingLimit) pending += part;
-        else discardedLine = true;
-        if (part.endsWith("\n")) {
-          if (!discardedLine && pending.startsWith("data:") && pending.includes('"usage"')) tokens.add(pending.slice(5).trim());
-          pending = "";
-          discardedLine = false;
-        }
-      }
+      stream?.feed(decoder.decode(chunk, { stream: true }));
     });
   await pipeline(upstream.body, res).catch(() => undefined); // a dropped guest still leaves its call on record
   // The raw bodies, each cut at a cap: a streamed reply stays as its event stream.
   if (options.record) {
     const request = body.subarray(0, 8 * 1024 * 1024);
     const replyText = Buffer.concat(chunks).toString();
-    if (!streaming) tokens.add(replyText);
-    else if (!discardedLine && pending.startsWith("data:")) tokens.add(pending.slice(5) + decoder.decode());
+    if (stream) stream.feed(decoder.decode() + "\n\n");
+    else tokens.add(replyText);
     options.record.live.modelTokens += tokens.value();
     const line = {
       at: new Date().toISOString(),
