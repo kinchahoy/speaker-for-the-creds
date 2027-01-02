@@ -4,8 +4,29 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { startBottle } from "./fixture.ts";
-import { identityStore, runBlock } from "../src/standing.ts";
+import { cron, identityStore, runBlock } from "../src/standing.ts";
 import type { AgentFile } from "../src/grants.ts";
+
+test("the clock wakes due agents once and stops on shutdown", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: new Date(2027, 0, 2, 6, 59) });
+  const wakes: string[] = [];
+  const clock = cron({
+    templates: () =>
+      [
+        { id: "brief", schedule: "0 7 * * *" },
+        { id: "later", schedule: "0 8 * * *" },
+      ] as AgentFile[],
+    wake: async (id) => {
+      wakes.push(id);
+    },
+    watch: () => assert.fail("the clock needs no grant"),
+  });
+  t.mock.timers.tick(60_000);
+  await Promise.resolve();
+  clock.stop();
+  t.mock.timers.tick(3_600_000);
+  assert.deepEqual(wakes, ["brief"]);
+});
 
 test("a standing run's first message counts the runs and sums up the last three", () => {
   const file = { id: "life", schedule: "0 */3 * * *" } as AgentFile;

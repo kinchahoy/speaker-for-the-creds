@@ -1,19 +1,10 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import { StatusError } from "../grants.ts";
-import { definePlugin, type LocalModelStatus, type ModelSwitchState } from "../plugin.ts";
-import { createLocalUpstream, localModelSchema } from "./local-model.ts";
+import type { LocalModelStatus, ModelSwitchState } from "../plugin.ts";
+import { localPlugin } from "./local-model.ts";
 
 const Props = z.object({ default_generation_settings: z.object({ n_ctx: z.number().int().positive() }) });
-// llama.cpp reports the context it actually serves; other servers may not. Asking a router loads the model, which takes a while.
-export const llamaContextWindow = (endpoint: string, model: string, apiKey: string | undefined) =>
-  fetch(`http://${endpoint}/props?model=${encodeURIComponent(model)}`, {
-    headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
-    signal: AbortSignal.timeout(180_000),
-  })
-    .then(async (response) => Props.parse(await response.json()).default_generation_settings.n_ctx)
-    .catch(() => undefined);
-
 type LlamaModelRow = {
   id?: string;
   source?: string;
@@ -24,18 +15,17 @@ type LlamaSlot = { is_processing?: boolean };
 const normalizeStatus = (value?: string): LocalModelStatus["status"] =>
   value === "loaded" || value === "loading" || value === "sleeping" ? value : "unloaded";
 
-/**
- * A llama.cpp router-mode server (`llama-server --models-preset ...`) on the owner's machines.
- * Reuses local-model's upstream/wake/routing and adds preset discovery, `/slots` and `active_requests` busy detection, and switching with `POST /models/unload` and `/models/load`.
- */
-export default definePlugin({
-  schema: localModelSchema,
-  create: (options) => {
-    const { base, headers, ready, modelSource, hooks } = createLocalUpstream(options);
+export default localPlugin({
+  // Asking a router for its context window loads the model, which takes a while.
+  contextWindow: (request, model) =>
+    request(`/props?model=${encodeURIComponent(model)}`, 180_000)
+      .then(async (response) => Props.parse(await response.json()).default_generation_settings.n_ctx)
+      .catch(() => undefined),
+  switcher(options, request, ready) {
     const labels = new Map(options.models.map(({ id, label }) => [id, label]));
 
     const readPresets = async () => {
-      const res = await fetch(`${base}/models`, { headers, signal: AbortSignal.timeout(2_000) });
+      const res = await request("/models");
       if (!res.ok) throw new Error(`llama /models answered ${res.status}`);
       const { data } = (await res.json()) as { data?: LlamaModelRow[] };
       const rows = Array.isArray(data) ? data : [];
@@ -58,7 +48,7 @@ export default definePlugin({
       const activeRequests = activeRow?.status?.active_requests ?? 0;
       let busyReason = activeRequests > 0 ? `serving ${activeRequests} request${activeRequests > 1 ? "s" : ""} on ${activeEntry?.id}` : undefined;
       if (!busyReason && activeEntry?.status === "loaded") {
-        const response = await fetch(`${base}/slots?model=${encodeURIComponent(activeEntry.id)}`, { headers, signal: AbortSignal.timeout(2_000) })
+        const response = await request(`/slots?model=${encodeURIComponent(activeEntry.id)}`)
           .then((res) => (res.ok ? (res.json() as Promise<LlamaSlot[]>) : undefined))
           .catch(() => undefined);
         if (Array.isArray(response) && response.some((slot) => slot.is_processing === true)) busyReason = `serving a request on ${activeEntry.id}`;
@@ -76,12 +66,7 @@ export default definePlugin({
     };
 
     const post = async (action: "load" | "unload", model: string) => {
-      const res = await fetch(`${base}/models/${action}?wait=1`, {
-        method: "POST",
-        headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ model }),
-        signal: AbortSignal.timeout(30_000),
-      }).catch((error: Error) => {
+      const res = await request(`/models/${action}?wait=1`, 30_000, { model }).catch((error: Error) => {
         throw new StatusError(502, `could not reach llama server ${options.upstream}: ${error.message}`);
       });
       if (res.ok) return;
@@ -115,12 +100,7 @@ export default definePlugin({
       // The router can say "loaded" before its worker is ready. Unlike /props, tokenization wakes a sleeping worker.
       const signal = AbortSignal.timeout(Math.ceil((options.wake?.waitSeconds ?? 120) * 1_000));
       while (!signal.aborted) {
-        const res = await fetch(`${base}/tokenize`, {
-          method: "POST",
-          headers: { ...headers, "content-type": "application/json" },
-          body: JSON.stringify({ model, content: "." }),
-          signal,
-        }).catch(() => undefined);
+        const res = await request("/tokenize", signal, { model, content: "." }).catch(() => undefined);
         if (res) {
           const text = await res.text();
           if (res.ok) return;
@@ -132,17 +112,6 @@ export default definePlugin({
       throw new StatusError(502, `timed out waiting for llama server to load "${model}"`);
     };
 
-    return {
-      models: {
-        ...modelSource,
-        switcher: { prefix: "local/", status, switchTo },
-      },
-      hooks: {
-        ...hooks,
-        "agent:launch:before": async ({ model }) => {
-          if (model.startsWith("local/")) await switchTo(model.slice("local/".length));
-        },
-      },
-    };
+    return { prefix: "local/", status, switchTo };
   },
 });

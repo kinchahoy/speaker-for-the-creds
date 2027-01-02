@@ -6,10 +6,8 @@ import { homedir, platform, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import * as p from "@clack/prompts";
 import { z } from "zod";
-import { bottleHome, configPathFromEnv, installHome, microsandboxHome, validateConfig } from "./src/config.ts";
-// After config.ts: local-model.ts imports config.ts, which registers local-model.ts.
-import { llamaContextWindow } from "./src/plugins/local-llama.ts";
-import { localModelProblem } from "./src/plugins/local-model.ts";
+import { bottleHome, configPathFromEnv, discoverContextWindow, installHome, microsandboxHome, validateConfig } from "./src/config.ts";
+import { localModelProblem, localRequest } from "./src/plugins/local-model.ts";
 import { answered, ask, fail, ok } from "../speaker/init.ts";
 
 export type BottleFlags = {
@@ -84,7 +82,7 @@ async function askText(
 
 async function pickModel(endpoint: string, wanted: string | undefined, yes: boolean, apiKey: string | undefined) {
   const url = `http://${endpoint}/v1/models`;
-  const get = (key: string | undefined) => fetch(url, { headers: key ? { authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(5_000) });
+  const get = (key: string | undefined) => localRequest(endpoint, key).request("/v1/models", 5_000);
   const unanswered = () => fail(`the model server did not answer ${url} with a model list`, "start it, or correct the host:port (an OpenAI-compatible server)");
   let response = await get(apiKey).catch(unanswered);
   if (response.status === 401 && !apiKey && !yes) {
@@ -182,7 +180,7 @@ export async function initBottle(flags: BottleFlags) {
   const local = example.plugins["local-model"];
   const known = local.models.find((entry: { id: string }) => entry.id === model);
   if (model) {
-    const window = size ?? (await llamaContextWindow(endpoint, model, picked?.apiKey));
+    const window = size ?? (await discoverContextWindow?.(localRequest(endpoint, picked?.apiKey).request, model));
     if (!window) p.log.warn(`${endpoint} did not report a context size: set contextWindow on the model in config.json, or Pi assumes 128k.`);
     config.plugins["local-model"] = { upstream: endpoint, models: [{ ...known, id: model, contextWindow: window }], apiKey: picked?.apiKey };
     // A 16 GB machine holding a local model has room for one VM beside it.

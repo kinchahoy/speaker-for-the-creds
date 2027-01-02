@@ -10,7 +10,7 @@ import { transition } from "../../speaker/lifecycle.ts";
 import { availableModels, findModel, modelServices, modelSwitcher, plugins, type Config } from "./config.ts";
 import { note } from "./plugin.ts";
 import { boot, type Boot, type Guest, type Live } from "./sandbox.ts";
-import { active, runBlock, identityStore } from "./standing.ts";
+import { active, runBlock, identityStore, triggerHost, type Trigger } from "./standing.ts";
 import { expandHome, givenAtLaunch, loadAgentFiles, launchRequest, type AgentFile, proxyHosts, siteRef, StatusError, unexpired } from "./grants.ts";
 import { grantChange, pi, sessionPath, writeGrantChange, writeGuestConfig, type Catalog } from "./pi.ts";
 import { speakerCa, speakerClient, watchGrants, type Grant, type Snapshot } from "./speaker.ts";
@@ -244,11 +244,31 @@ const resolveModel = (config: Config, wanted?: string) => {
   return found;
 };
 
+export const NewAgent = z.strictObject({
+  name: z.string().min(1).max(80).optional(),
+  template: z.string(),
+  model: z.string().optional(),
+  /** A one-shot launch: the service submits this prompt once Pi is ready. */
+  prompt: z.string().trim().min(1).max(20_000).optional(),
+  /** Whether the owner is at the terminal to answer questions; defaults to attended (the CLI sends false for a detached run). */
+  attended: z.boolean().optional(),
+  /** Calendar hours until the service archives the agent; the template's maxRuntimeHours caps it. */
+  hours: z.number().positive().optional(),
+  /** Compact Pi's context once it passes this many tokens (needs the model's contextWindow); the template's compactAt is the default. */
+  compactAt: z.number().int().positive().optional(),
+  /** Speaker shares to ask for on the launch card, `<share>[:rw]`. */
+  shares: z
+    .array(z.string().regex(/^[a-zA-Z0-9_-]+(:rw)?$/, "a share name, optionally :rw"))
+    .max(10)
+    .optional(),
+});
+
 export class Agents {
   readonly byId = new Map<string, Agent>();
   readonly byGuestToken = new Map<string, Agent>();
   readonly #report: ReturnType<typeof watchGrants>;
   readonly #boot: Boot;
+  readonly #triggers: ReturnType<Trigger>[];
   #requests: Snapshot["requests"] = [];
   readonly #identities: ReturnType<typeof identityStore>;
   #ready = new Set<string>();
@@ -264,6 +284,8 @@ export class Agents {
     this.#boot = vm;
     this.speaker = speakerClient(config, hostToken);
     this.#identities = identityStore(`${config.stateRoot}/standing.json`);
+    const host = triggerHost(this);
+    this.#triggers = plugins(config).triggers.map((start) => start(host));
     this.#report = watchGrants(config, hostToken, (snapshot) => this.#onSnapshot(snapshot), catalog);
   }
 
@@ -275,8 +297,12 @@ export class Agents {
     this.catalog = catalog;
     this.#report.catalog(catalog);
   };
-  /** Closes the connection to speaker (the agents stay as they are). */
-  stop = () => this.#report.stop();
+  keepAlive = () => this.occupied().length > 0 || this.#triggers.some((t) => t.keepAlive());
+  stopTriggers = () => this.#triggers.splice(0).forEach((trigger) => trigger.stop());
+  stop = () => {
+    this.stopTriggers();
+    this.#report.stop();
+  };
   /** One line on the link to speaker. */
   speakerStatus = () => this.#report.status();
   get = (id: string) => {
@@ -295,51 +321,34 @@ export class Agents {
   };
 
   // Reserve a slot and name before waiting for a cold model or VM. Events and the clock can arrive together.
-  #launching = new Map<string, string>();
+  #launching = new Set<Pick<Agent, "id" | "name" | "slug" | "model">>();
+  occupied = (includeClosing = false) => [
+    ...this.#launching,
+    ...this.list().filter((agent) => !closed(agent) || (includeClosing && agent.state === "closing")),
+  ];
 
-  async create(input: {
-    name?: string;
-    template: string;
-    model?: string;
-    prompt?: string;
-    attended?: boolean;
-    hours?: number;
-    shares?: string[];
-    /** A scheduled run (see fire): the agent file's body goes into the system prompt and its speaker identity is kept. */
-    standing?: boolean;
-    /** Compaction threshold in tokens; the template's compactAt is the default. */
-    compactAt?: number;
-  }): Promise<Agent> {
-    // Closed and failed-archive agents stay listed for the owner but no longer hold a slot.
-    if (this.#launching.size + this.list().filter((agent) => !closed(agent)).length >= this.config.maxAgents)
-      throw new StatusError(409, `already running ${this.config.maxAgents} agents`);
-    const template = this.templates().find(({ id }) => id === input.template);
+  async create(input: z.infer<typeof NewAgent> & { standing?: AgentFile }): Promise<Agent> {
+    const occupied = this.occupied();
+    if (occupied.length >= this.config.maxAgents) throw new StatusError(409, `already running ${this.config.maxAgents} agents`);
+    const template = input.standing ?? this.templates().find(({ id }) => id === input.template);
     if (!template) throw new StatusError(400, `no template ${input.template}`);
     const name = input.name ?? template.id;
     const { id: model, contextWindow } = resolveModel(this.config, input.model ?? template.model);
     const switcher = modelSwitcher(this.config);
     if (switcher && model.startsWith(switcher.prefix)) {
-      const conflict = this.list().find((agent) => !closed(agent) && agent.model.startsWith(switcher.prefix) && agent.model !== model);
-      if ([...this.#launching.values()].some((other) => other.startsWith(switcher.prefix) && other !== model))
-        throw new StatusError(409, "another local model is starting");
+      const conflict = occupied.find((agent) => agent.model.startsWith(switcher.prefix) && agent.model !== model);
       if (conflict)
-        throw new StatusError(409, `local model is locked to ${conflict.model.slice(switcher.prefix.length)} by open agent ${conflict.name} (${conflict.id})`);
+        throw new StatusError(409, `local model is locked to ${conflict.model.slice(switcher.prefix.length)} by agent ${conflict.name} (${conflict.id})`);
     }
     const slug = slugify(name);
     // Two live agents with one name would share /space/current read-write.
-    const sameName = this.list().find((agent) => !closed(agent) && agent.slug === slug);
+    const sameName = occupied.find((agent) => agent.slug === slug);
     if (sameName) throw new StatusError(409, `agent ${sameName.name} (${sameName.id}) is already running under the name ${slug}; stop it or pass --name`);
-    if (this.#launching.has(slug)) throw new StatusError(409, `agent ${slug} is already starting`);
-    this.#launching.set(slug, model);
-    try {
-      return await this.#launch(input, template, name, slug, model, contextWindow);
-    } catch (error) {
-      this.#launching.delete(slug);
-      throw error;
-    }
-  }
-
-  async #launch(input: Parameters<Agents["create"]>[0], template: AgentFile, name: string, slug: string, model: string, contextWindow?: number) {
+    const id = randomBytes(4).toString("hex");
+    using slot = new DisposableStack();
+    const reservation = { id, name, slug, model };
+    this.#launching.add(reservation);
+    slot.defer(() => this.#launching.delete(reservation));
     const prompt = input.prompt ?? template.prompt;
     const standing = input.standing ? (template.prompt ?? "") : undefined;
     const attended = input.attended ?? true;
@@ -383,7 +392,6 @@ export class Agents {
       if (disk.bavail * disk.bsize < GiB * 1024 ** 3) throw new Error(`the ${label} filesystem has less than ${GiB} GiB free`);
     }
 
-    const id = randomBytes(4).toString("hex");
     const workDir = `${this.config.stateRoot}/agents/${id}/work`;
     const guestConfigDir = `${this.config.stateRoot}/agents/${id}/guest-config`;
     const outputDir = `${this.config.outputRoot}/${stamp(new Date())}--${slug}--${id}`;
@@ -501,7 +509,7 @@ export class Agents {
       live,
       guest,
     };
-    this.#launching.delete(slug);
+    slot.dispose();
     this.byId.set(id, agent);
     this.byGuestToken.set(guestToken, agent);
     // A launch prompt is sent once, to a fresh session: if the hosted model's service were not granted yet, that first
@@ -583,7 +591,7 @@ export class Agents {
 
   /** Replaces every agent's grants with a speaker snapshot, then reports what is in effect. */
   #onSnapshot({ grants, requests, ready, silent, hostReads }: Snapshot) {
-    void plugins(this.config).hooks.callHook("host:reads", this, silent ? undefined : hostReads);
+    for (const trigger of this.#triggers) trigger.reads?.(silent ? undefined : hostReads);
     this.#requests = requests;
     this.#ready = new Set(ready);
     this.#grants = grants;
@@ -702,34 +710,26 @@ export class Agents {
   }
 
   /** An event can start an owner-written file, never a schedule created by an agent's grant. */
-  wake(id: string, event: string) {
-    const file = this.templates().find((file) => file.id === id);
-    if (!file || this.#identities.get(id)?.granted) throw new Error(`no owner-written agent file for ${id}`);
-    if (active(file, new Date())) return this.fire(file, event);
-  }
-
-  /**
-   * Starts one scheduled run of an agent file, unattended, under the file's id. A run still going is not doubled up. A speaker
-   * that no longer knows the stored identity (idle agents are swept after 7 days) gets a new one, once.
-   */
-  async fire(file: AgentFile, event?: string) {
-    const slug = slugify(file.id);
+  async wake(id: string, event?: string) {
     const trigger = event ? `event ${event}` : "scheduled run";
-    if (this.#launching.has(slug) || this.list().some((agent) => agent.slug === slug && (!closed(agent) || agent.state === "closing")))
-      return console.log(`${trigger} of ${file.id} skipped: the last one is still running`);
     try {
-      const past = finishedAgents(this.config.outputRoot, Infinity).filter(({ name }) => name === file.id);
-      const input = { template: file.id, name: file.id, attended: false, standing: true, prompt: runBlock(file, past, new Date(), event) };
+      const file = this.templates().find((file) => file.id === id);
+      if (!file || (event && this.#identities.get(id)?.granted)) throw new Error(`no owner-written agent file for ${id}`);
+      if ((!event && !file.schedule) || !active(file, new Date())) return;
+      const slug = slugify(id);
+      if (this.occupied(true).some((agent) => agent.slug === slug)) return console.log(`${trigger} of ${id} skipped: the last one is still running`);
+      const past = finishedAgents(this.config.outputRoot, Infinity).filter(({ name }) => name === id);
+      const input = { template: id, attended: false, standing: file, prompt: runBlock(file, past, new Date(), event) };
       const agent = await this.create(input).catch((error: Error) => {
         if (!/returned 404/.test(error.message)) throw error;
-        this.#identities.drop(file.id);
+        this.#identities.drop(id);
         return this.create(input);
       });
-      agent.onFailure = (reason) => this.#report.failed(file.id, reason);
-      console.log(`${trigger} of ${file.id} started`);
+      agent.onFailure = (reason) => this.#report.failed(id, reason);
+      console.log(`${trigger} of ${id} started`);
     } catch (error) {
-      console.error(`${trigger} of ${file.id} failed: ${(error as Error).message}`);
-      this.#report.failed(file.id, "Could not start");
+      console.error(`${trigger} of ${id} failed: ${(error as Error).message}`);
+      this.#report.failed(id, "Could not start");
     }
   }
 

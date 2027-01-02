@@ -39,11 +39,11 @@ Bottle stores its host token and active runs in `state/`, archives in `output/`,
 | `plugins` | The optional parts this bottle runs, one block each; a plugin is on when its block is there. See Plugins. |
 | `roles` | Optional names an agent can ask for instead of a model, each pointing at a model id or alias: `{ "local-best": "muse", "local-fast": "qwen435b" }`. To move every agent on a role to a new model, change its line and restart bottle. An agent that names a model directly keeps that model. |
 | `agentsDir` | Folder of agent files, one `<id>.md` per launch template; default `<install folder>/agents`. See below. |
-| `idleStopMinutes` | Default 10. A service that `bottle run` started stops after this long with no open agents. |
+| `idleStopMinutes` | Default 10. A service started by `bottle run` stops after this many idle minutes. A starting or running agent, a schedule or a configured event listener keeps it up. |
 
 ### Plugins
 
-A plugin is code that adds an ability. The ones here run on the host; the Pi extensions and MCP servers that run in the VM are plugins too (`ext:` and `mcp:` items in `catalog.json`, since Pi calls them extensions). A [pack](../README.md#plugins-and-packs) is configuration that lists the plugins it needs. Each bottle plugin is one file in `src/plugins/`. It can add a model source (the models it offers, Pi's provider entry, where the model door (the VM's connection for model calls) sends those calls, the speaker grant a model needs) and hook lifecycle points: `service:start|stop`, `host:reads` (HTTP resources approved for the host), `agent:launch:before|after`, `agent:archive:before|after` and, in the CLI, `client:detached`. A `before` hook that throws stops the action. Hooks run through [hookable](https://github.com/unjs/hookable). Plugins always run in one fixed order, whatever the order in `config.json`: hosted-models, local-model, local-llama, home-assistant-events, herdr, transcript-export.
+The owner enables a host plugin by adding its block to `plugins` in `config.json`. A [pack](../README.md#plugins-and-packs) lists the plugins it needs. Pi extensions and MCP servers run inside the VM and appear in `catalog.json`.
 
 | Plugin | Options | What it does |
 | --- | --- | --- |
@@ -51,10 +51,16 @@ A plugin is code that adds an ability. The ones here run on the host; the Pi ext
 | `local-model` | `upstream`, `models`, optional `wake` | A model server on the owner's machines. `upstream` is a literal loopback, RFC1918 or Tailscale IPv4 `host:port` (or `localhost`). Before a launch on it, no `/v1/models` answer in 2 seconds fails the launch. `wake: { command, waitSeconds: 180 }` runs the command once for a server that sleeps (for example a Home Assistant webhook) and waits; it also runs when a call cannot reach the server. `apiKey` is sent as a bearer token to a server that demands one (Unsloth Studio, `llama-server --api-key`); it stays on the host, in `config.json`. Needs no grant. |
 | `local-llama` | as `local-model` | A llama.cpp router-mode server (`llama-server --models-preset`). Lists its presets and switches the loaded one, unloading an idle model first, with `bottle model [name]` or when an agent launches on another one (`--force` if busy, `--json`); the Herdr mod shows it under Local servers. Before launch it asks the selected worker to tokenize one character. If the worker is still loading, Bottle waits up to `wake.waitSeconds` (120 seconds without wake) before failing the launch. |
 | `home-assistant-events` | `resource`, `events` | [Wake an agent on a Home Assistant event](#home-assistant-events) through Speaker. |
-| `transcript-export` | `{}` | Pi's HTML transcript in the archive's `_control`. |
 | `herdr` | `{}` | A detached agent opens as a tab in the Herdr app (see Build and run). Needs `hc` on `PATH`. |
+| `transcript-export` | `{}` | Pi's HTML transcript in the archive's `_control`. |
 
 Each model needs an `id`. The display label defaults to that ID. Optional fields are `label`, a short `alias` unique across plugins, and `contextWindow` in tokens. Pi assumes 128k when the size is unknown. Use `local-model` for an OpenAI-compatible endpoint. Only `local-llama` manages llama.cpp presets. A role such as `local-best` lets agent files keep the same name when the owner changes providers.
+
+**Adding a host plugin.** Define it in [src/plugins](src/plugins) and register it in [config.ts](src/config.ts). The registry determines the order. A plugin can provide any combination of these features.
+
+- A **model source** lists models, configures Pi and routes calls. The [local provider helper](src/plugins/local-model.ts) shares authentication, health checks and startup. Context discovery and model switching are optional. A starting agent holds the same model lock as a running one.
+- A **trigger** calls `wake` with an agent ID. The [built-in clock](src/standing.ts) follows each file's schedule. [Home Assistant](src/plugins/home-assistant-events.ts) also supplies the event name from the owner's mapping. Its `watch` helper requests a read grant once and closes the streams when access ends. Each trigger tells Bottle when to stay awake and how to stop.
+- A **hook** runs at service start or stop, before or after launch or archival, or when the CLI detaches. A failing before hook stops the action. [plugin.ts](src/plugin.ts) lists the [hookable](https://github.com/unjs/hookable) callbacks.
 
 ## Build and run
 

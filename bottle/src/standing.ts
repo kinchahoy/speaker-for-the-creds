@@ -46,16 +46,48 @@ export const scheduleInfo = (file: AgentFile) =>
 /** True until the day (or time) in `until` has passed. */
 export const active = (file: AgentFile, now: Date) => !file.until || Date.parse(file.until) > now.getTime();
 
-/**
- * Once a minute, re-reads the agent files (so edits apply) and starts each scheduled one whose cron matches this minute.
- * A missed minute is not made up, and a failed start is logged, not retried.
- */
-export const startScheduler = (agents: Agents) =>
-  new Cron("* * * * *", { protect: true }, async () => {
-    try {
-      const minute = new Date(Math.floor(Date.now() / 60_000) * 60_000);
-      for (const file of agents.templates()) if (file.schedule && active(file, minute) && new Cron(file.schedule).match(minute)) await agents.fire(file);
-    } catch (error) {
-      console.error(`scheduler: ${(error as Error).message}`);
-    }
+type Listener = { keepAlive: () => boolean; stop: () => void; reads?: (resources?: string[]) => void };
+export type Subscribe = (path: string) => Promise<Response>;
+
+/** Only the first snapshot may prompt the owner. A revoke or lost link aborts all streams for this grant. */
+export const triggerHost = (agents: Agents): TriggerHost => ({
+  templates: agents.templates,
+  wake: agents.wake.bind(agents),
+  watch(resource, reason, listen) {
+    let asked = false;
+    let stream: AbortController | undefined;
+    const stop = () => {
+      stream?.abort();
+      stream = undefined;
+    };
+    return {
+      keepAlive: () => true,
+      stop,
+      reads(resources) {
+        if (!resources) return stop();
+        const allowed = resources.includes(resource);
+        if (!asked && !allowed)
+          void agents.speaker.request({ want: [`${resource}.read`], duration: "30d", reason }).catch((error: Error) => console.error(error.message));
+        asked = true;
+        if (!allowed) return stop();
+        if (stream) return;
+        stream = new AbortController();
+        const { signal } = stream;
+        listen((path) => agents.speaker.subscribe(resource, path, signal), signal);
+      },
+    };
+  },
+});
+type TriggerHost = Pick<Agents, "templates" | "wake"> & {
+  watch(resource: string, reason: string, listen: (subscribe: Subscribe, signal: AbortSignal) => void): Listener;
+};
+export type Trigger = (host: TriggerHost) => Listener;
+
+/** Agent files opt into the built-in trigger. Read them anew each minute so edits take effect. */
+export const cron: Trigger = ({ templates, wake }) => {
+  const job = new Cron("* * * * *", { protect: true, catch: (error) => console.error("scheduler:", error) }, async () => {
+    const minute = new Date(Math.floor(Date.now() / 60_000) * 60_000);
+    for (const file of templates()) if (file.schedule && new Cron(file.schedule).match(minute)) await wake(file.id);
   });
+  return { keepAlive: () => templates().some((file) => file.schedule), stop: () => job.stop() };
+};

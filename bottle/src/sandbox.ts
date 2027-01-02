@@ -16,12 +16,12 @@ import type { Sandbox as MicroVm } from "microsandbox";
 import { request, type Dispatcher } from "undici";
 import { z } from "zod";
 import { render } from "../guest/extensions/bottle-pi-interface/prompts.ts";
-import { microsandboxHome, modelServices, plugins, PRIVATE_SUBNETS, type Config } from "./config.ts";
+import { microsandboxHome, modelServices, plugins, type Config } from "./config.ts";
 import { note, type Route } from "./plugin.ts";
 import { speakerApi } from "./speaker.ts";
 import { coversAny, errorBody } from "../../speaker/grants.ts";
 import { newSshKey } from "../../speaker/sshkey.ts";
-import { codes, speakerRequestAllowed, unexpired, type Timed } from "./grants.ts";
+import { codes, PRIVATE_SUBNETS, speakerRequestAllowed, unexpired, type Timed } from "./grants.ts";
 
 /** The live grant view the doors read. Each speaker snapshot replaces these entries; every use checks expiry. */
 export type Live = {

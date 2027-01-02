@@ -8,9 +8,9 @@ import { hc as honoClient, type InferResponseType } from "hono/client";
 import { Command, InvalidArgumentError, Option } from "commander";
 import { z } from "zod";
 import { attach } from "./sandbox.ts";
-import { bottlePid, type ControlApi } from "./server.ts";
+import { bottlePid, localModel, type ControlApi } from "./server.ts";
 import { registerHost } from "./speaker.ts";
-import { bottleHome, configPathFromEnv, controlOrigin, findModel, loadConfig, modelSwitcher, plugins, type Config } from "./config.ts";
+import { bottleHome, configPathFromEnv, controlOrigin, findModel, loadConfig, plugins, type Config } from "./config.ts";
 import { givenAtLaunch, loadAgentFiles } from "./grants.ts";
 import { loadCatalog } from "./pi.ts";
 import { local, scheduleInfo } from "./standing.ts";
@@ -381,26 +381,12 @@ program
   .option("--json", "print JSON")
   .action(async (name: string | undefined, { force, json }: { force?: boolean; json?: boolean }) => {
     const { config, control, controlApi, api } = connect();
-    let state: {
-      up: boolean;
-      active?: string;
-      busy?: boolean;
-      holders: { id: string; name: string; model: string }[];
-      lockReason?: string;
-      models: { id: string; label: string; status: string }[];
-    };
-    if (await isUp(control)) {
-      state = name
-        ? await api(controlApi["local-model"].$post({ json: { model: name, ...(force && { force }) } }))
+    const change = name ? { model: name, force } : undefined;
+    const state = !(await isUp(control))
+      ? await localModel(config, change)
+      : change
+        ? await api(controlApi["local-model"].$post({ json: change }))
         : await api(controlApi["local-model"].$get());
-    } else {
-      const switcher = modelSwitcher(config);
-      if (!switcher) throw new Error("no switchable local model plugin is enabled in config.json");
-      if (name) await switcher.switchTo(name, { force });
-      const raw = await switcher.status();
-      const lockReason = raw.busy ? (raw.busyReason ?? `serving a request on ${raw.active}`) : undefined;
-      state = { ...raw, holders: [], ...(lockReason && { lockReason }) };
-    }
     if (json) return void console.log(JSON.stringify(state));
     if (!state.up) return void console.log("local model server is not answering");
     console.log(`active: ${state.active ?? "none"}${state.lockReason ? ` (locked: ${state.lockReason})` : ""}`);

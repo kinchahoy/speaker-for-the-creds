@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { BlockList, isIPv4 } from "node:net";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -137,6 +138,18 @@ export const launchRequest = (template: Template, agentId: string, extra: GrantI
 /** An entry carries its own expiry; every use compares it with the current time. */
 export type Timed = { expiresAt: string | null };
 export const unexpired = <T extends Timed>(entries: T[]) => entries.filter((entry) => entry.expiresAt === null || Date.parse(entry.expiresAt) > Date.now());
+
+export const PRIVATE_SUBNETS = [
+  ["127.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["172.16.0.0", 12],
+  ["192.168.0.0", 16],
+  ["100.64.0.0", 10], // Tailscale
+] as const;
+const lan = new BlockList();
+for (const [network, prefix] of PRIVATE_SUBNETS) lan.addSubnet(network, prefix, "ipv4");
+/** One loopback, RFC1918, or Tailscale IPv4 address: the only addresses bottle binds or sends a model call to. */
+export const privateIPv4 = (ip: string) => isIPv4(ip) && lan.check(ip);
 
 /** Speaker owns approvals and the grant grammar (speaker/grants.ts); bottle adds the stricter shape of a site ref. */
 const host = z.hostname().refine((value) => value === value.toLowerCase());

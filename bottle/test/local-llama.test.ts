@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
+import { localModel } from "../src/server.ts";
 import { control, listen, port, startBottle } from "./fixture.ts";
 
 test("local-llama discovers presets, locks on active slots and open agents, and switches via POST /models/load", async (t) => {
@@ -129,7 +130,9 @@ test("local-llama discovers presets, locks on active slots and open agents, and 
 
   // An open bottle agent on local/flashnext locks switching to qwen27b and blocks launching a conflicting local model.
   f.config.roles = { "local-fast": "flash" };
-  const agent = await f.agents.create({ template: "work", model: "local-fast" });
+  const starting = f.agents.create({ template: "work", model: "local-fast" });
+  await assert.rejects(localModel(f.config, { model: "qwen27b" }, f.agents), /locked by work/);
+  const agent = await starting;
   assert.equal(agent.model, "local/flashnext");
   const lockedRes = await fetch(`${base}/api/local-model`, {
     method: "POST",

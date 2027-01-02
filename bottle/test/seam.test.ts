@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -119,7 +119,11 @@ test("a prompted hosted-model agent waits for Speaker's startup coverage before 
 test("a scheduled run ending without DONE reports once through the approved host", async (t) => {
   const { agents, speaker } = await startBottle(t);
   await until(() => agents.speakerStatus().startsWith("connected"));
-  await agents.fire({ ...agents.templates()[0]!, schedule: "0 7 * * *" });
+  const { file, id, ...template } = agents.templates()[0]!;
+  assert.equal(agents.keepAlive(), false);
+  await writeFile(file, `---\n${JSON.stringify({ ...template, schedule: "0 7 * * *" })}\n---\n`);
+  assert.equal(agents.keepAlive(), true);
+  await agents.wake(id);
   const agent = agents.list()[0]!;
   await agents.close(agent);
   const audit = () => readFile(join(speaker.dataDir, "audit.jsonl"), "utf8");
@@ -137,6 +141,7 @@ test("a scheduled run ending without DONE reports once through the approved host
 
 test("Home Assistant events need a host grant and can only wake the configured agent", async (t) => {
   const { agents, speaker, up, hostToken } = await startBottle(t, { "home-assistant-events": { resource: "plain", events: { inbox_ready: "work" } } });
+  assert.ok(agents.keepAlive());
   await until(async () => (await speaker.pending()).length === 1);
   await speaker.form("/resources/save", {
     id: "plain",

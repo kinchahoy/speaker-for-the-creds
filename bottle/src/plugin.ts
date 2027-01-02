@@ -1,22 +1,18 @@
 import { z } from "zod";
 import type { GrantInput } from "../../speaker/kinds/types.ts";
-import type { Agent, Agents } from "./agents.ts";
+import type { Agent } from "./agents.ts";
+import type { Trigger } from "./standing.ts";
 
-/**
- * What a bottle plugin is: optional model sources and hooks, built from its own block under `plugins` in config.json.
- * A plugin is on when config.json has its block. The registry is `pluginSchemas` in config.ts.
- */
 /** Appends to an agent's event log, keeping the newest 2,000. Here, not in sandbox.ts, so plugins need not import it. */
 export const note = (live: { events: { at: string; text: string }[] }, text: string) => {
   live.events.push({ at: new Date().toISOString(), text });
   if (live.events.length > 2_000) live.events.splice(0, live.events.length - 2_000);
 };
 
-export type Plugin = { models?: ModelSource; hooks?: Partial<Hooks> };
+export type Plugin = { models?: ModelSource; trigger?: Trigger; hooks?: Partial<Hooks> };
 
 /** Lifecycle points a plugin can hook. A `before` hook that throws stops the action; hooks run in pluginSchemas order (config.ts), whatever the order in config.json. */
 export type Hooks = {
-  "host:reads": (agents: Agents, resources: string[] | undefined) => void;
   "service:start": () => void | Promise<void>;
   "service:stop": () => void | Promise<void>;
   "agent:launch:before": (launch: { model: string }) => void | Promise<void>;

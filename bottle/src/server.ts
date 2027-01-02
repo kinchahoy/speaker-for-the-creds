@@ -12,31 +12,9 @@ import { errorBody } from "../../speaker/grants.ts";
 import { codes, StatusError } from "./grants.ts";
 import { loadCatalog } from "./pi.ts";
 import { readHostToken } from "./speaker.ts";
-import { startScheduler } from "./standing.ts";
-import { closed, finishedAgents, Agents, type Agent } from "./agents.ts";
+import { closed, finishedAgents, Agents, NewAgent, type Agent } from "./agents.ts";
 
 type Env = { Variables: { agent: Agent } };
-
-const NewAgent = z
-  .object({
-    name: z.string().min(1).max(80).optional(),
-    template: z.string(),
-    model: z.string().optional(),
-    /** A one-shot launch: the service submits this prompt once Pi is ready. */
-    prompt: z.string().trim().min(1).max(20_000).optional(),
-    /** Whether the owner is at the terminal to answer questions; defaults to attended (the CLI sends false for a detached run). */
-    attended: z.boolean().optional(),
-    /** Calendar hours until the service archives the agent; the template's maxRuntimeHours caps it. */
-    hours: z.number().positive().optional(),
-    /** Compact Pi's context once it passes this many tokens (needs the model's contextWindow); the template's compactAt is the default. */
-    compactAt: z.number().int().positive().optional(),
-    /** Speaker shares to ask for on the launch card, `<share>[:rw]`. */
-    shares: z
-      .array(z.string().regex(/^[a-zA-Z0-9_-]+(:rw)?$/, "a share name, optionally :rw"))
-      .max(10)
-      .optional(),
-  })
-  .strict();
 
 /** Every error answers speaker's shape, `{ error, message, next? }`: a StatusError or Hono's own HTTPException (a bad token, malformed JSON) carries its status, bad input is 400, anything else 500. */
 export const failure: ErrorHandler = (error, context) => {
@@ -46,6 +24,33 @@ export const failure: ErrorHandler = (error, context) => {
   const message = error instanceof z.ZodError ? z.prettifyError(error) : error.message;
   const next = error instanceof StatusError ? error.next : undefined;
   return context.json(errorBody(codes[status], message, next === undefined ? {} : { next }), status);
+};
+
+const modelChange = z.strictObject({ model: z.string().min(1), force: z.boolean().optional() });
+const jsonBody = <S extends z.ZodType>(schema: S) => validator("json", (body) => schema.parse(body));
+
+/** The CLI uses this directly when Bottle is down. The service also accounts for agents still booting. */
+export const localModel = async (config: Config, change?: z.infer<typeof modelChange>, agents?: Agents) => {
+  const switcher = modelSwitcher(config);
+  if (!switcher) throw new StatusError(404, "no switchable local model plugin is enabled");
+  const holders = () =>
+    (agents?.occupied() ?? [])
+      .filter((a) => a.model.startsWith(switcher.prefix))
+      .map(({ id, name, model }) => ({ id, name, model: model.slice(switcher.prefix.length) }));
+  const describe = (list: ReturnType<typeof holders>) => list.map((h) => `${h.name} (${h.model})`).join(", ");
+  if (change) {
+    const conflicts = holders().filter((h) => h.model !== change.model);
+    if (conflicts.length && !change.force) throw new StatusError(409, `local model is locked by ${describe(conflicts)}; stop them or pass --force`);
+    await switcher.switchTo(change.model, { force: change.force });
+  }
+  const state = await switcher.status();
+  const open = holders();
+  const lockReason = open.length
+    ? `open agent${open.length > 1 ? "s" : ""}: ${describe(open)}`
+    : state.busy
+      ? (state.busyReason ?? `serving a request on ${state.active}`)
+      : undefined;
+  return { ...state, holders: open, lockReason };
 };
 
 /** The owner's CLI drives this API. Browsers carry an Origin header, so any request with one is refused. */
@@ -78,22 +83,6 @@ export const startControl = (config: Config, agents: Agents) => {
       title: agent.title,
     }));
 
-  const localModelState = async () => {
-    const switcher = modelSwitcher(config);
-    if (!switcher) throw new StatusError(404, "no switchable local model plugin is enabled");
-    const state = await switcher.status();
-    const holders = agents
-      .list()
-      .filter((agent) => !closed(agent) && agent.model.startsWith(switcher.prefix))
-      .map((agent) => ({ id: agent.id, name: agent.name, model: agent.model.slice(switcher.prefix.length) }));
-    const lockReason = holders.length
-      ? `open agent${holders.length > 1 ? "s" : ""}: ${holders.map((h) => `${h.name} (${h.model})`).join(", ")}`
-      : state.busy
-        ? (state.busyReason ?? `serving a request on ${state.active}`)
-        : undefined;
-    return { ...state, holders, ...(lockReason && { lockReason }) };
-  };
-
   const routes = app
     .get("/api/state", (context) =>
       context.json({
@@ -106,35 +95,10 @@ export const startControl = (config: Config, agents: Agents) => {
         hasModelSwitcher: Boolean(modelSwitcher(config)),
       }),
     )
-    .get("/api/local-model", async (context) => context.json(await localModelState()))
-    .post(
-      "/api/local-model",
-      validator("json", (body) =>
-        z
-          .object({ model: z.string().min(1), force: z.boolean().optional() })
-          .strict()
-          .parse(body),
-      ),
-      async (context) => {
-        const switcher = modelSwitcher(config);
-        if (!switcher) throw new StatusError(404, "no switchable local model plugin is enabled");
-        const { model, force } = context.req.valid("json");
-        const holders = agents
-          .list()
-          .filter((agent) => !closed(agent) && agent.model.startsWith(switcher.prefix) && agent.model !== `${switcher.prefix}${model}`);
-        if (holders.length && !force)
-          throw new StatusError(
-            409,
-            `local model is locked by ${holders.map((a) => `${a.name} (${a.model.slice(switcher.prefix.length)})`).join(", ")}; stop them or pass --force`,
-          );
-        await switcher.switchTo(model, { force });
-        return context.json(await localModelState());
-      },
-    )
-    .post(
-      "/api/agents",
-      validator("json", (body) => NewAgent.parse(body)),
-      async (context) => context.json(await agents.create(context.req.valid("json")).then(({ id, outputDir }) => ({ id, outputDir: basename(outputDir) }))),
+    .get("/api/local-model", async (context) => context.json(await localModel(config, undefined, agents)))
+    .post("/api/local-model", jsonBody(modelChange), async (context) => context.json(await localModel(config, context.req.valid("json"), agents)))
+    .post("/api/agents", jsonBody(NewAgent), async (context) =>
+      context.json(await agents.create(context.req.valid("json")).then(({ id, outputDir }) => ({ id, outputDir: basename(outputDir) }))),
     )
     .post("/api/agents/:id/resume", async (context) => context.json({ resumed: await agents.resume(agents.get(context.req.param("id"))) }))
     .post("/api/agents/:id/close", (context) => {
@@ -166,21 +130,18 @@ const startGuestListener = (config: Config, agents: Agents) => {
 
   app.post(
     "/guest/status",
-    validator("json", (body) =>
-      z
-        .object({
-          busy: z.boolean(),
-          summary: z.string().max(400).optional(),
-          title: z
-            .string()
-            .trim()
-            .min(1)
-            .max(60)
-            .refine((t) => !/\p{Cc}/u.test(t), "title has control characters")
-            .optional(),
-        })
-        .strict()
-        .parse(body),
+    jsonBody(
+      z.strictObject({
+        busy: z.boolean(),
+        summary: z.string().max(400).optional(),
+        title: z
+          .string()
+          .trim()
+          .min(1)
+          .max(60)
+          .refine((t) => !/\p{Cc}/u.test(t), "title has control characters")
+          .optional(),
+      }),
     ),
     (context) => {
       const agent = context.get("agent");
@@ -207,7 +168,6 @@ const startService = (config: Config) => {
   const agents = new Agents(config, catalog, readHostToken(config));
   startControl(config, agents);
   startGuestListener(config, agents);
-  startScheduler(agents);
   console.log(
     `templates ${agents
       .templates()
@@ -267,9 +227,7 @@ if (import.meta.main) {
   if (process.env.BOTTLE_AUTOSTART) {
     let idleSince = Date.now();
     setInterval(() => {
-      // A standing agent's schedule needs bottle up, so it never idles out.
-      if (config.plugins["home-assistant-events"] || agents.list().some((agent) => !closed(agent)) || agents.templates().some((agent) => agent.schedule))
-        idleSince = Date.now();
+      if (agents.keepAlive()) idleSince = Date.now();
       else if (Date.now() - idleSince >= config.idleStopMinutes * 60_000) {
         console.log(`no open agents for ${config.idleStopMinutes} minutes; stopping`);
         process.kill(process.pid, "SIGTERM");
@@ -282,6 +240,7 @@ if (import.meta.main) {
     process.on(signal, async () => {
       if (shuttingDown) return;
       shuttingDown = true;
+      agents.stopTriggers();
       for (const agent of agents.list()) await agents.close(agent).catch((error: Error) => console.error(`archive of ${agent.id} failed: ${error.message}`));
       await plugins(config).hooks.callHook("service:stop");
       process.exit(process.exitCode ?? 0);
