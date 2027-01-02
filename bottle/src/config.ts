@@ -6,6 +6,7 @@ import { z } from "zod";
 import { createHooks, type Hookable } from "hookable";
 import { loadAgentFiles } from "./grants.ts";
 import { unique, type Hooks, type ModelSource, type Plugin } from "./plugin.ts";
+import homeAssistantEvents from "./plugins/home-assistant-events.ts";
 import herdr from "./plugins/herdr.ts";
 import hostedModels from "./plugins/hosted-models.ts";
 import localLlama from "./plugins/local-llama.ts";
@@ -21,6 +22,7 @@ const pluginSchemas = {
   "hosted-models": hostedModels,
   "local-model": localModel,
   "local-llama": localLlama,
+  "home-assistant-events": homeAssistantEvents,
   herdr,
   "transcript-export": transcriptExport,
 };

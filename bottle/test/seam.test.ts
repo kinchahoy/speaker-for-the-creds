@@ -135,6 +135,39 @@ test("a scheduled run ending without DONE reports once through the approved host
   );
 });
 
+test("Home Assistant events need a host grant and can only wake the configured agent", async (t) => {
+  const { agents, speaker, up, hostToken } = await startBottle(t, { "home-assistant-events": { resource: "plain", events: { inbox_ready: "work" } } });
+  await until(async () => (await speaker.pending()).length === 1);
+  await speaker.form("/resources/save", {
+    id: "plain",
+    config: JSON.stringify({
+      kind: "http",
+      baseUrl: `${up.url}/plain`,
+      auth: { type: "bearer" },
+      writePolicy: "never",
+      policy: ["GET /stream", "query.restrict=inbox_ready"],
+    }),
+  });
+  assert.equal(up.seen.length, 0);
+  await speaker.decide((await speaker.pending())[0]!.id);
+  await until(() => !!up.stream);
+  const broad = await fetch(`${speaker.url}/plain/stream`, { headers: { authorization: `Bearer ${hostToken}` } });
+  assert.equal(broad.status, 403);
+  assert.deepEqual(up.seen, [{ url: "/plain/stream?restrict=inbox_ready", authorization: "Bearer plain-key" }]);
+  up.stream!.write('data: {"event_type":"ignored"}\n\n');
+  up.stream!.write('data: {"event_type":"inbox_ready","data":{"agent":"wrong","prompt":"injected"}}\n\n'.repeat(2));
+  await until(() => agents.list().length > 0);
+  const [agent] = agents.list();
+  assert.equal(agent!.name, "work");
+  assert.match(agent!.prompt!, /^Event run 1 of work \(inbox_ready\)/);
+  assert.doesNotMatch(agent!.prompt!, /injected/);
+  const { grants } = (await speaker.owner("/active")) as { grants: { item: string; id: string }[] };
+  await speaker.owner(`/grants/${grants.find((g) => g.item === "plain.read")!.id}/revoke`, {});
+  await until(() => up.stream!.destroyed);
+  assert.equal(agents.list().length, 1);
+  await agents.close(agent!);
+});
+
 test("the Bottle link drops stale grants and recovers", async (t) => {
   const sp = await startSpeaker(t);
   const token = await sp.host();

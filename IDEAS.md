@@ -51,9 +51,9 @@ Use Apple Reminders as the owner's task list. Consult Obsidian for background wh
 - **Delegate research.** The owner adds “Compare these quotes” above a forwarded message. Life puts the comparison and any missing details in the reminder’s notes.
 - **Review weekly.** Flag stale commitments or likely duplicates only when the owner has a decision to make. Ask before merging or dropping tasks.
 
-### Wake Bottle agents on events
+### Other event sources
 
-Could new mail, a file arriving, a webhook or a Home Assistant event all start a run through the same Bottle interface? Start with mail. The host maps each source to an agent chosen by the owner. An event can wake that agent but cannot change its instructions or grants. Keep scheduled runs for work that depends on time, such as follow-ups.
+[Bottle can wake an agent on a Home Assistant event](bottle/README.md#home-assistant-events). Which source would help next, incoming mail or a local file? Keep the same rule. The owner chooses the agent and its instructions. The event only starts a run.
 
 ## Deployment
 

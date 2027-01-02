@@ -19,7 +19,7 @@ const areas = {
   'Model providers': /^bottle\/src\/plugins\/(hosted-models|local-)/,
   'Guest image and Pi': /^bottle\/(guest\/|src\/pi\.ts)/,
   'VM isolation and networking': /^bottle\/src\/sandbox\.ts$/,
-  'Agent runs and schedules': /^bottle\/src\/(agents|standing|plugins\/transcript-export)\.ts$/,
+  'Agent runs, schedules and events': /^bottle\/src\/(agents|standing|plugins\/(transcript-export|home-assistant-events))\.ts$/,
   'Bottle CLI and service': /^bottle\/src\/(cli|config|plugin|server)\.ts$/,
 }
 

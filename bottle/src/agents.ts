@@ -10,7 +10,7 @@ import { transition } from "../../speaker/lifecycle.ts";
 import { availableModels, findModel, modelServices, modelSwitcher, plugins, type Config } from "./config.ts";
 import { note } from "./plugin.ts";
 import { boot, type Boot, type Guest, type Live } from "./sandbox.ts";
-import { runBlock, identityStore } from "./standing.ts";
+import { active, runBlock, identityStore } from "./standing.ts";
 import { expandHome, givenAtLaunch, loadAgentFiles, launchRequest, type AgentFile, proxyHosts, siteRef, StatusError, unexpired } from "./grants.ts";
 import { grantChange, pi, sessionPath, writeGrantChange, writeGuestConfig, type Catalog } from "./pi.ts";
 import { speakerCa, speakerClient, watchGrants, type Grant, type Snapshot } from "./speaker.ts";
@@ -294,6 +294,9 @@ export class Agents {
     if (agent.state === "idle" || agent.state === "busy") this.#move(agent, busy ? "work" : "rest");
   };
 
+  // Reserve a slot and name before waiting for a cold model or VM. Events and the clock can arrive together.
+  #launching = new Map<string, string>();
+
   async create(input: {
     name?: string;
     template: string;
@@ -308,15 +311,38 @@ export class Agents {
     compactAt?: number;
   }): Promise<Agent> {
     // Closed and failed-archive agents stay listed for the owner but no longer hold a slot.
-    if (this.list().filter((agent) => !closed(agent)).length >= this.config.maxAgents)
+    if (this.#launching.size + this.list().filter((agent) => !closed(agent)).length >= this.config.maxAgents)
       throw new StatusError(409, `already running ${this.config.maxAgents} agents`);
     const template = this.templates().find(({ id }) => id === input.template);
     if (!template) throw new StatusError(400, `no template ${input.template}`);
+    const name = input.name ?? template.id;
+    const { id: model, contextWindow } = resolveModel(this.config, input.model ?? template.model);
+    const switcher = modelSwitcher(this.config);
+    if (switcher && model.startsWith(switcher.prefix)) {
+      const conflict = this.list().find((agent) => !closed(agent) && agent.model.startsWith(switcher.prefix) && agent.model !== model);
+      if ([...this.#launching.values()].some((other) => other.startsWith(switcher.prefix) && other !== model))
+        throw new StatusError(409, "another local model is starting");
+      if (conflict)
+        throw new StatusError(409, `local model is locked to ${conflict.model.slice(switcher.prefix.length)} by open agent ${conflict.name} (${conflict.id})`);
+    }
+    const slug = slugify(name);
+    // Two live agents with one name would share /space/current read-write.
+    const sameName = this.list().find((agent) => !closed(agent) && agent.slug === slug);
+    if (sameName) throw new StatusError(409, `agent ${sameName.name} (${sameName.id}) is already running under the name ${slug}; stop it or pass --name`);
+    if (this.#launching.has(slug)) throw new StatusError(409, `agent ${slug} is already starting`);
+    this.#launching.set(slug, model);
+    try {
+      return await this.#launch(input, template, name, slug, model, contextWindow);
+    } catch (error) {
+      this.#launching.delete(slug);
+      throw error;
+    }
+  }
+
+  async #launch(input: Parameters<Agents["create"]>[0], template: AgentFile, name: string, slug: string, model: string, contextWindow?: number) {
     const prompt = input.prompt ?? template.prompt;
     const standing = input.standing ? (template.prompt ?? "") : undefined;
     const attended = input.attended ?? true;
-    const name = input.name ?? template.id;
-    const { id: model, contextWindow } = resolveModel(this.config, input.model ?? template.model);
     const compactAt = input.compactAt ?? template.compactAt;
     if (compactAt !== undefined && (!contextWindow || compactAt >= contextWindow))
       throw new StatusError(
@@ -330,17 +356,7 @@ export class Agents {
       throw new StatusError(400, `${template.id} has mode: resume, which keeps Pi's session in the agent space; set agentSpace in the bottle config`);
     const modelNeeds = this.#modelService(model);
     const startupNeeds = prompt ? modelNeeds : [];
-    const switcher = modelSwitcher(this.config);
-    if (switcher && model.startsWith(switcher.prefix)) {
-      const conflict = this.list().find((agent) => !closed(agent) && agent.model.startsWith(switcher.prefix) && agent.model !== model);
-      if (conflict)
-        throw new StatusError(409, `local model is locked to ${conflict.model.slice(switcher.prefix.length)} by open agent ${conflict.name} (${conflict.id})`);
-    }
     await plugins(this.config).hooks.callHook("agent:launch:before", { model });
-    const slug = slugify(name);
-    // Two live agents with one name would share /space/current read-write.
-    const sameName = this.list().find((agent) => !closed(agent) && agent.slug === slug);
-    if (sameName) throw new StatusError(409, `agent ${sameName.name} (${sameName.id}) is already running under the name ${slug}; stop it or pass --name`);
     // The agent space: this agent's own folder (by name, so a relaunch finds its state) read-write, every agent's read-only.
     const space = this.config.agentSpace && expandHome(this.config.agentSpace);
     if (space) mkdirSync(`${space}/${slug}/.pi`, { recursive: true });
@@ -485,6 +501,7 @@ export class Agents {
       live,
       guest,
     };
+    this.#launching.delete(slug);
     this.byId.set(id, agent);
     this.byGuestToken.set(guestToken, agent);
     // A launch prompt is sent once, to a fresh session: if the hosted model's service were not granted yet, that first
@@ -565,7 +582,8 @@ export class Agents {
   }
 
   /** Replaces every agent's grants with a speaker snapshot, then reports what is in effect. */
-  #onSnapshot({ grants, requests, ready, silent }: Snapshot) {
+  #onSnapshot({ grants, requests, ready, silent, hostReads }: Snapshot) {
+    void plugins(this.config).hooks.callHook("host:reads", this, silent ? undefined : hostReads);
     this.#requests = requests;
     this.#ready = new Set(ready);
     this.#grants = grants;
@@ -683,25 +701,34 @@ export class Agents {
     if (changed && (agent.state === "idle" || agent.state === "busy")) void this.#restartAtIdle(agent);
   }
 
+  /** An event can start an owner-written file, never a schedule created by an agent's grant. */
+  wake(id: string, event: string) {
+    const file = this.templates().find((file) => file.id === id);
+    if (!file || this.#identities.get(id)?.granted) throw new Error(`no owner-written agent file for ${id}`);
+    if (active(file, new Date())) return this.fire(file, event);
+  }
+
   /**
    * Starts one scheduled run of an agent file, unattended, under the file's id. A run still going is not doubled up. A speaker
    * that no longer knows the stored identity (idle agents are swept after 7 days) gets a new one, once.
    */
-  async fire(file: AgentFile) {
-    if (this.list().some((agent) => !closed(agent) && agent.slug === slugify(file.id)))
-      return console.log(`scheduled run of ${file.id} skipped: the last one is still running`);
+  async fire(file: AgentFile, event?: string) {
+    const slug = slugify(file.id);
+    const trigger = event ? `event ${event}` : "scheduled run";
+    if (this.#launching.has(slug) || this.list().some((agent) => agent.slug === slug && (!closed(agent) || agent.state === "closing")))
+      return console.log(`${trigger} of ${file.id} skipped: the last one is still running`);
     try {
       const past = finishedAgents(this.config.outputRoot, Infinity).filter(({ name }) => name === file.id);
-      const input = { template: file.id, name: file.id, attended: false, standing: true, prompt: runBlock(file, past) };
+      const input = { template: file.id, name: file.id, attended: false, standing: true, prompt: runBlock(file, past, new Date(), event) };
       const agent = await this.create(input).catch((error: Error) => {
         if (!/returned 404/.test(error.message)) throw error;
         this.#identities.drop(file.id);
         return this.create(input);
       });
       agent.onFailure = (reason) => this.#report.failed(file.id, reason);
-      console.log(`scheduled run of ${file.id} started`);
+      console.log(`${trigger} of ${file.id} started`);
     } catch (error) {
-      console.error(`scheduled run of ${file.id} failed: ${(error as Error).message}`);
+      console.error(`${trigger} of ${file.id} failed: ${(error as Error).message}`);
       this.#report.failed(file.id, "Could not start");
     }
   }

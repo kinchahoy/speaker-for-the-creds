@@ -43,13 +43,14 @@ Bottle stores its host token and active runs in `state/`, archives in `output/`,
 
 ### Plugins
 
-A plugin is code that adds an ability. The ones here run on the host; the Pi extensions and MCP servers that run in the VM are plugins too (`ext:` and `mcp:` items in `catalog.json`, since Pi calls them extensions). A [pack](../README.md#plugins-and-packs) is configuration that lists the plugins it needs. Each bottle plugin is one file in `src/plugins/`. It can add a model source (the models it offers, Pi's provider entry, where the model door (the VM's connection for model calls) sends those calls, the speaker grant a model needs) and hook lifecycle points: `service:start|stop`, `agent:launch:before|after`, `agent:archive:before|after` and, in the CLI, `client:detached`. A `before` hook that throws stops the action. Hooks run through [hookable](https://github.com/unjs/hookable). Plugins always run in one fixed order, whatever the order in `config.json`: hosted-models, local-model, local-llama, herdr, transcript-export.
+A plugin is code that adds an ability. The ones here run on the host; the Pi extensions and MCP servers that run in the VM are plugins too (`ext:` and `mcp:` items in `catalog.json`, since Pi calls them extensions). A [pack](../README.md#plugins-and-packs) is configuration that lists the plugins it needs. Each bottle plugin is one file in `src/plugins/`. It can add a model source (the models it offers, Pi's provider entry, where the model door (the VM's connection for model calls) sends those calls, the speaker grant a model needs) and hook lifecycle points: `service:start|stop`, `host:reads` (HTTP resources approved for the host), `agent:launch:before|after`, `agent:archive:before|after` and, in the CLI, `client:detached`. A `before` hook that throws stops the action. Hooks run through [hookable](https://github.com/unjs/hookable). Plugins always run in one fixed order, whatever the order in `config.json`: hosted-models, local-model, local-llama, home-assistant-events, herdr, transcript-export.
 
 | Plugin | Options | What it does |
 | --- | --- | --- |
 | `hosted-models` | `providers: [{ id, service, models, api, modelScoped }]` | Hosted models through speaker `http` resources; `api` is `openai-completions` (default) or `anthropic-messages`. `modelScoped: true` requests `{ resource, action: "write", model }` instead of `<service>.write`. An OpenRouter model may carry `openRouterRouting` (a preference Pi sends; not enforced). |
 | `local-model` | `upstream`, `models`, optional `wake` | A model server on the owner's machines. `upstream` is a literal loopback, RFC1918 or Tailscale IPv4 `host:port` (or `localhost`). Before a launch on it, no `/v1/models` answer in 2 seconds fails the launch. `wake: { command, waitSeconds: 180 }` runs the command once for a server that sleeps (for example a Home Assistant webhook) and waits; it also runs when a call cannot reach the server. `apiKey` is sent as a bearer token to a server that demands one (Unsloth Studio, `llama-server --api-key`); it stays on the host, in `config.json`. Needs no grant. |
-| `local-llama` | as `local-model` | A llama.cpp router-mode server (`llama-server --models-preset`). Lists its presets and switches the loaded one, unloading an idle model first, with `bottle model [name]` or when an agent launches on another one (`--force` if busy, `--json`); the Herdr mod shows it under Local servers. Use it or `local-model`, not both. |
+| `local-llama` | as `local-model` | A llama.cpp router-mode server (`llama-server --models-preset`). Lists its presets and switches the loaded one, unloading an idle model first, with `bottle model [name]` or when an agent launches on another one (`--force` if busy, `--json`); the Herdr mod shows it under Local servers. Before launch it asks the selected worker to tokenize one character. If the worker is still loading, Bottle waits up to `wake.waitSeconds` (120 seconds without wake) before failing the launch. |
+| `home-assistant-events` | `resource`, `events` | [Wake an agent on a Home Assistant event](#home-assistant-events) through Speaker. |
 | `transcript-export` | `{}` | Pi's HTML transcript in the archive's `_control`. |
 | `herdr` | `{}` | A detached agent opens as a tab in the Herdr app (see Build and run). Needs `hc` on `PATH`. |
 
@@ -139,6 +140,42 @@ Each of the first three is a superset of the one before. Writes (`.write`, `.run
 **Scheduled run alerts.** Bottle tells Speaker when a scheduled run fails to start, ends without a regular `/output/DONE` file or fails to archive. The owner can [turn on Web Push](../speaker/README.md#alerts-on-this-device) to receive these alerts. Check `bottle ls` and the run's `_control/` folder for details. For a failure before the VM starts, check the Bottle service log.
 
 An agent can write `DONE` even when its answer is wrong. Bottle checks completion only. Missed schedule times, overlapping runs that Bottle skips and outages of the host connection produce no alert.
+
+### Home Assistant events
+
+Suppose a new task arrives in an inbox. A Home Assistant automation can fire a custom event named `inbox_ready`. Bottle starts the owner's `life.md` immediately. Life reads the inbox through its own grants. The event carries no instructions into the VM.
+
+**1. Restrict the stream in Speaker.** Add an HTTP resource named `ha-events` in **Setup**. Replace the example URL and set `credential` to the existing Home Assistant credential ID. Home Assistant [requires an administrator for this stream](https://github.com/home-assistant/core/blob/dev/homeassistant/components/api/__init__.py). The token stays in Speaker. The policy below allows only the named event, even for an unscoped read grant.
+
+```json
+{
+  "kind": "http",
+  "title": "Home Assistant inbox events",
+  "baseUrl": "https://homeassistant.example.com/api",
+  "auth": { "type": "bearer" },
+  "credential": "homeassistant",
+  "readPolicy": "ask",
+  "writePolicy": "never",
+  "policy": ["GET /stream", "query.restrict=inbox_ready"]
+}
+```
+
+**2. Map the event in Bottle.** Add this entry inside `plugins` in Bottle's config and restart Bottle. The value `life` names an existing owner-written agent file. It can also have a schedule.
+
+```json
+{
+  "home-assistant-events": {
+    "resource": "ha-events",
+    "events": { "inbox_ready": "life" }
+  }
+}
+```
+
+**3. Approve the host request** for `ha-events.read` in Speaker. Bottle opens an outbound stream through Speaker for each mapped event. No inbound port is needed. Revoking the host's read grant stops listening. Restart Bottle to request access again.
+
+**4. Choose the trigger in Home Assistant.** In the automation's actions, fire `inbox_ready` without event data. Match only the intended change. A trigger that also matches the agent's own writes could run it repeatedly. Avoid subscribing directly to broad events such as `state_changed`.
+
+Run `bottle ls` to check the result. An event uses the usual standing identity, run limits, grants, session mode and `until` date. Bottle ignores events while that agent is starting or running. It reconnects if the stream drops. Missed events are not replayed, so keep a schedule for time-sensitive checks.
 
 ### catalog.json
 

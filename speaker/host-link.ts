@@ -61,6 +61,13 @@ export function createHostLink(env: {
     const engine = env.engine()
     return {
       type: 'snapshot',
+      hostReads: engine
+        .grants(id)
+        .filter(
+          (a) =>
+            a.kind === 'http' && engine.coveringGrant(id, { resource: a.grant.resource, action: 'read', params: {} }),
+        )
+        .map((a) => a.grant.resource),
       grants: engine.grants().flatMap((approval) => {
         const resource = env.resourceOf(approval.grant.resource)
         if (!belongs(id, approval.subject) || !resource || resource.where === 'speaker') return []

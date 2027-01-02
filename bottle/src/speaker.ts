@@ -37,19 +37,15 @@ export type Grant = z.infer<typeof Grant>;
 const RequestStatus = z.object({ id: z.string(), status: z.enum(["pending", "decided", "granted"]) });
 const Snapshot = z.object({
   type: z.literal("snapshot"),
+  hostReads: z.array(z.string()),
   grants: z.array(Grant),
   requests: z.array(RequestStatus.extend({ agentId: z.string(), what: z.string(), reason: z.string() })),
   ready: z.array(z.string()),
 });
-export type Snapshot = {
-  silent?: boolean;
-  grants: Grant[];
-  requests: z.infer<typeof Snapshot>["requests"];
-  ready: string[];
-};
+export type Snapshot = Omit<z.infer<typeof Snapshot>, "type"> & { silent?: boolean };
 const SpeakerAgent = z.object({ id: z.string(), token: z.string() }).transform(({ id, token }) => ({ id, agentToken: token }));
 /** `template`: identifies the launch template on the card. */
-type RequestBody = { agentId: string; want: GrantInput[]; reason: string; duration: (typeof durationNames)[number]; sshKey?: string; template?: string };
+type RequestBody = { agentId?: string; want: GrantInput[]; reason: string; duration: (typeof durationNames)[number]; sshKey?: string; template?: string };
 
 /** `bottle register` writes the sandbox host token that speaker's owner approved. */
 export const readHostToken = (config: Config) => {
@@ -122,6 +118,12 @@ export const speakerClient = (config: Config, hostToken: string) => {
           api.hosts.agents.$post({ json: { label, agent, launched, ...(template ? { template } : {}), ...(startupNeeds?.length ? { startupNeeds } : {}) } }),
         ),
       ),
+    subscribe: (resource: string, path: string, signal: AbortSignal) =>
+      fetch(new URL(`/${resource}/${path}`, config.speaker.url), {
+        headers: { authorization: `Bearer ${hostToken}`, accept: "text/event-stream" },
+        redirect: "error",
+        signal,
+      }),
     deleteAgent: async (id: string) => json(`DELETE hosts/agents/${id}`, api.hosts.agents[":id"].$delete({ param: { id } })),
     request: async (body: RequestBody) => RequestStatus.parse(await json("POST requests", api.requests.$post({ json: body }))),
   };
@@ -203,8 +205,7 @@ export const watchGrants = (
     socket.onmessage = (event) => {
       heardAt = Date.now();
       dropped = false;
-      const { grants, requests, ready } = Snapshot.parse(JSON.parse(String(event.data)));
-      onSnapshot({ grants, requests, ready });
+      onSnapshot(Snapshot.parse(JSON.parse(String(event.data))));
     };
     socket.onerror = (event) => {
       lastError = (event as ErrorEvent).message || "connection failed";
@@ -227,7 +228,7 @@ export const watchGrants = (
       if (dropped || Date.now() - heardAt < dropMs) return;
       dropped = true;
       console.error(`no word from speaker for ${dropMs / 1000} s; all grants dropped until it is back`);
-      onSnapshot({ silent: true, grants: [], requests: [], ready: [] });
+      onSnapshot({ silent: true, hostReads: [], grants: [], requests: [], ready: [] });
     },
     Math.min(1_000, dropMs / 4),
   ).unref();

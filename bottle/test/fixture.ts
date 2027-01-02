@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer, Server } from "node:http";
+import { createServer, Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -56,15 +56,26 @@ const close = (server: Server) => {
 
 /** A fake upstream that records every call it gets. */
 export const upstream = async (t: TestContext) => {
+  let stream: ServerResponse | undefined;
   const seen: { url?: string; authorization?: string; accept?: string }[] = [];
   const server = await listen(
     createServer((req, res) => {
       seen.push({ url: req.url, authorization: req.headers.authorization, ...(req.headers.accept === "text/x-test" && { accept: req.headers.accept }) });
+      if (req.headers.accept === "text/event-stream") {
+        stream = res;
+        return res.setHeader("content-type", "text/event-stream").write("data: ping\n\n");
+      }
       req.resume().on("end", () => res.setHeader("content-type", "text/plain").end("upstream"));
     }),
   );
   t.after(() => close(server));
-  return { seen, url: `http://127.0.0.1:${port(server)}` };
+  return {
+    seen,
+    get stream() {
+      return stream;
+    },
+    url: `http://127.0.0.1:${port(server)}`,
+  };
 };
 
 /** A speaker the owner has set up, which can be stopped and started again on the same port and data folder (it then comes back locked). */

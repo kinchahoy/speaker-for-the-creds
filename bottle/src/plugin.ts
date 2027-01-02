@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { GrantInput } from "../../speaker/kinds/types.ts";
-import type { Agent } from "./agents.ts";
+import type { Agent, Agents } from "./agents.ts";
 
 /**
  * What a bottle plugin is: optional model sources and hooks, built from its own block under `plugins` in config.json.
@@ -16,6 +16,7 @@ export type Plugin = { models?: ModelSource; hooks?: Partial<Hooks> };
 
 /** Lifecycle points a plugin can hook. A `before` hook that throws stops the action; hooks run in pluginSchemas order (config.ts), whatever the order in config.json. */
 export type Hooks = {
+  "host:reads": (agents: Agents, resources: string[] | undefined) => void;
   "service:start": () => void | Promise<void>;
   "service:stop": () => void | Promise<void>;
   "agent:launch:before": (launch: { model: string }) => void | Promise<void>;

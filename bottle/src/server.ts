@@ -268,7 +268,8 @@ if (import.meta.main) {
     let idleSince = Date.now();
     setInterval(() => {
       // A standing agent's schedule needs bottle up, so it never idles out.
-      if (agents.list().some((agent) => !closed(agent)) || agents.templates().some((agent) => agent.schedule)) idleSince = Date.now();
+      if (config.plugins["home-assistant-events"] || agents.list().some((agent) => !closed(agent)) || agents.templates().some((agent) => agent.schedule))
+        idleSince = Date.now();
       else if (Date.now() - idleSince >= config.idleStopMinutes * 60_000) {
         console.log(`no open agents for ${config.idleStopMinutes} minutes; stopping`);
         process.kill(process.pid, "SIGTERM");
