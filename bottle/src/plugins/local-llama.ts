@@ -103,8 +103,7 @@ export default definePlugin({
         const names = current.models.map((m) => m.id).join(", ");
         throw new StatusError(400, `unknown llama preset "${model}"${names ? `; available: ${names}` : ""}`);
       }
-      if (target.status === "loaded") return;
-      if (target.status !== "loading") {
+      if (target.status === "unloaded") {
         if (current.busy && !opts?.force)
           throw new StatusError(409, `${current.busyReason ?? `local llama server is busy on ${current.active}`}; wait or pass --force`);
 
@@ -113,12 +112,22 @@ export default definePlugin({
         await post("load", model);
       }
 
-      // POST /models/load spawns the child asynchronously; wait until llama-server reports it loaded.
-      for (const deadline = Date.now() + 120_000; Date.now() < deadline; await sleep(1_000)) {
-        const presets = await readPresets().catch(() => undefined);
-        const entry = presets?.find((row) => row.id === model);
-        if (entry?.status?.value === "loaded") return;
-        if (!presets || (entry && normalizeStatus(entry.status?.value) === "unloaded")) throw new StatusError(502, `llama server failed to load "${model}"`);
+      // The router can say "loaded" before its worker is ready. Unlike /props, tokenization wakes a sleeping worker.
+      const signal = AbortSignal.timeout(Math.ceil((options.wake?.waitSeconds ?? 120) * 1_000));
+      while (!signal.aborted) {
+        const res = await fetch(`${base}/tokenize`, {
+          method: "POST",
+          headers: { ...headers, "content-type": "application/json" },
+          body: JSON.stringify({ model, content: "." }),
+          signal,
+        }).catch(() => undefined);
+        if (res) {
+          const text = await res.text();
+          if (res.ok) return;
+          if (res.status !== 503 && !(res.status === 500 && text.includes("Could not establish connection")))
+            throw new StatusError(502, `llama /tokenize for "${model}" answered ${res.status}`);
+        }
+        await sleep(1000);
       }
       throw new StatusError(502, `timed out waiting for llama server to load "${model}"`);
     };

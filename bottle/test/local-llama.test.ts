@@ -6,11 +6,21 @@ import { control, listen, port, startBottle } from "./fixture.ts";
 test("local-llama discovers presets, locks on active slots and open agents, and switches via POST /models/load", async (t) => {
   let loaded = "qwen27b";
   let slotBusy = false;
+  let probes = 0;
   const loadCalls: string[] = [];
 
   const llama = await listen(
     createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/tokenize") {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        return req.on("end", () => {
+          assert.equal(JSON.parse(body).model, loaded);
+          res.statusCode = [500, 503][probes++] ?? 200;
+          res.end(res.statusCode === 500 ? "proxy error: Could not establish connection" : "{}");
+        });
+      }
       if (req.method === "GET" && (url.pathname === "/models" || url.pathname === "/v1/models")) {
         res.setHeader("content-type", "application/json");
         res.end(
@@ -113,6 +123,7 @@ test("local-llama discovers presets, locks on active slots and open agents, and 
     body: JSON.stringify({ model: "flashnext" }),
   });
   assert.equal(okRes.status, 200);
+  assert.equal(probes, 3, "wait for the selected worker after the router reports loaded");
   assert.deepEqual(loadCalls, ["flashnext"]);
   assert.equal(((await okRes.json()) as { active: string }).active, "flashnext");
 
